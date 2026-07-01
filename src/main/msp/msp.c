@@ -4569,7 +4569,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
 #endif
             // API 1.41 - selected ledstrip_profile
             if (sbufBytesRemaining(src) >= 1) {
-                setLedProfile((uint8_t)sbufReadLookupIndex(src, TABLE_LED_PROFILE));
+                setLedProfile(sbufReadLookupIndex(src, TABLE_LED_PROFILE));
             }
         }
         break;

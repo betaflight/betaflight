@@ -37,14 +37,13 @@
 #define MSP2_CLI_SETTING                    0x3010
 #define MSP2_CLI_SETTING_INFO               0x3011
 #define MSP2_CLI_COMMAND                    0x3012
+#define MSP2_GET_LED_STRIP_PROFILE_COUNT    0x3013  // returns LED_PROFILE_COUNT (uint8)
+#define MSP2_GET_LED_STRIP_PROFILE_CONFIG   0x3014  // payload: profileIndex (uint8); response: profileIndex + profile blob
+#define MSP2_SET_LED_STRIP_PROFILE_CONFIG   0x3015  // payload: profileIndex + profile blob; requires MSP_PORT_INBUF_SIZE >= LED_STRIP_PROFILE_MSP_SET_PAYLOAD_SIZE
 
 // MSP2_CLI_COMMAND response flags (byte following the u16 total-length header)
 #define MSP2_CLI_COMMAND_FLAG_TRUNCATED     (1 << 0) // output exceeded the pageable buffer
 #define MSP2_CLI_COMMAND_FLAG_REFUSED       (1 << 1) // command refused or paging session mismatch
-
-#define MSP2_GET_LED_STRIP_PROFILE_COUNT    0x3013  // returns LED_PROFILE_COUNT (uint8)
-#define MSP2_GET_LED_STRIP_PROFILE_CONFIG   0x3014  // payload: profileIndex (uint8); response: profileIndex + profile blob
-#define MSP2_SET_LED_STRIP_PROFILE_CONFIG   0x3015  // payload: profileIndex + profile blob; requires MSP_PORT_INBUF_SIZE >= LED_STRIP_PROFILE_MSP_SET_PAYLOAD_SIZE
 
 // MSP2_SET_TEXT and MSP2_GET_TEXT variable types
 #define MSP2TEXT_PILOT_NAME                      1
