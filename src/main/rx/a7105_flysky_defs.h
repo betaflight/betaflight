@@ -24,7 +24,7 @@
 #include <stdint.h>
 
 #define MAX_FLYSKY_CHANNEL_COUNT    8
-#define MAX_FLYSKY_2A_CHANNEL_COUNT 14
+#define MAX_FLYSKY_2A_CHANNEL_COUNT 16
 
 #define FLYSKY_PAYLOAD_SIZE         21
 #define FLYSKY_2A_PAYLOAD_SIZE      37
