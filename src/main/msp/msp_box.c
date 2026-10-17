@@ -141,26 +141,27 @@ static bool activeBoxIdGet(boxId_e boxId)
     return bitArrayGet(&activeBoxIds, boxId);
 }
 
-int serializeBoxNameFn(sbuf_t *dst, const box_t *box)
+const char *getBoxName(const box_t *box, int *len)
 {
-    const char* name = NULL;
-    int len;
 #if defined(USE_CUSTOM_BOX_NAMES)
     if (box->boxId >= BOXUSER1 && box->boxId <= BOXUSER4) {
         const int n = box->boxId - BOXUSER1;
-        name = modeActivationConfig()->box_user_names[n];
-        // possibly there is no '\0' in boxname
+        const char *name = modeActivationConfig()->box_user_names[n];
         if (*name) {
-            len = strnlen(name, sizeof(modeActivationConfig()->box_user_names[n]));
-        } else {
-            name = NULL;
+            // possibly there is no '\0' in boxname
+            *len = strnlen(name, sizeof(modeActivationConfig()->box_user_names[n]));
+            return name;
         }
     }
 #endif
-    if (name == NULL) {
-        name = box->boxName;
-        len = strlen(name);
-    }
+    *len = strlen(box->boxName);
+    return box->boxName;
+}
+
+int serializeBoxNameFn(sbuf_t *dst, const box_t *box)
+{
+    int len;
+    const char *name = getBoxName(box, &len);
     if (sbufBytesRemaining(dst) < len + 1) {
         // boxname or separator won't fit
         return -1;
