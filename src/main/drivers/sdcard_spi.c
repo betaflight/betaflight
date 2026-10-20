@@ -26,6 +26,7 @@
 #ifdef USE_SDCARD_SPI
 
 #include "drivers/bus_spi.h"
+#include "drivers/bus_spi_impl.h"
 #include "drivers/dma.h"
 #include "drivers/dma_reqmap.h"
 #include "drivers/io.h"
@@ -56,11 +57,6 @@
 
 #define SDCARD_SPI_MODE                             SPI_MODE0_POL_LOW_EDGE_1ST
 //#define SDCARD_SPI_MODE                             SPI_MODE3_POL_HIGH_EDGE_2ND
-
-/* Break up 512-byte SD card sectors into chunks of this size when writing without DMA to reduce the peak overhead
- * per call to sdcard_poll().
- */
-#define SDCARD_NON_DMA_CHUNK_SIZE                   256
 
 /**
  * Returns true if the card has already been, or is currently, initializing and hasn't encountered enough errors to
@@ -398,22 +394,29 @@ static sdcardReceiveBlockStatus_e sdcard_receiveDataBlock(uint8_t *buffer, int c
     }
 }
 
-static bool sdcard_sendDataBlockFinish(void)
+static uint16_t sdcardWriteDummyCRC = 0;
+static uint8_t sdcardDataResponseToken;
+
+/*
+ * Called once the CRC of a block write has gone out, still within the write's SPI transfer (from the
+ * DMA interrupt, or straight after the CRC when the bus is polled), to read the card's data response.
+ *
+ * The response isn't read by a receive segment of the transfer: on boards with transmit-only DMA for the
+ * SD card's SPI bus a segment that receives can't use DMA, and the CPU would then have to clock out the
+ * whole block itself.
+ */
+static busStatus_e sdcard_readDataResponse(uintptr_t arg)
 {
-    uint16_t dummyCRC = 0;
-    uint8_t dataResponseToken;
-    // Note that this does not release the CS at the end of the transaction
-    busSegment_t segments[] = {
-            {.u.buffers = {(uint8_t *)&dummyCRC, NULL}, sizeof(dummyCRC), false, NULL},
-            {.u.buffers = {NULL, &dataResponseToken}, sizeof(dataResponseToken), false, NULL},
-            {.u.link = {NULL, NULL}, 0, true, NULL},
+    UNUSED(arg);
 
-        };
+    spiInternalReadWriteBufPolled(sdcard.dev.bus->busType_u.spi.instance, NULL, &sdcardDataResponseToken, sizeof(sdcardDataResponseToken));
 
-    spiSequence(&sdcard.dev, &segments[0]);
+    return BUS_READY;
+}
 
-    // Block pending completion of SPI access
-    spiWait(&sdcard.dev);
+static bool sdcard_checkDataResponse(void)
+{
+    const uint8_t dataResponseToken = sdcardDataResponseToken;
 
     /*
      * Check if the card accepted the write (no CRC error / no address error)
@@ -431,7 +434,12 @@ static bool sdcard_sendDataBlockFinish(void)
 }
 
 /**
- * Begin sending a buffer of SDCARD_BLOCK_SIZE bytes to the SD card.
+ * Begin sending a buffer of SDCARD_BLOCK_SIZE bytes to the SD card, followed by its CRC and the read of
+ * the card's data response (checked by sdcard_checkDataResponse() once the transfer has completed).
+ *
+ * The whole write goes in one SPI transfer so that the card is never left selected and idle part way
+ * through it: blackbox logs show a card in that state picking up a stray clock, so that the rest of the
+ * block and the data response arrive one bit out of place.
  */
 static void sdcard_sendDataBlockBegin(uint8_t *buffer, bool multiBlockWrite)
 {
@@ -444,13 +452,16 @@ static void sdcard_sendDataBlockBegin(uint8_t *buffer, bool multiBlockWrite)
             // Write a single 0xff
             {.u.buffers = {NULL, NULL}, 1, false, NULL},
             {.u.buffers = {&token, NULL}, sizeof(token), false, NULL},
-            {.u.buffers = {NULL, NULL}, 0, false, NULL},
+            {.u.buffers = {NULL, NULL}, SDCARD_BLOCK_SIZE, false, NULL},
+            {.u.buffers = {(uint8_t *)&sdcardWriteDummyCRC, NULL}, sizeof(sdcardWriteDummyCRC), false, sdcard_readDataResponse},
             {.u.link = {NULL, NULL}, 0, true, NULL},
 
         };
 
     segments[2].u.buffers.txData = buffer;
-    segments[2].len = spiUseDMA(&sdcard.dev) ? SDCARD_BLOCK_SIZE : SDCARD_NON_DMA_CHUNK_SIZE;
+
+    // Anything other than "data accepted" is a failure, so start from a reply the card can't have sent
+    sdcardDataResponseToken = 0;
 
     spiSequence(&sdcard.dev, &segments[0]);
 
@@ -763,18 +774,9 @@ static bool sdcardSpi_poll(void)
             // Have we finished sending the write yet?
             sendComplete = !spiIsBusy(&sdcard.dev);
 
-            if (!spiUseDMA(&sdcard.dev)) {
-                // Send another chunk
-                spiReadWriteBuf(&sdcard.dev, sdcard.pendingOperation.buffer + SDCARD_NON_DMA_CHUNK_SIZE * sdcard.pendingOperation.chunkIndex, NULL, SDCARD_NON_DMA_CHUNK_SIZE);
-
-                sdcard.pendingOperation.chunkIndex++;
-
-                sendComplete = sdcard.pendingOperation.chunkIndex == SDCARD_BLOCK_SIZE / SDCARD_NON_DMA_CHUNK_SIZE;
-            }
-
             if (sendComplete) {
-                // Finish up by sending the CRC and checking the SD-card's acceptance/rejectance
-                if (sdcard_sendDataBlockFinish()) {
+                // The CRC went out with the block: check the SD-card's acceptance/rejectance
+                if (sdcard_checkDataResponse()) {
                     // The SD card is now busy committing that write to the card
                     sdcard.state = SDCARD_STATE_WAITING_FOR_WRITE;
                     sdcard.operationStartTime = millis();
@@ -979,7 +981,6 @@ static sdcardOperationStatus_e sdcardSpi_writeBlock(uint32_t blockIndex, uint8_t
     sdcard.pendingOperation.blockIndex = blockIndex;
     sdcard.pendingOperation.callback = callback;
     sdcard.pendingOperation.callbackData = callbackData;
-    sdcard.pendingOperation.chunkIndex = 1; // (for non-DMA transfers) we've sent chunk #0 already
     sdcard.state = SDCARD_STATE_SENDING_WRITE;
 
     return SDCARD_OPERATION_IN_PROGRESS;
