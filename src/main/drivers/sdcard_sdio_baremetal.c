@@ -45,7 +45,7 @@
 
 // Use this to speed up writing to SDCARD... asyncfatfs has limited support for multiblock write
 #define FATFS_BLOCK_CACHE_SIZE 16
-uint8_t writeCache[512 * FATFS_BLOCK_CACHE_SIZE] __attribute__ ((aligned (4)));
+SDIO_WRITE_CACHE_ATTRIBUTES uint8_t writeCache[512 * FATFS_BLOCK_CACHE_SIZE] __attribute__ ((aligned (4)));
 uint32_t cacheCount = 0;
 
 static void cache_write(uint8_t *buffer)
@@ -117,7 +117,7 @@ static sdcardReceiveBlockStatus_e sdcard_receiveDataBlock(uint8_t *buffer, int c
         return SDCARD_RECEIVE_BLOCK_IN_PROGRESS;
     }
 
-    if (SD_GetState() != true) {
+    if (ret != SD_OK || !SD_GetState()) {
         return SDCARD_RECEIVE_ERROR;
     }
 
@@ -201,7 +201,7 @@ static void sdcardSdio_init(const sdcardConfig_t *config, const spiPinConfig_t *
     }
 
 #ifdef USE_DMA_SPEC
-#if !defined(STM32H7) // H7 uses IDMA
+#if !defined(STM32H7) && !defined(UM324xF) // H7 and UM32 use internal IDMA
     const dmaChannelSpec_t *dmaChannelSpec = dmaGetChannelSpecByPeripheral(DMA_PERIPH_SDIO, 0, sdioConfig()->dmaopt);
 
     if (!dmaChannelSpec) {
@@ -223,8 +223,11 @@ static void sdcardSdio_init(const sdcardConfig_t *config, const spiPinConfig_t *
         sdcard.useCache = 0;
     }
 #ifdef USE_DMA_SPEC
-#if defined(STM32H7) // H7 uses IDMA
-    SD_Initialize_LL(0);
+#if defined(STM32H7) || defined(UM324xF) // H7 and UM32 use internal IDMA
+    if (!SD_Initialize_LL(0)) {
+        sdcard.state = SDCARD_STATE_NOT_PRESENT;
+        return;
+    }
 #else
     SD_Initialize_LL((DMA_ARCH_TYPE *)dmaChannelSpec->ref);
 #endif

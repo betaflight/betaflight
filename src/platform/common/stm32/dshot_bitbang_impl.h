@@ -112,6 +112,13 @@ typedef struct dmaRegCache_s {
     uint32_t NDATA;
     uint32_t PADDR;
     uint32_t M0ADDR;
+#elif defined(UM324xF)
+    uint32_t SAR;
+    uint32_t DAR;
+    uint32_t CTLL;
+    uint32_t CTLH;
+    uint32_t CFGL;
+    uint32_t CFGH;
 #else
 #error No MCU dependent code here
 #endif
@@ -149,6 +156,9 @@ typedef struct bbPort_s {
     uint16_t dmaSource;
 
     dmaResource_t *dmaResource; // DMA resource for this port & timer channel
+#if defined(UM324xF)
+    dmaChannelDescriptor_t *dmaDescriptor;
+#endif
     uint32_t dmaChannel;        // DMA channel or peripheral request
 
     uint8_t direction;
@@ -196,11 +206,21 @@ typedef struct bbPort_s {
     uint32_t portInputCount;
     bool inputActive;
     volatile bool telemetryPending;
+#if defined(UM324xF)
+    bool telemetryAborted;
+    volatile bool telemetryReady;
+    volatile bool outputPending;
+    bool failureCounted;
+    volatile bool reinitRequired;
+#endif
 
     // Misc
 #ifdef DEBUG_COUNT_INTERRUPT
     uint32_t outputIrq;
     uint32_t inputIrq;
+#if defined(UM324xF)
+    uint32_t errorIrq;
+#endif
 #endif
     resourceOwner_t resourceOwner;
 } bbPort_t;
@@ -266,22 +286,68 @@ void bbGpioSetup(bbMotor_t *bbMotor);
 void bbTimerChannelInit(bbPort_t *bbPort);
 void bbDMAPreconfigure(bbPort_t *bbPort, uint8_t direction);
 void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor);
+#if defined(UM324xF)
+bool bbSwitchToOutput(bbPort_t *bbPort);
+#else
 void bbSwitchToOutput(bbPort_t * bbPort);
+#endif
 void bbSwitchToInput(bbPort_t * bbPort);
 
 void bbTIM_TimeBaseInit(bbPort_t *bbPort, uint16_t period);
-#ifdef AT32F435
+#if defined(UM324xF)
+void bbTIM_DMACmd(void *TIMx, uint16_t TIM_DMASource, FunctionalState NewState);
+#elif defined(AT32F435)
 void bbTIM_DMACmd(TIM_TypeDef* TIMx, uint16_t TIM_DMASource, confirm_state NewState);
 #else
 void bbTIM_DMACmd(TIM_TypeDef* TIMx, uint16_t TIM_DMASource, FunctionalState NewState);
 #endif
 void bbDMA_ITConfig(bbPort_t *bbPort);
-#ifdef AT32F435
+#if defined(UM324xF)
+bool bbDMAStop(bbPort_t *bbPort);
+void bbDMAEnable(bbPort_t *bbPort);
+#elif defined(AT32F435)
 void bbDMA_Cmd(bbPort_t *bbPort, confirm_state NewState);
 #else
 void bbDMA_Cmd(bbPort_t *bbPort, FunctionalState NewState);
 #endif
 int  bbDMA_Count(bbPort_t *bbPort);
+
+#if defined(UM324xF)
+#define BB_DMA_STOP_SPIN_LIMIT 100
+static inline void bbDMAClearFlags(dmaChannelDescriptor_t *descriptor)
+{
+    // DW DMA uses one per-channel bitmap register for each event type.
+    DMA_CLEAR_FLAG(descriptor, CLEARTFR);
+    DMA_CLEAR_FLAG(descriptor, CLEARBLOCK);
+    DMA_CLEAR_FLAG(descriptor, CLEARSRCTRAN);
+    DMA_CLEAR_FLAG(descriptor, CLEARDSTTRAN);
+    DMA_CLEAR_FLAG(descriptor, CLEARERR);
+}
+
+static inline bool bbDMAServiceFlags(bbPort_t *bbPort, dmaChannelDescriptor_t *descriptor)
+{
+    const bool transferError = DMA_GET_FLAG_STATUS(descriptor, STATUSERR) != 0;
+
+    bbDMAClearFlags(descriptor);
+
+    if (!transferError) {
+        return false;
+    }
+
+#ifdef DEBUG_COUNT_INTERRUPT
+    bbPort->errorIrq++;
+#endif
+    bbPort->reinitRequired = true;
+
+    return true;
+}
+
+static inline bool bbDMAEventPending(dmaChannelDescriptor_t *descriptor)
+{
+    return (DMA_GET_FLAG_STATUS(descriptor, STATUSBLOCK) != 0)
+        || (DMA_GET_FLAG_STATUS(descriptor, STATUSERR) != 0);
+}
+#endif
 
 void bbDshotRequestTelemetry(unsigned motorIndex);
 bool bbDshotIsMotorIdle(unsigned motorIndex);

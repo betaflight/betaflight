@@ -77,6 +77,7 @@
 #define NVIC_PRIO_SDIO_DMA                 NVIC_BUILD_PRIORITY(0, 0)
 
 // utility macros to join/split priority
+#ifndef NVIC_PRIORITY_GROUPING
 #ifdef USE_HAL_DRIVER
 
 #define NVIC_PRIORITY_GROUPING NVIC_PRIORITYGROUP_2
@@ -97,4 +98,5 @@
 #define NVIC_BUILD_PRIORITY(base,sub) (((((base)<<(4-(7-(NVIC_PRIORITY_GROUPING>>8))))|((sub)&(0x0f>>(7-(NVIC_PRIORITY_GROUPING>>8)))))<<4)&0xf0)
 #define NVIC_PRIORITY_BASE(prio) (((prio)>>(4-(7-(NVIC_PRIORITY_GROUPING>>8))))>>4)
 #define NVIC_PRIORITY_SUB(prio) (((prio)&(0x0f>>(7-(NVIC_PRIORITY_GROUPING>>8))))>>4)
+#endif
 #endif

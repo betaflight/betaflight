@@ -384,3 +384,5 @@ picotool_clean:
 	$(V1) [ ! -d "$(PICOTOOL_DIR)" ] || $(RM) -rf $(PICOTOOL_DIR)
 	@echo " CLEAN        $(PICOTOOL_DL_DIR)"
 	$(V1) [ ! -d "$(PICOTOOL_DL_DIR)" ] || $(RM) -rf $(PICOTOOL_DL_DIR)
+
+include $(wildcard $(PLATFORM_DIR)/*/mk/tools.mk)

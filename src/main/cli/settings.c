@@ -428,6 +428,9 @@ static const char * const lookupOverclock[] = {
 #elif defined(APM32F405xx) || defined(APM32F407xx)
     "192MHZ", "216MHZ", "240MHZ"
 #endif
+#if ENABLE_OVERCLOCK_336_MHZ
+    "336MHZ",
+#endif
 };
 #endif
 

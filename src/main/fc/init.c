@@ -183,6 +183,7 @@
 void targetPreInit(void);
 #endif
 
+
 uint8_t systemState = SYSTEM_STATE_INITIALISING;
 
 static enum {
@@ -205,6 +206,8 @@ void busSwitchInit(void)
     IOLo(busSwitchResetPin);
 }
 #endif
+
+
 
 static void configureSPIBusses(void)
 {
@@ -277,6 +280,7 @@ void initPhase1(void)
 
     // initialize IO (needed for all IO operations)
     IOInitGlobal();
+
 
 #if defined(USE_TARGET_CONFIG)
     // Call once before the config is loaded for any target specific configuration required to support loading the config
@@ -487,7 +491,21 @@ void initPhase2(void)
 #endif
 
 #ifdef USE_OVERCLOCK
+#if defined(UM324xF)
+    {
+        static const uint16_t overclockMhzTable[] = {
+            0, // OFF (use default clock)
+#if ENABLE_OVERCLOCK_336_MHZ
+            336,
+#endif
+        };
+        const uint8_t idx = systemConfig()->cpu_overclock;
+        const uint16_t mhz = (idx < ARRAYLEN(overclockMhzTable)) ? overclockMhzTable[idx] : 0;
+        OverclockRebootIfNecessary(mhz);
+    }
+#else
     OverclockRebootIfNecessary(systemConfig()->cpu_overclock);
+#endif
 #endif
 
     // Configure MCO output after config is stable

@@ -140,8 +140,13 @@ FAST_CODE void pwmWriteDshotInt(uint8_t index, uint16_t value)
         motor->timer->timerDmaSources |= motor->timerDmaSource;
 
 #ifdef USE_FULL_LL_DRIVER
+#if defined(UM324xF)
+        xLL_EX_DMA_DisableResource(motor->dmaRef);
+        xLL_EX_DMA_SetDataLength(motor->dmaRef, bufferSize);
+#else
         xLL_EX_DMA_SetDataLength(motor->dmaRef, bufferSize);
         xLL_EX_DMA_EnableResource(motor->dmaRef);
+#endif
 #else
         xDMA_SetCurrDataCounter(motor->dmaRef, bufferSize);
 
@@ -234,7 +239,11 @@ FAST_CODE_NOINLINE bool pwmTelemetryDecode(void)
         }
         if (dmaMotors[i].isInput) {
 #ifdef USE_FULL_LL_DRIVER
+#if defined(UM324xF)
+            uint32_t edges = xLL_EX_DMA_GetDataLength(dmaMotors[i].dmaRef);
+#else
             uint32_t edges = GCR_TELEMETRY_INPUT_LEN - xLL_EX_DMA_GetDataLength(dmaMotors[i].dmaRef);
+#endif
 #else
             uint32_t edges = GCR_TELEMETRY_INPUT_LEN - xDMA_GetCurrDataCounter(dmaMotors[i].dmaRef);
 #endif
