@@ -21,10 +21,18 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 #include "platform.h"
 
 #if SPI_TRAIT_HANDLE
 struct spiHalHandle_s {
     SPI_HandleTypeDef hal;
 };
+#endif
+
+#if SPI_TRAIT_DMA_STOP_RESULT
+struct extDevice_s;
+bool spiInternalTryStopDMA(const struct extDevice_s *dev);
+void spiInternalAbortDMA(const struct extDevice_s *dev);
 #endif

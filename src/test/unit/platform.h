@@ -42,6 +42,11 @@
 #define FAST_DATA
 #define RAM_CODE
 
+// Unit tests bypass the defaults in target/common_post.h.
+#ifndef SDIO_WRITE_CACHE_ATTRIBUTES
+#define SDIO_WRITE_CACHE_ATTRIBUTES
+#endif
+
 
 #define PID_PROFILE_COUNT 4
 #define CONTROL_RATE_PROFILE_COUNT 4
@@ -98,7 +103,9 @@ typedef struct
 } ADC_TypeDef;
 
 #define SPIDEV_COUNT 0
+#ifndef I2CDEV_COUNT
 #define I2CDEV_COUNT 0
+#endif
 #define GYRO_COUNT 1
 
 #define WS2811_DMA_TC_FLAG (void *)1

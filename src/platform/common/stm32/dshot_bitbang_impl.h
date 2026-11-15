@@ -124,6 +124,13 @@ typedef struct dmaRegCache_s {
     uint32_t CBR1;
     uint32_t CSAR;
     uint32_t CDAR;
+#elif defined(UM324xF)
+    uint32_t SAR;
+    uint32_t DAR;
+    uint32_t CTLL;
+    uint32_t CTLH;
+    uint32_t CFGL;
+    uint32_t CFGH;
 #else
 #error No MCU dependent code here
 #endif
@@ -161,6 +168,9 @@ typedef struct bbPort_s {
     uint16_t dmaSource;
 
     dmaResource_t *dmaResource; // DMA resource for this port & timer channel
+#if defined(UM324xF)
+    dmaChannelDescriptor_t *dmaDescriptor;
+#endif
     uint32_t dmaChannel;        // DMA channel or peripheral request
 
     uint8_t direction;
@@ -209,6 +219,9 @@ typedef struct bbPort_s {
     bool inputActive;
     volatile bool telemetryPending;
     bool telemetryAborted;
+#if defined(UM324xF)
+    volatile bool telemetryReady;
+#endif
 
     // Misc
 
@@ -296,7 +309,10 @@ void bbTIM_DMACmd(void *TIMx, uint16_t TIM_DMASource, confirm_state NewState);
 void bbTIM_DMACmd(void *TIMx, uint16_t TIM_DMASource, FunctionalState NewState);
 #endif
 void bbDMA_ITConfig(bbPort_t *bbPort);
-#ifdef AT32F435
+#if defined(UM324xF)
+bool bbDMAStop(bbPort_t *bbPort);
+void bbDMAEnable(bbPort_t *bbPort);
+#elif defined(AT32F435)
 void bbDMA_Cmd(bbPort_t *bbPort, confirm_state NewState);
 #else
 void bbDMA_Cmd(bbPort_t *bbPort, FunctionalState NewState);
@@ -344,6 +360,19 @@ static inline bool bbDMAWaitStopped(dmaResource_t *dmaResource)
 #define BB_DMA_FLAGS (DMA_IT_TCIF | DMA_IT_HTIF | DMA_IT_TEIF)
 #endif
 
+static inline void bbDMAClearFlags(dmaChannelDescriptor_t *descriptor)
+{
+#if defined(UM324xF)
+    // DW DMA uses one per-channel bitmap register for each event type.
+    DMA_CLEAR_FLAG(descriptor, CLEARTFR);
+    DMA_CLEAR_FLAG(descriptor, CLEARBLOCK);
+    DMA_CLEAR_FLAG(descriptor, CLEARSRCTRAN);
+    DMA_CLEAR_FLAG(descriptor, CLEARDSTTRAN);
+    DMA_CLEAR_FLAG(descriptor, CLEARERR);
+#else
+    DMA_CLEAR_FLAG(descriptor, BB_DMA_FLAGS);
+#endif
+}
 // Clear the stream's status flags, and report whether the transfer failed.
 // Returns true on a transfer error, in which case the port has been flagged for
 // reinitialisation and the caller must return without doing any direction work.
@@ -371,9 +400,13 @@ static inline bool bbDMAWaitStopped(dmaResource_t *dmaResource)
 // drive the line against it (#15533).
 static inline bool bbDMAServiceFlags(bbPort_t *bbPort, dmaChannelDescriptor_t *descriptor)
 {
+#if defined(UM324xF)
+    const bool transferError = DMA_GET_FLAG_STATUS(descriptor, STATUSERR) != 0;
+#else
     const bool transferError = DMA_GET_FLAG_STATUS(descriptor, DMA_IT_TEIF) != 0;
+#endif
 
-    DMA_CLEAR_FLAG(descriptor, BB_DMA_FLAGS);
+    bbDMAClearFlags(descriptor);
 
     if (!transferError) {
         return false;
@@ -385,6 +418,16 @@ static inline bool bbDMAServiceFlags(bbPort_t *bbPort, dmaChannelDescriptor_t *d
     bbPort->reinitRequired = true;
 
     return true;
+}
+
+static inline bool bbDMAEventPending(dmaChannelDescriptor_t *descriptor)
+{
+#if defined(UM324xF)
+    return (DMA_GET_FLAG_STATUS(descriptor, STATUSBLOCK) != 0)
+        || (DMA_GET_FLAG_STATUS(descriptor, STATUSERR) != 0);
+#else
+    return DMA_GET_FLAG_STATUS(descriptor, DMA_IT_TCIF | DMA_IT_TEIF) != 0;
+#endif
 }
 
 void bbDshotRequestTelemetry(unsigned motorIndex);
