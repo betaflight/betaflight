@@ -703,6 +703,12 @@ sitl_attitude_unittest_SRC := \
 sitl_attitude_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
+sitl_dshot_unittest_SRC := \
+		$(TEST_DIR)/sitl_dshot_unittest_c.c
+
+sitl_dshot_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
