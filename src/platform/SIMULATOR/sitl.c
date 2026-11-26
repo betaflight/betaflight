@@ -35,6 +35,8 @@
 #include "drivers/exti.h"
 #include "drivers/io.h"
 #include "drivers/dma.h"
+#include "drivers/dshot.h"
+#include "drivers/dshot_command.h"
 #include "drivers/motor_impl.h"
 #include "drivers/serial.h"
 #include "drivers/serial_tcp.h"
@@ -83,6 +85,7 @@
 #include "sitl_attitude.h"
 #include "sitl_gyro.h"
 #include "sitl_rate.h"
+#include "sitl_dshot.h"
 #ifdef _WIN32
 #include "sitl_win32.h"
 #endif
@@ -923,20 +926,8 @@ static void pwmShutdownPulsesForAllMotors(void)
     // NOOP
 }
 
-static void pwmCompleteMotorUpdate(void)
+static void sendMotorPackets(void)
 {
-    // send to simulator
-    // for gazebo8 ArduCopterPlugin remap, normal range = [0.0, 1.0], 3D rang = [-1.0, 1.0]
-
-    double outScale = 1000.0;
-    if (featureIsEnabled(FEATURE_3D)) {
-        outScale = 500.0;
-    }
-
-    for (int i = 0; i < 4; i++) {
-        pwmPkt.motor_speed[i] = motorsPwm[i] / outScale;
-    }
-
     const uint64_t nowUs = micros64_real();
     pthread_mutex_lock(&clockLock);
     const bool noSimulator = !lastFdmRealUs || nowUs > lastFdmRealUs + SITL_FDM_TIMEOUT_US;
@@ -957,6 +948,23 @@ static void pwmCompleteMotorUpdate(void)
         }
     }
     pthread_mutex_unlock(&outputLock);
+}
+
+static void pwmCompleteMotorUpdate(void)
+{
+    // send to simulator
+    // for gazebo8 ArduCopterPlugin remap, normal range = [0.0, 1.0], 3D rang = [-1.0, 1.0]
+
+    double outScale = 1000.0;
+    if (featureIsEnabled(FEATURE_3D)) {
+        outScale = 500.0;
+    }
+
+    for (int i = 0; i < 4; i++) {
+        pwmPkt.motor_speed[i] = motorsPwm[i] / outScale;
+    }
+
+    sendMotorPackets();
 }
 
 void servoWrite(uint8_t index, float value)
@@ -1007,6 +1015,96 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig,
 
     return true;
 }
+
+#ifdef USE_DSHOT
+static uint16_t dshotValues[MAX_SUPPORTED_MOTORS];
+static bool dshotReversed[MAX_SUPPORTED_MOTORS];
+
+static void dshotWriteMotorInt(uint8_t index, uint16_t value)
+{
+    if (index >= pwmMotorCount || index >= MAX_SUPPORTED_MOTORS) {
+        return;
+    }
+
+    if (dshotCommandIsProcessing()) {
+        value = dshotCommandGetCurrent(index);
+    }
+    dshotValues[index] = value;
+}
+
+static void dshotWriteMotor(uint8_t index, float value)
+{
+    dshotWriteMotorInt(index, lrintf(value));
+}
+
+static bool dshotIsMotorIdle(unsigned index)
+{
+    return index >= MAX_SUPPORTED_MOTORS || dshotValues[index] == DSHOT_CMD_MOTOR_STOP;
+}
+
+static void dshotRequestTelemetry(unsigned index)
+{
+    UNUSED(index);
+}
+
+static void dshotCompleteMotorUpdate(void)
+{
+    // Only the frames a real ESC gets
+    if (dshotCommandQueueEmpty() || dshotCommandOutputIsEnabled(dshotMotorCount)) {
+        const bool is3D = featureIsEnabled(FEATURE_3D);
+        for (unsigned i = 0; i < pwmMotorCount && i < MAX_SUPPORTED_MOTORS; i++) {
+            const float speed = sitlDshotMotorSpeed(dshotValues[i], is3D, &dshotReversed[i]);
+            if (i < ARRAYLEN(pwmPkt.motor_speed)) {
+                pwmPkt.motor_speed[i] = speed;
+            }
+            if (i < ARRAYLEN(pwmRawPkt.pwm_output_raw)) {
+                pwmRawPkt.pwm_output_raw[i] = dshotConvertToExternal(dshotValues[i]);
+            }
+        }
+    }
+
+    sendMotorPackets();
+}
+
+static const motorVTable_t dshotVTable = {
+    .postInit = motorPostInitNull,
+    .convertExternalToMotor = dshotConvertFromExternal,
+    .convertMotorToExternal = dshotConvertToExternal,
+    .enable = pwmEnableMotors,
+    .disable = pwmDisableMotors,
+    .isMotorEnabled = pwmIsMotorEnabled,
+    .decodeTelemetry = motorDecodeTelemetryNull,
+    .write = dshotWriteMotor,
+    .writeInt = dshotWriteMotorInt,
+    .updateComplete = dshotCompleteMotorUpdate,
+    .shutdown = pwmShutdownPulsesForAllMotors,
+    .requestTelemetry = dshotRequestTelemetry,
+    .isMotorIdle = dshotIsMotorIdle,
+    .getMotorIO = NULL,
+};
+
+bool dshotPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig)
+{
+    UNUSED(motorConfig);
+
+    if (!device) {
+        return false;
+    }
+
+    pwmMotorCount = device->count;
+    dshotMotorCount = device->count;
+    device->vTable = &dshotVTable;
+
+    printf("Initialized DShot motor count %d\n", pwmMotorCount);
+    pwmRawPkt.motorCount = pwmMotorCount;
+
+    for (int motorIndex = 0; motorIndex < MAX_SUPPORTED_MOTORS && motorIndex < pwmMotorCount; motorIndex++) {
+        pwmMotors[motorIndex].enabled = true;
+    }
+
+    return true;
+}
+#endif
 
 // stack part
 char _estack;
