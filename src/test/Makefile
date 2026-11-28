@@ -1190,6 +1190,8 @@ psas_unittest_SRC :=  \
 
 psas_unittest_DEFINES := \
 		ENABLE_PSAS=1 \
+		USE_PITOT= \
+		USE_WING= \
 
 # Please tweak the following variable definitions as needed by your
 # project, except GTEST_HEADERS, which you can use in your own targets

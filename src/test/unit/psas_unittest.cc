@@ -28,14 +28,15 @@ extern "C" {
     #include "build/debug.h"
     #include "sensors/gyro.h"
     #include "sensors/acceleration.h"
+    #include "sensors/pitot.h"
     #include "io/gps.h"
     #include "fc/rc_modes.h"
+    #include "fc/runtime_config.h"
 
     float updateAccelZHoldingController(float pitchStick, float accelZ);
 
     pidRuntime_t pidRuntime;
     extern psasRuntime_t psasRuntime;
-    extern psas_data_t psasData;
     extern psas_trimming_data_t psasTrimmingData;
     struct psasProfile_s *currentPsasProfile;
     struct pidProfile_s *currentPidProfile;
@@ -44,6 +45,7 @@ extern "C" {
     uint8_t debugMode;
     acc_t acc;
     gyro_t gyro;
+    pitot_t pitot;
     gpsSolutionData_t gpsSol;
     uint8_t stateFlags = 0;
     uint16_t flightModeFlags = 0;
@@ -51,9 +53,18 @@ extern "C" {
     float testRcDeflection[3] = { 0.0f, 0.0f, 0.0f };
     float testStickWithCurves[3] = { 0.0f, 0.0f, 0.0f };
 
+    static bool fixedWing;
+    static bool gyroOverflow;
+    static bool aoaLimiterSwitch;
+    static bool pitotConfigured;
+    static bool pitotCalibrated;
+    static uint8_t currentPsasProfileIndex;
+    static uint32_t sensorMask;
+    static float tpaFactors[XYZ_AXIS_COUNT];
+
     bool isFixedWing(void)
     {
-        return true;
+        return fixedWing;
     }
 
     float getStickDeflectionWithCurves(int axis)
@@ -65,18 +76,566 @@ extern "C" {
     float getTpaFactor(const pidProfile_t *pidProfile, int axis, term_e term)
     {
         UNUSED(pidProfile);
-        UNUSED(axis);
-        UNUSED(term);
-        return 1.0f;
+        return term == TERM_D ? tpaFactors[axis] : 1.0f;
     }
     bool IS_RC_MODE_ACTIVE(boxId_e boxId)
     {
-        UNUSED(boxId);
-        return false;
+        return boxId == BOXAOALIMITER && aoaLimiterSwitch;
     }
-    bool sensors(uint32_t mask) { return (mask == SENSOR_ACC) || (mask == SENSOR_PITOT); }
-    bool gyroOverflowDetected(void) { return false; }
-    uint8_t getCurrentPsasProfileIndex(void) { return 0; }
+    bool sensors(uint32_t mask) { return (sensorMask & mask) != 0; }
+    bool gyroOverflowDetected(void) { return gyroOverflow; }
+    bool pitotIsConfigured(void) { return pitotConfigured; }
+    bool pitotIsCalibrated(void) { return pitotCalibrated; }
+    uint8_t getCurrentPsasProfileIndex(void) { return currentPsasProfileIndex; }
+}
+
+class PsasTest : public ::testing::Test {
+protected:
+    psasProfile_t profile;
+
+    void SetUp() override
+    {
+        fixedWing = true;
+        gyroOverflow = false;
+        aoaLimiterSwitch = false;
+        pitotConfigured = false;
+        pitotCalibrated = false;
+        currentPsasProfileIndex = 0;
+        sensorMask = SENSOR_ACC;
+        flightModeFlags = 0;
+        stateFlags = 0;
+
+        memset(&psasData, 0, sizeof(psasData));
+        memset(&psasTrimmingData, 0, sizeof(psasTrimmingData));
+        memset(pidData, 0, sizeof(pidData));
+        memset(testRcDeflection, 0, sizeof(testRcDeflection));
+        memset(testStickWithCurves, 0, sizeof(testStickWithCurves));
+        pidRuntime = {};
+        pidRuntime.dT = 0.001f;
+        acc = {};
+        acc.dev.acc_1G_rec = 1.0f;
+        acc.accADC.z = 1.0f;
+        gyro = {};
+        gpsSol = {};
+        pitot = {};
+        for (float &factor : tpaFactors) {
+            factor = 1.0f;
+        }
+
+        resetPsasProfile(&profile);
+        currentPsasProfile = &profile;
+    }
+
+    void TearDown() override
+    {
+        flightModeFlags = 0;
+        psasHandleMode();
+        currentPsasProfile = nullptr;
+    }
+
+    void startPsas()
+    {
+        psasInit(currentPsasProfile);
+        flightModeFlags = PSAS_MODE;
+    }
+
+    void setGpsSpeed(uint16_t speedCms)
+    {
+        stateFlags |= GPS_FIX;
+        gpsSol.numSat = GPS_MIN_SAT_COUNT + 1;
+        gpsSol.speed3d = speedCms;
+    }
+
+    void configureLiftEstimation()
+    {
+        profile.psas_wing_load = 1000;
+        profile.psas_air_density = 1000;
+        setGpsSpeed(2000);
+    }
+
+    void runPsasForTicks(int ticks)
+    {
+        for (int i = 0; i < ticks; i++) {
+            psasHandleMode();
+        }
+    }
+};
+
+// After fixed-wing activation, switching off reports PSAS_FINISHED once before PSAS_OFF.
+TEST_F(PsasTest, ModeRequiresFixedWingAndPsasSwitch)
+{
+    EXPECT_EQ(psasHandleMode(), PSAS_OFF);
+
+    startPsas();
+    fixedWing = false;
+    EXPECT_EQ(psasHandleMode(), PSAS_OFF);
+
+    fixedWing = true;
+    EXPECT_EQ(psasHandleMode(), PSAS_WORK);
+
+    flightModeFlags = 0;
+    EXPECT_EQ(psasHandleMode(), PSAS_FINISHED);
+    EXPECT_EQ(psasHandleMode(), PSAS_OFF);
+}
+
+// The first update clears all PID terms. A later update preserves a newly written term.
+TEST_F(PsasTest, ModeClearsPidTermsOnlyOnEntry)
+{
+    for (pidAxisData_t &axis : pidData) {
+        axis = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 15.0f };
+    }
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    for (const pidAxisData_t &axis : pidData) {
+        EXPECT_FLOAT_EQ(axis.P, 0.0f);
+        EXPECT_FLOAT_EQ(axis.I, 0.0f);
+        EXPECT_FLOAT_EQ(axis.D, 0.0f);
+        EXPECT_FLOAT_EQ(axis.F, 0.0f);
+        EXPECT_FLOAT_EQ(axis.S, 0.0f);
+        EXPECT_FLOAT_EQ(axis.Sum, 0.0f);
+    }
+
+    pidData[FD_ROLL].I = 3.0f;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(pidData[FD_ROLL].I, 3.0f);
+}
+
+// After re-entry, the first sample produces the same damping and stability as a fresh start.
+TEST_F(PsasTest, ModeExitClearsOutputsAndResetsAxisFilters)
+{
+    testStickWithCurves[FD_ROLL] = 0.25f;
+    gyro.gyroADCf[FD_PITCH] = 200.0f;
+    gyro.gyroADCf[FD_YAW] = -100.0f;
+    profile.psas_pitch_accel_i_gain = 100;
+    profile.psas_pitch_stability_gain = 100;
+    acc.accADC.z = 2.0f;
+    acc.accADC.y = 0.5f;
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    const psas_data_t first = psasData;
+    ASSERT_LT(first.pitch.damping, 0.0f);
+    ASSERT_GT(first.yaw.damping, 0.0f);
+    ASSERT_GT(first.pitch.stability, 0.0f);
+    ASSERT_LT(first.yaw.stability, 0.0f);
+    ASSERT_GT(psasData.pitch.I, 0.0f);
+
+    runPsasForTicks(100);
+    ASSERT_GT(psasData.pitch.damping, first.pitch.damping);
+    ASSERT_LT(psasData.yaw.damping, first.yaw.damping);
+    ASSERT_GT(psasData.pitch.stability, first.pitch.stability);
+    ASSERT_LT(psasData.yaw.stability, first.yaw.stability);
+
+    flightModeFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.I, 0.0f);
+
+    flightModeFlags = PSAS_MODE;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.pitch.damping, first.pitch.damping);
+    EXPECT_FLOAT_EQ(psasData.yaw.damping, first.yaw.damping);
+    EXPECT_FLOAT_EQ(psasData.pitch.stability, first.pitch.stability);
+    EXPECT_FLOAT_EQ(psasData.yaw.stability, first.yaw.stability);
+}
+
+// Check the signed contributions of roll damping and unfiltered pitch and yaw stability.
+TEST_F(PsasTest, CombinesPilotInputWithDampingAndStability)
+{
+    profile.psas_stick_gain[FD_ROLL] = 80;
+    profile.psas_pitch_stability_gain = 100;
+    profile.psas_yaw_stability_gain = 120;
+    profile.psas_accel_z_filter_freq = 0;
+    profile.psas_accel_y_filter_freq = 0;
+    testStickWithCurves[FD_ROLL] = 0.5f;
+    testStickWithCurves[FD_PITCH] = -0.25f;
+    testStickWithCurves[FD_YAW] = 0.25f;
+    gyro.gyroADCf[FD_ROLL] = 500.0f;
+    acc.accADC.z = 2.0f;
+    acc.accADC.y = 0.5f;
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 30.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, -15.0f);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 19.0f);
+}
+
+// With gyro overflow and no accelerometer, each axis follows only the pilot input.
+TEST_F(PsasTest, IgnoresOverflowedGyroAndMissingAccelerometer)
+{
+    profile.psas_pitch_stability_gain = 100;
+    profile.psas_pitch_accel_p_gain = 500;
+    profile.psas_pitch_accel_i_gain = 100;
+    gyroOverflow = true;
+    sensorMask = 0;
+    gyro.gyroADCf[FD_ROLL] = 500.0f;
+    gyro.gyroADCf[FD_PITCH] = 200.0f;
+    gyro.gyroADCf[FD_YAW] = -100.0f;
+    acc.accADC.z = 2.0f;
+    acc.accADC.y = 0.5f;
+    testStickWithCurves[FD_ROLL] = 0.25f;
+    testStickWithCurves[FD_PITCH] = -0.25f;
+    testStickWithCurves[FD_YAW] = 0.5f;
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 25.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, -25.0f);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 50.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.I, 0.0f);
+}
+
+// Full stick deflection at 150% gain saturates each axis at -100% or +100%.
+TEST_F(PsasTest, LimitsControlOutputsOnAllAxes)
+{
+    for (uint8_t &gain : profile.psas_stick_gain) {
+        gain = 150;
+    }
+
+    startPsas();
+    const float directions[] = { 1.0f, -1.0f };
+    for (float direction : directions) {
+        SCOPED_TRACE(direction);
+        for (float &stick : testStickWithCurves) {
+            stick = direction;
+        }
+        ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+        EXPECT_FLOAT_EQ(psasData.roll.Sum, 100.0f * direction);
+        EXPECT_FLOAT_EQ(psasData.pitch.Sum, 100.0f * direction);
+        EXPECT_FLOAT_EQ(psasData.yaw.Sum, 100.0f * direction);
+    }
+}
+
+// A proportional gain alone produces no pitch correction for a 1 g error.
+TEST_F(PsasTest, AccelHoldRequiresIntegralGain)
+{
+    profile.psas_pitch_accel_p_gain = 500;
+    acc.accADC.z = 2.0f;
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.accelP, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.I, 0.0f);
+}
+
+// A 98% pilot command leaves 2% for the pitch integrator in either direction.
+TEST_F(PsasTest, AccelHoldLimitsIntegratorToAvailablePitchOutput)
+{
+    profile.psas_stick_gain[FD_PITCH] = 98;
+    profile.psas_pitch_accel_max = 30;
+    profile.psas_pitch_accel_min = 10;
+    profile.psas_pitch_accel_i_gain = 200;
+
+    const float directions[] = { 1.0f, -1.0f };
+    for (float direction : directions) {
+        SCOPED_TRACE(direction);
+        testStickWithCurves[FD_PITCH] = direction;
+        startPsas();
+        ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+        EXPECT_FLOAT_EQ(psasData.pitch.I, 0.4f * direction);
+
+        runPsasForTicks(7);
+        EXPECT_FLOAT_EQ(psasData.pitch.I, 2.0f * direction);
+        EXPECT_FLOAT_EQ(psasData.pitch.Sum, 100.0f * direction);
+
+        testStickWithCurves[FD_PITCH] = 0.0f;
+        ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+        EXPECT_FLOAT_EQ(psasData.pitch.Sum, 2.0f * direction);
+
+        flightModeFlags = 0;
+        ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+    }
+}
+
+// The mask selects stick and feedback gains independently. PSAS adds yaw trim after scaling.
+TEST_F(PsasTest, TpaGainsApplyOnlyToSelectedTermsAndAxes)
+{
+    profile.psas_speed_curve_enabled_mask = (1 << FD_ROLL) | (1 << FD_YAW)
+        | (1 << (FD_PITCH + XYZ_AXIS_COUNT)) | (1 << (FD_YAW + XYZ_AXIS_COUNT));
+    tpaFactors[FD_ROLL] = 0.5f;
+    tpaFactors[FD_PITCH] = 1.5f;
+    tpaFactors[FD_YAW] = 0.75f;
+    for (float &stick : testStickWithCurves) {
+        stick = 0.4f;
+    }
+    gyro.gyroADCf[FD_ROLL] = 500.0f;
+    profile.psas_trim_enabled_mask = 1 << FD_YAW;
+    psasTrimmingData.output[FD_YAW] = 10.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_PITCH], 1.0f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_YAW], 0.75f);
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 35.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 60.0f);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 40.0f);
+}
+
+// Three GPS speeds exercise the linear roll stick curve, the quadratic curve, and both gain limits.
+TEST_F(PsasTest, GpsSpeedUsesSeparateRollStickCurveAndClampsGains)
+{
+    profile.psas_speed_curve_mode = SPEED_CURVE_MODE_SPEED_GPS;
+    profile.psas_speed_curve_enabled_mask = (1 << FD_ROLL) | (1 << (FD_ROLL + XYZ_AXIS_COUNT))
+        | (1 << (FD_PITCH + XYZ_AXIS_COUNT));
+    profile.psas_speed_main_curve_min = 30;
+    profile.psas_speed_stick_curve_max = 150;
+
+    setGpsSpeed(2500);
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 0.64f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.stick[FD_ROLL], 0.8f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.stick[FD_PITCH], 0.64f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.stick[FD_YAW], 1.0f);
+
+    gpsSol.speed3d = 1000;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 2.0f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.stick[FD_ROLL], 1.5f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.stick[FD_PITCH], 1.5f);
+
+    gpsSol.speed3d = 4000;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 0.3f);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.stick[FD_PITCH], 0.5f);
+}
+
+// A lost GPS fix or a satellite count at the minimum threshold restores unity gain.
+TEST_F(PsasTest, GpsSpeedFallsBackToReferenceWithoutFixOrEnoughSatellites)
+{
+    profile.psas_speed_curve_mode = SPEED_CURVE_MODE_SPEED_GPS;
+    profile.psas_speed_curve_enabled_mask = 1 << FD_ROLL;
+    setGpsSpeed(4000);
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 0.25f);
+
+    stateFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 1.0f);
+
+    stateFlags = GPS_FIX;
+    gpsSol.numSat = GPS_MIN_SAT_COUNT;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 1.0f);
+}
+
+// The TPA estimate of 40 m/s gives a gain of 0.25 with GPS at the reference speed.
+TEST_F(PsasTest, EstimatedAirspeedUsesTpaSpeed)
+{
+    profile.psas_speed_curve_mode = SPEED_CURVE_MODE_AIRSPEED_TPA;
+    profile.psas_speed_curve_enabled_mask = 1 << FD_PITCH;
+    pidRuntime.tpaSpeed.speed = 40.0f;
+    setGpsSpeed(2000);
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_PITCH], 0.25f);
+}
+
+// The gain returns to unity if the pitot sensor is missing or uncalibrated.
+TEST_F(PsasTest, PitotSpeedRequiresSensorAndCalibration)
+{
+    profile.psas_speed_curve_mode = SPEED_CURVE_MODE_AIRSPEED_PITOT;
+    profile.psas_speed_curve_enabled_mask = 1 << FD_YAW;
+    pitotConfigured = true;
+    pitotCalibrated = true;
+    pitot.airspeed = 4000.0f;
+    startPsas();
+
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_YAW], 1.0f);
+
+    sensorMask |= SENSOR_PITOT;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_YAW], 0.25f);
+
+    pitotCalibrated = false;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_YAW], 1.0f);
+}
+
+// Losing the GPS fix restarts the three-second lift validation period.
+TEST_F(PsasTest, LiftReadinessRequiresContinuousValidAirspeed)
+{
+    configureLiftEstimation();
+    profile.psas_aoa_limiter_gain = 100;
+    aoaLimiterSwitch = true;
+    startPsas();
+
+    runPsasForTicks(2000);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_NOT_READY);
+
+    stateFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    setGpsSpeed(2000);
+    runPsasForTicks(2000);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_NOT_READY);
+
+    runPsasForTicks(1100);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
+    EXPECT_FLOAT_EQ(psasData.pitch.I, 0.0f);
+}
+
+// Even with a GPS fix, lift stays invalid until the configured pitot supplies usable pressure data.
+TEST_F(PsasTest, ConfiguredPitotDisablesGpsFallbackForLiftEstimation)
+{
+    configureLiftEstimation();
+    profile.psas_aoa_limiter_gain = 100;
+    aoaLimiterSwitch = true;
+    sensorMask |= SENSOR_PITOT;
+    pitotConfigured = true;
+    pitot.diffPressure = 200.0f;
+    startPsas();
+
+    runPsasForTicks(3100);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_NOT_READY);
+
+    pitotCalibrated = true;
+    runPsasForTicks(3100);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
+
+    pitot.diffPressure = 1.0f;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_NOT_READY);
+}
+
+// A forecast crossing of either lift limit suppresses acceleration hold.
+TEST_F(PsasTest, LiftForecastTakesPriorityOverAccelHoldInBothDirections)
+{
+    configureLiftEstimation();
+    profile.psas_aoa_limiter_gain = 200;
+    profile.psas_servo_time = 100;
+    profile.psas_stick_gain[FD_PITCH] = 5;
+    profile.psas_pitch_accel_min = 10;
+    profile.psas_pitch_accel_p_gain = 500;
+    profile.psas_pitch_accel_i_gain = 100;
+
+    const float directions[] = { 1.0f, -1.0f };
+    for (float direction : directions) {
+        SCOPED_TRACE(direction);
+        aoaLimiterSwitch = true;
+        testStickWithCurves[FD_PITCH] = direction > 0.0f ? 0.0f : 1.0f;
+        acc.accADC.z = direction;
+        startPsas();
+        runPsasForTicks(3100);
+        ASSERT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
+        ASSERT_FLOAT_EQ(psasData.pitch.I, 0.0f);
+
+        // At 2 g the lift coefficient magnitude stays below 1.0. The forecast crosses the limit.
+        acc.accADC.z = 2.0f * direction;
+        ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+        EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ACTIVE);
+        EXPECT_FLOAT_EQ(psasData.pitch.accelP, 0.0f);
+        EXPECT_FLOAT_EQ(psasData.pitch.I, direction);
+
+        aoaLimiterSwitch = false;
+        ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+        EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_DISABLED);
+        EXPECT_FLOAT_EQ(psasData.pitch.accelP, 50.0f * direction);
+        EXPECT_FLOAT_EQ(psasData.pitch.I, 1.1f * direction);
+
+        flightModeFlags = 0;
+        ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+    }
+}
+
+// With acceleration hold disabled, the pitch correction decays toward zero after switch-off.
+TEST_F(PsasTest, LimiterCorrectionDecaysWhenSwitchTurnsOff)
+{
+    configureLiftEstimation();
+    profile.psas_aoa_limiter_gain = 200;
+    profile.psas_servo_time = 100;
+    aoaLimiterSwitch = true;
+    startPsas();
+    runPsasForTicks(3100);
+    ASSERT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
+
+    acc.accADC.z = 2.0f;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    ASSERT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ACTIVE);
+    ASSERT_FLOAT_EQ(psasData.pitch.I, 1.0f);
+
+    aoaLimiterSwitch = false;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_DISABLED);
+    EXPECT_FLOAT_EQ(psasData.pitch.I, 0.999f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 0.999f);
+}
+
+// Yaw assist grows between the lift thresholds and drops to zero when lift becomes invalid.
+TEST_F(PsasTest, RollToYawCrossLinkRampsAndClampsWithLift)
+{
+    configureLiftEstimation();
+    profile.psas_roll_yaw_clift_start = 6;
+    profile.psas_roll_yaw_clift_stop = 9;
+    profile.psas_roll_to_yaw_link = 200;
+    testStickWithCurves[FD_ROLL] = 0.5f;
+    startPsas();
+
+    runPsasForTicks(3100);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 0.0f);
+
+    acc.accADC.z = 1.5f;
+    runPsasForTicks(1000);
+    EXPECT_NEAR(psasData.yaw.Sum, -4.52f, 0.01f);
+
+    acc.accADC.z = 2.0f;
+    runPsasForTicks(1000);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, -10.0f);
+
+    testStickWithCurves[FD_ROLL] = -0.5f;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 10.0f);
+
+    stateFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 0.0f);
+}
+
+// A copied roll gain takes effect immediately when the destination is the active profile.
+TEST_F(PsasTest, CopyProfileOnlyReinitializesActiveDestination)
+{
+    currentPsasProfileIndex = 2;
+    currentPsasProfile = psasProfilesMutable(currentPsasProfileIndex);
+    resetPsasProfile(currentPsasProfile);
+    psasProfile_t *source = psasProfilesMutable(1);
+    resetPsasProfile(source);
+    source->psas_stick_gain[FD_ROLL] = 80;
+    testStickWithCurves[FD_ROLL] = 0.5f;
+    startPsas();
+
+    psasCopyProfile(0, 1);
+    EXPECT_EQ(psasProfiles(0)->psas_stick_gain[FD_ROLL], 80);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 50.0f);
+
+    psasCopyProfile(currentPsasProfileIndex, 1);
+    EXPECT_EQ(currentPsasProfile->psas_stick_gain[FD_ROLL], 80);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 40.0f);
+}
+
+// Out-of-range indices and self-copy leave the active profile and pitch integrator intact.
+TEST_F(PsasTest, CopyProfileIgnoresInvalidIndicesAndSelfCopy)
+{
+    currentPsasProfile = psasProfilesMutable(0);
+    resetPsasProfile(currentPsasProfile);
+    psasInit(currentPsasProfile);
+    psasData.pitch.I = 5.0f;
+
+    psasCopyProfile(0, PSAS_PROFILE_COUNT);
+    psasCopyProfile(PSAS_PROFILE_COUNT, 0);
+    psasCopyProfile(0, 0);
+
+    EXPECT_EQ(currentPsasProfile->psas_stick_gain[FD_ROLL], 100);
+    EXPECT_FLOAT_EQ(psasData.pitch.I, 5.0f);
 }
 
 static void resetPsasState(void)
