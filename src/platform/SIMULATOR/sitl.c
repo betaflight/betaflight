@@ -74,6 +74,7 @@
 #include "fc/rc.h"
 #include "fc/rc_controls.h"
 #include "fc/runtime_config.h"
+#include "sensors/adcinternal.h"
 #include "sensors/current.h"
 #include "sensors/sensors.h"
 #include "sensors/voltage.h"
@@ -339,10 +340,11 @@ static void updateState(const fdm_packet* pkt)
     virtualBaroSet((int32_t)pkt->pressure, 2500);
 #endif
     const voltageSensorADCConfig_t *vbat = voltageSensorADCConfig(VOLTAGE_SENSOR_ADC_VBAT);
+    const uint16_t vrefMv = getVrefMv();
     adcSamples[ADC_BATTERY] = sitlAdcVoltageSample(pkt->battery_voltage, vbat->vbatscale, vbat->vbatresdivval,
-                                                   vbat->vbatresdivmultiplier);
+                                                   vbat->vbatresdivmultiplier, vrefMv);
     adcSamples[ADC_CURRENT] = sitlAdcCurrentSample(pkt->battery_current, currentSensorADCConfig()->scale,
-                                                   currentSensorADCConfig()->offset);
+                                                   currentSensorADCConfig()->offset, vrefMv);
     // A pressure that is not a number would stay in the pitot filter
     virtualPitotSet(sitlPitotPressure(pkt->pitot_pressure), VIRTUAL_PITOT_TEMPERATURE_K);
     // Reconstruct the body-to-world (NWU) attitude quaternion from the packet.
@@ -543,6 +545,10 @@ static void* udpThread(void* data)
         memset(fdmPkt.magnetic_field_xyz, 0, sizeof(fdmPkt.magnetic_field_xyz));
         n = udpRecv(&stateLink, &fdmPkt, sizeof(fdm_packet), 100);
         if (n >= (int)FDM_PACKET_SIZE_BASIC && n % sizeof(double) == 0) {
+            // Part of the field vector: not simulated
+            if (n < (int)(offsetof(fdm_packet, magnetic_field_xyz) + sizeof(fdmPkt.magnetic_field_xyz))) {
+                memset(fdmPkt.magnetic_field_xyz, 0, sizeof(fdmPkt.magnetic_field_xyz));
+            }
             if (!fdm_received) {
                 printf("[SITL] new fdm %d t:%f from %s:%d\n", n, fdmPkt.timestamp, inet_ntoa(stateLink.recv.sin_addr), stateLink.recv.sin_port);
                 fdm_received = true;

@@ -27,26 +27,28 @@ extern "C" {
 #include "sitl_sensors.h"
 }
 
+#define VREF_MV 3300  // getVrefMv() on SITL
+
 // The conversions of voltage.c and current.c, with a 3.3 V reference
 static int centivoltsFromSample(uint16_t sample, int scale, int divider, int multiplier)
 {
-    return (((uint32_t)sample * scale * 3300 / 10 + 0xFFF * 5) / (0xFFF * divider)) / multiplier;
+    return (((uint32_t)sample * scale * VREF_MV / 10 + 0xFFF * 5) / (0xFFF * divider)) / multiplier;
 }
 
 static int centiampsFromSample(uint16_t sample, int scale, int offset)
 {
-    const int32_t millivolts = ((uint32_t)sample * 3300) / 4096;
+    const int32_t millivolts = ((uint32_t)sample * VREF_MV) / 4096;
     return (millivolts * 10000 / scale + offset) / 10;
 }
 
 TEST(SitlSensorsUnittest, VoltageReadsBack)
 {
     for (int cv = 0; cv <= 3600; cv += 7) {
-        EXPECT_NEAR(centivoltsFromSample(sitlAdcVoltageSample(cv / 100.0, 110, 10, 1), 110, 10, 1), cv, 1) << cv;
+        EXPECT_NEAR(centivoltsFromSample(sitlAdcVoltageSample(cv / 100.0, 110, 10, 1, VREF_MV), 110, 10, 1), cv, 1) << cv;
     }
     // 12S
     for (int cv = 0; cv <= 6000; cv += 7) {
-        EXPECT_NEAR(centivoltsFromSample(sitlAdcVoltageSample(cv / 100.0, 200, 10, 1), 200, 10, 1), cv, 2) << cv;
+        EXPECT_NEAR(centivoltsFromSample(sitlAdcVoltageSample(cv / 100.0, 200, 10, 1, VREF_MV), 200, 10, 1), cv, 2) << cv;
     }
 }
 
@@ -54,21 +56,21 @@ TEST(SitlSensorsUnittest, CurrentReadsBack)
 {
     // current.c reads whole millivolts: 2.5 cA steps at the default scale, 10 cA at scale 100
     for (int ca = 0; ca <= 8200; ca += 13) {
-        EXPECT_NEAR(centiampsFromSample(sitlAdcCurrentSample(ca / 100.0, 400, 0), 400, 0), ca, 4) << ca;
+        EXPECT_NEAR(centiampsFromSample(sitlAdcCurrentSample(ca / 100.0, 400, 0, VREF_MV), 400, 0), ca, 4) << ca;
     }
     for (int ca = 0; ca <= 33000; ca += 37) {
-        EXPECT_NEAR(centiampsFromSample(sitlAdcCurrentSample(ca / 100.0, 100, 0), 100, 0), ca, 15) << ca;
+        EXPECT_NEAR(centiampsFromSample(sitlAdcCurrentSample(ca / 100.0, 100, 0, VREF_MV), 100, 0), ca, 15) << ca;
     }
     for (int ca = 50; ca <= 8000; ca += 13) {
-        EXPECT_NEAR(centiampsFromSample(sitlAdcCurrentSample(ca / 100.0, 400, 500), 400, 500), ca, 4) << ca;
+        EXPECT_NEAR(centiampsFromSample(sitlAdcCurrentSample(ca / 100.0, 400, 500, VREF_MV), 400, 500), ca, 4) << ca;
     }
 }
 
 TEST(SitlSensorsUnittest, NotSimulatedReadsZero)
 {
-    EXPECT_EQ(sitlAdcVoltageSample(-1.0, 110, 10, 1), 0);
-    EXPECT_EQ(sitlAdcCurrentSample(-1.0, 400, 0), 0);
-    EXPECT_EQ(sitlAdcCurrentSample(-1.0, -400, -500), 0);
+    EXPECT_EQ(sitlAdcVoltageSample(-1.0, 110, 10, 1, VREF_MV), 0);
+    EXPECT_EQ(sitlAdcCurrentSample(-1.0, 400, 0, VREF_MV), 0);
+    EXPECT_EQ(sitlAdcCurrentSample(-1.0, -400, -500, VREF_MV), 0);
 }
 
 TEST(SitlSensorsUnittest, NotANumberReadsZero)
@@ -78,8 +80,8 @@ TEST(SitlSensorsUnittest, NotANumberReadsZero)
     EXPECT_FALSE(sitlIsFinite(-INFINITY));
     EXPECT_TRUE(sitlIsFinite(0.0));
     EXPECT_TRUE(sitlIsFinite(-12.5));
-    EXPECT_EQ(sitlAdcVoltageSample(NAN, 110, 10, 1), 0);
-    EXPECT_EQ(sitlAdcCurrentSample(NAN, 400, 0), 0);
+    EXPECT_EQ(sitlAdcVoltageSample(NAN, 110, 10, 1, VREF_MV), 0);
+    EXPECT_EQ(sitlAdcCurrentSample(NAN, 400, 0, VREF_MV), 0);
 }
 
 TEST(SitlSensorsUnittest, PitotOutOfRangeReadsZero)
@@ -92,9 +94,9 @@ TEST(SitlSensorsUnittest, PitotOutOfRangeReadsZero)
 
 TEST(SitlSensorsUnittest, ClampsAtFullScale)
 {
-    EXPECT_EQ(sitlAdcVoltageSample(50.0, 110, 10, 1), 4095);
-    EXPECT_EQ(sitlAdcCurrentSample(100.0, 400, 0), 4095);
-    EXPECT_LT(sitlAdcCurrentSample(300.0, 100, 0), 4095);
+    EXPECT_EQ(sitlAdcVoltageSample(50.0, 110, 10, 1, VREF_MV), 4095);
+    EXPECT_EQ(sitlAdcCurrentSample(100.0, 400, 0, VREF_MV), 4095);
+    EXPECT_LT(sitlAdcCurrentSample(300.0, 100, 0, VREF_MV), 4095);
 }
 
 TEST(SitlSensorsUnittest, MagNotSimulated)

@@ -34,9 +34,8 @@ static inline bool sitlIsFinite(double value)
     return (bits & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
 }
 
-// SITL's ADC (12 bits, 3.3 V) holds the samples that the ADC meters turn back into the simulator's values.
-// The defaults read up to 36.3 V and 82.5 A.
-#define SITL_ADC_VREF_MV            3300.0
+// SITL's ADC (12 bits, vrefMv from getVrefMv()) holds the samples that the ADC meters turn back into the
+// simulator's values. At 3.3 V the defaults read up to 36.3 V and 82.5 A.
 
 static inline uint16_t sitlAdcSample(double sample)
 {
@@ -47,21 +46,21 @@ static inline uint16_t sitlAdcSample(double sample)
 }
 
 // voltage.c: cV = sample * scale * vref / 10 / (0xFFF * divider) / multiplier
-static inline uint16_t sitlAdcVoltageSample(double volts, uint8_t scale, uint8_t divider, uint8_t multiplier)
+static inline uint16_t sitlAdcVoltageSample(double volts, uint8_t scale, uint8_t divider, uint8_t multiplier, uint16_t vrefMv)
 {
-    if (!sitlIsFinite(volts) || volts <= 0.0 || scale == 0) {
+    if (!sitlIsFinite(volts) || volts <= 0.0 || scale == 0 || vrefMv == 0) {
         return 0;
     }
-    return sitlAdcSample(volts * 100.0 * multiplier * divider * 0xFFF * 10.0 / (scale * SITL_ADC_VREF_MV));
+    return sitlAdcSample(volts * 100.0 * multiplier * divider * 0xFFF * 10.0 / ((double)scale * vrefMv));
 }
 
 // current.c: mA = mV * 10000 / scale + offset, with mV = sample * vref / 4096
-static inline uint16_t sitlAdcCurrentSample(double amps, int16_t scale, int16_t offsetMa)
+static inline uint16_t sitlAdcCurrentSample(double amps, int16_t scale, int16_t offsetMa, uint16_t vrefMv)
 {
-    if (!sitlIsFinite(amps) || amps < 0.0 || scale == 0) {
+    if (!sitlIsFinite(amps) || amps < 0.0 || scale == 0 || vrefMv == 0) {
         return 0;
     }
-    return sitlAdcSample((amps * 1000.0 - offsetMa) * scale / 10000.0 / SITL_ADC_VREF_MV * 4096.0);
+    return sitlAdcSample((amps * 1000.0 - offsetMa) * scale / 10000.0 / vrefMv * 4096.0);
 }
 
 // The simulator's field (gauss, FRD body frame) as virtual mag samples (X forward, Y left, Z up); full scale 4 G
