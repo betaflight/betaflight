@@ -156,3 +156,75 @@ TEST(SitlRateUnittest, RepeatedTimestampsAreNotAPause)
         EXPECT_FALSE(pause.paused);
     }
 }
+
+TEST(SitlRateUnittest, BackwardStepIsNotAPause)
+{
+    sitlPause_t pause = {};
+
+    EXPECT_FALSE(sitlPauseUpdate(&pause, -1.0, 0.5));
+    EXPECT_FALSE(pause.paused);
+}
+
+TEST(SitlRateUnittest, ClockStopsWhilePaused)
+{
+    sitlClock_t clock = {};
+    sitlPause_t pause = {};
+    double rate = 1.0;
+    const uint64_t resumeNs = 1000000;
+
+    EXPECT_FALSE(sitlClockUpdate(&clock, &pause, &rate, 1000, resumeNs));
+    EXPECT_EQ(1000u, clock.simNs);
+
+    pause.paused = true;
+    EXPECT_FALSE(sitlClockUpdate(&clock, &pause, &rate, 5000, resumeNs));
+    EXPECT_EQ(1000u, clock.simNs);
+
+    // The paused time does not count
+    EXPECT_TRUE(sitlPauseEnd(&pause));
+    EXPECT_FALSE(sitlClockUpdate(&clock, &pause, &rate, 6000, resumeNs));
+    EXPECT_EQ(2000u, clock.simNs);
+}
+
+TEST(SitlRateUnittest, ClockResumesFromTheTimeout)
+{
+    sitlClock_t clock = {};
+    sitlPause_t pause = {};
+    double rate = 2.0;
+    const uint64_t resumeNs = 3000;
+
+    pause.paused = true;
+    pause.stillRealTime = 0.2;
+    EXPECT_FALSE(sitlClockUpdate(&clock, &pause, &rate, 1000, resumeNs));
+    EXPECT_EQ(0u, clock.simNs);
+
+    // The simulator quit: real time from the timeout on
+    EXPECT_TRUE(sitlClockUpdate(&clock, &pause, &rate, 5000, resumeNs));
+    EXPECT_FALSE(pause.paused);
+    EXPECT_EQ(0.0, pause.stillRealTime);
+    EXPECT_EQ(1.0, rate);
+    EXPECT_EQ(2000u, clock.simNs);
+
+    EXPECT_FALSE(sitlClockUpdate(&clock, &pause, &rate, 6000, resumeNs));
+    EXPECT_EQ(3000u, clock.simNs);
+}
+
+TEST(SitlRateUnittest, ClockIsMonotonicAcrossRateChanges)
+{
+    sitlClock_t clock = {};
+    sitlPause_t pause = {};
+    double rate = 2.0;
+    const uint64_t resumeNs = 0;
+
+    sitlClockUpdate(&clock, &pause, &rate, 1000, resumeNs);
+    EXPECT_EQ(2000u, clock.simNs);
+
+    rate = 0.5;
+    sitlClockUpdate(&clock, &pause, &rate, 2000, resumeNs);
+    EXPECT_EQ(2500u, clock.simNs);
+
+    // Real time going back does not move the clock
+    sitlClockUpdate(&clock, &pause, &rate, 1500, resumeNs);
+    EXPECT_EQ(2500u, clock.simNs);
+    sitlClockUpdate(&clock, &pause, &rate, 3000, resumeNs);
+    EXPECT_EQ(3000u, clock.simNs);
+}

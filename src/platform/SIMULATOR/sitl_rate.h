@@ -21,6 +21,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define SITL_RATE_WARMUP_SECONDS 0.1
 #define SITL_RATE_WINDOW_SECONDS 0.025
@@ -120,6 +121,9 @@ static inline bool sitlPauseUpdate(sitlPause_t *pause, double deltaSim, double d
 {
     const bool wasPaused = pause->paused;
 
+    if (deltaSim < 0.0) {
+        return false;  // the simulator restarted: not a pause
+    }
     if (deltaSim > 0.0) {
         pause->stillRealTime = 0.0;
         pause->paused = false;
@@ -129,4 +133,43 @@ static inline bool sitlPauseUpdate(sitlPause_t *pause, double deltaSim, double d
     }
 
     return pause->paused != wasPaused;
+}
+
+// Returns true when there was a pause to end
+static inline bool sitlPauseEnd(sitlPause_t *pause)
+{
+    const bool wasPaused = pause->paused;
+
+    pause->paused = false;
+    pause->stillRealTime = 0.0;
+
+    return wasPaused;
+}
+
+typedef struct sitlClock_s {
+    uint64_t realNs;  // real time of the last update
+    uint64_t simNs;
+} sitlClock_t;
+
+// Runs the clock to realNs at *rate, frozen while paused. A paused simulator that sends nothing until resumeNs
+// has quit: the clock runs again at real time from resumeNs. Returns true when that ends the pause
+static inline bool sitlClockUpdate(sitlClock_t *clock, sitlPause_t *pause, double *rate, uint64_t realNs, uint64_t resumeNs)
+{
+    bool resumed = false;
+
+    if (pause->paused && realNs > resumeNs) {
+        if (clock->realNs < resumeNs) {
+            clock->realNs = resumeNs;
+        }
+        resumed = sitlPauseEnd(pause);
+        *rate = 1.0;
+    }
+    if (realNs > clock->realNs) {
+        if (!pause->paused) {
+            clock->simNs += (uint64_t)((realNs - clock->realNs) * *rate);
+        }
+        clock->realNs = realNs;
+    }
+
+    return resumed;
 }
