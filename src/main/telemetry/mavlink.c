@@ -882,7 +882,7 @@ static uint8_t handleNavLand(const mavlinkCommand_t *cmd)
 #endif
 }
 
-#if ENABLE_REMOTE_ARM && !defined(USE_WING)
+#if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
 #define TAKEOFF_MIN_CLIMB_CM 100
 
 static uint8_t takeoffReadiness(void)
@@ -1080,7 +1080,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
         return handleRebootShutdown(param[0]);
 #if ENABLE_FLIGHT_PLAN
-#if ENABLE_REMOTE_ARM && !defined(USE_WING)
+#if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
     case MAV_CMD_NAV_TAKEOFF:
         return handleNavTakeoff(cmd);
 #endif
