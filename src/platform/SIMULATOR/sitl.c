@@ -297,7 +297,7 @@ static void updateState(const fdm_packet* pkt)
     static double last_timestamp = 0; // in seconds
     static uint64_t last_realtime = 0; // in uS
 
-    if (virtualAccDev == NULL || virtualGyroDev == NULL) {
+    if (virtualGyroDev == NULL) {
         return; // SITL is still booting
     }
 
@@ -330,7 +330,9 @@ static void updateState(const fdm_packet* pkt)
     x = constrain(accX * ACC_SCALE, -32767, 32767);
     y = constrain(accY * ACC_SCALE, -32767, 32767);
     z = constrain(accZ * ACC_SCALE, -32767, 32767);
-    virtualAccSet(virtualAccDev, x, y, z);
+    if (virtualAccDev) { // NULL while booting and with acc_hardware = NONE
+        virtualAccSet(virtualAccDev, x, y, z);
+    }
 
     // Map simulator IMU angular velocity (FRD sensor frame) onto Betaflight gyro
     // axes; see sitlGyroBodyFromSim() for the frame conversion.
