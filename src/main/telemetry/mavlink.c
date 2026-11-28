@@ -61,6 +61,7 @@
 #include "flight/flight_plan_nav.h"
 #include "flight/mixer.h"
 #include "flight/pid.h"
+#include "flight/pos_hold.h"
 #include "flight/imu.h"
 #include "flight/failsafe.h"
 #include "flight/position.h"
@@ -881,12 +882,13 @@ static uint8_t handleNavLand(const mavlinkCommand_t *cmd)
 #endif
 }
 
-#if ENABLE_REMOTE_ARM && !defined(USE_WING)
+#if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
 #define TAKEOFF_MIN_CLIMB_CM 100
 
 static uint8_t takeoffReadiness(void)
 {
-    if (!ARMING_FLAG(ARMED) || !sensors(SENSOR_ACC) || !STATE(GPS_FIX) || !STATE(GPS_FIX_HOME) || !isAltitudeAvailable()) {
+    if (!ARMING_FLAG(ARMED) || !sensors(SENSOR_ACC) || !STATE(GPS_FIX) || !STATE(GPS_FIX_HOME) || !isAltitudeAvailable()
+        || !posHoldReady()) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
     if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotConfig()->hoverThrottle == 0) {
@@ -1078,7 +1080,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
         return handleRebootShutdown(param[0]);
 #if ENABLE_FLIGHT_PLAN
-#if ENABLE_REMOTE_ARM && !defined(USE_WING)
+#if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
     case MAV_CMD_NAV_TAKEOFF:
         return handleNavTakeoff(cmd);
 #endif
