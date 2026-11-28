@@ -75,7 +75,7 @@ extern "C" {
     extern float testAltitudeDerivativeCmS;
     extern float testAltitudeAccelerationCmS;
     extern float testCosTiltAngle;
-    extern throttleStatus_e testThrottleStatus;
+    extern bool testRxChannelsValid;
     extern bool testEstimatorUpdatePending;
     extern timeDelta_t testTaskDeltaTimeUs;
     extern bool testNavActive;
@@ -106,7 +106,7 @@ protected:
         testAltitudeDerivativeCmS = 0.0f;
         testAltitudeAccelerationCmS = 0.0f;
         testCosTiltAngle = 1.0f;
-        testThrottleStatus = THROTTLE_LOW;
+        testRxChannelsValid = true;
         testEstimatorUpdatePending = false;
         testTaskDeltaTimeUs = TASK_PERIOD_HZ(ALTHOLD_TASK_RATE_HZ);
         testNavActive = false;
@@ -137,6 +137,7 @@ protected:
         ahCfg->climbRate = 50;
 
         rxConfigMutable()->mincheck = 1050;
+        rcCommand[THROTTLE] = rcUsToThrottle(1500);
 
         autopilotInit();
         altHoldInit();
@@ -389,11 +390,31 @@ TEST_F(AltholdControlUnittest, FailsafeOutsideItsLandingPhaseHoldsAltitude)
     enterAltHoldAt(2000.0f);
     testFailsafePhase = FAILSAFE_AUTOPILOT;
     // nor do the failsafe stick values move the target
-    testThrottleStatus = THROTTLE_HIGH;
     rcCommand[THROTTLE] = 0.1f;
     debugMode = DEBUG_AUTOPILOT_ALTITUDE;
     runAltHoldSeconds(1.0f);
     EXPECT_FALSE(autopilotIsLanding());
+    EXPECT_EQ(2000, debug[1]);
+}
+
+TEST_F(AltholdControlUnittest, StickAtTheBottomDescendsAtTheClimbRate)
+{
+    enterAltHoldAt(2000.0f);
+    rcCommand[THROTTLE] = 0.0f;
+    debugMode = DEBUG_AUTOPILOT_ALTITUDE;
+    runAltHoldSeconds(0.5f);
+    EXPECT_FALSE(autopilotIsLanding());
+    EXPECT_NEAR(1750.0f, debug[1], 10.0f);   // climb_rate 50 is 5m/s
+}
+
+TEST_F(AltholdControlUnittest, FailsafeSubstitutedThrottleDoesNotDescend)
+{
+    // Stage 1 RX loss substitutes rxfail throttle before failsafeIsActive() becomes true
+    enterAltHoldAt(2000.0f);
+    testRxChannelsValid = false;
+    rcCommand[THROTTLE] = 0.0f;
+    debugMode = DEBUG_AUTOPILOT_ALTITUDE;
+    runAltHoldSeconds(1.0f);
     EXPECT_EQ(2000, debug[1]);
 }
 
@@ -506,7 +527,7 @@ extern "C" {
     float testAltitudeDerivativeCmS = 0.0f;
     float testAltitudeAccelerationCmS = 0.0f;
     float testCosTiltAngle = 1.0f;
-    throttleStatus_e testThrottleStatus = THROTTLE_LOW;
+    bool testRxChannelsValid = true;
 
     float getAltitudeCm(void) { return testAltitudeCm; }
     float getAltitudeDerivative(void) { return testAltitudeDerivativeCmS; }
@@ -582,5 +603,5 @@ extern "C" {
         return testTaskDeltaTimeUs;
     }
 
-    throttleStatus_e calculateThrottleStatus() { return testThrottleStatus; }
+    bool rxAreFlightChannelsValid(void) { return testRxChannelsValid; }
 }
