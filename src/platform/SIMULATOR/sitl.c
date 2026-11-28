@@ -108,6 +108,7 @@ static sitlRateEstimator_t simRateEstimator;
 static sitlPause_t simPause;
 static pthread_mutex_t clockLock = PTHREAD_MUTEX_INITIALIZER;
 #define SITL_FDM_TIMEOUT_US (500 * 1000)  // no FDM packet for this long: no simulator
+#define SITL_RAW_OUTPUT_INTERVAL_US (50 * 1000)  // 20 Hz
 static uint64_t lastFdmRealUs;
 static pthread_t tcpWorker, udpWorker, udpWorkerRC;
 static bool workerRunning = true;
@@ -278,11 +279,6 @@ int lockMainPID(void)
 #define ACC_SCALE (256 / 9.80665)
 #define GYRO_SCALE (16.4)
 
-static void sendMotorUpdate(void)
-{
-    udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet));
-}
-
 // With outputLock held
 static void sendReply(void)
 {
@@ -292,7 +288,25 @@ static void sendReply(void)
     outputsWaiting = false;
 }
 
-static uint64_t sitlClockAdvance(void);
+// One reply for each FDM packet: now if outputs are waiting, else with the next motor update. A paused main loop
+// sends nothing: reply now with the last outputs (a simulator may resend a frame until it gets one)
+static void replyToFdm(bool paused)
+{
+    pthread_mutex_lock(&outputLock);
+    if (outputsWaiting || paused) {
+        sendReply();
+    } else {
+        fdmSinceReply = true;
+    }
+    pthread_mutex_unlock(&outputLock);
+}
+
+static void printPause(bool paused)
+{
+    printf("[SITL] simulator %s\n", paused ? "paused" : "resumed");
+}
+
+static bool sitlClockAdvance(void);
 
 static void updateState(const fdm_packet* pkt)
 {
@@ -307,18 +321,24 @@ static void updateState(const fdm_packet* pkt)
     const uint64_t realtime_now = micros64_real();
     if (!last_realtime || realtime_now > last_realtime + SITL_FDM_TIMEOUT_US) {
         pthread_mutex_lock(&clockLock);
-        sitlClockAdvance();
+        const bool resumed = sitlClockAdvance();
         lastFdmRealUs = realtime_now;
         // A step after a long gap ends a pause
-        if (last_realtime) {
-            sitlPauseUpdate(&simPause, pkt->timestamp - last_timestamp, (realtime_now - last_realtime) * 1e-6);
-        }
+        const bool pauseChanged = last_realtime
+            && sitlPauseUpdate(&simPause, pkt->timestamp - last_timestamp, (realtime_now - last_realtime) * 1e-6);
+        const bool paused = simPause.paused;
         simRate = 1.0;
         pthread_mutex_unlock(&clockLock);
+        if (resumed) {
+            printPause(false);
+        }
+        if (pauseChanged) {
+            printPause(paused);
+        }
         last_timestamp = pkt->timestamp;
         last_realtime = realtime_now;
         sitlRateEstimatorReset(&simRateEstimator);
-        sendMotorUpdate();
+        replyToFdm(paused);
         return;
     }
 
@@ -505,7 +525,7 @@ static void updateState(const fdm_packet* pkt)
     sitlRateEstimatorUpdate(&simRateEstimator, deltaSim, deltaReal, &simRate);
     pthread_mutex_unlock(&clockLock);
     if (pauseChanged) {
-        printf("[SITL] simulator %s\n", paused ? "paused" : "resumed");
+        printPause(paused);
     }
 
     last_timestamp = pkt->timestamp;
@@ -541,13 +561,7 @@ static void updateState(const fdm_packet* pkt)
 #endif
     }
 
-    pthread_mutex_lock(&outputLock);
-    if (outputsWaiting) {
-        sendReply();
-    } else {
-        fdmSinceReply = true;
-    }
-    pthread_mutex_unlock(&outputLock);
+    replyToFdm(paused);
 
 #if ENABLE_SIMULATOR_GYROPID_SYNC
     pthread_mutex_unlock(&mainLoopLock); // can run main loop
@@ -727,34 +741,24 @@ uint64_t millis64_real(void)
     return 1.0e3*((ts.tv_sec + (ts.tv_nsec*1.0e-9)) - (start_time.tv_sec + (start_time.tv_nsec*1.0e-9)));
 }
 
-// The main loop and the FDM thread both use the clock: hold clockLock
-static uint64_t sitlClockAdvance(void)
-{
-    static uint64_t last = 0;
-    static uint64_t out = 0;
+static sitlClock_t simClock;
 
-    const uint64_t now = nanos64_real();
-    // A simulator that stops sending while paused is gone: run the clock again from the timeout
+// The main loop and the FDM thread both use the clock: hold clockLock. Returns true when a paused simulator quit
+static bool sitlClockAdvance(void)
+{
     const uint64_t resumeNs = (lastFdmRealUs + SITL_FDM_TIMEOUT_US) * 1000;
-    if (simPause.paused && now > resumeNs) {
-        if (last < resumeNs) {
-            last = resumeNs;
-        }
-        simPause.paused = false;
-        simPause.stillRealTime = 0.0;
-    }
-    if (now > last) {
-        out += (now - last) * (simPause.paused ? 0.0 : simRate);
-        last = now;
-    }
-    return out;
+    return sitlClockUpdate(&simClock, &simPause, &simRate, nanos64_real(), resumeNs);
 }
 
 static uint64_t sitlClockNs(void)
 {
     pthread_mutex_lock(&clockLock);
-    const uint64_t ns = sitlClockAdvance();
+    const bool resumed = sitlClockAdvance();
+    const uint64_t ns = simClock.simNs;
     pthread_mutex_unlock(&clockLock);
+    if (resumed) {
+        printPause(false);
+    }
 
     return ns;
 }
@@ -917,7 +921,7 @@ static void pwmCompleteMotorUpdate(void)
         outputsWaiting = true;
         // Without FDM packets, send the raw outputs at 20 Hz: RealFlightBridge waits for them before its first FDM packet
         static uint64_t lastRawUs;
-        if (noSimulator && nowUs >= lastRawUs + 50 * 1000) {
+        if (noSimulator && nowUs >= lastRawUs + SITL_RAW_OUTPUT_INTERVAL_US) {
             udpSend(&pwmRawLink, &pwmRawPktOut, sizeof(servo_packet_raw));
             lastRawUs = nowUs;
         }
