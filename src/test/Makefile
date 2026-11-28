@@ -1008,7 +1008,8 @@ position_estimator_unittest_DEFINES := \
 		USE_GPS= \
 		USE_BARO= \
 		USE_RANGEFINDER= \
-		USE_OPTICALFLOW=
+		USE_OPTICALFLOW= \
+		USE_POSITION_HOLD=
 
 position_nav_unittest_SRC := \
 		$(USER_DIR)/flight/position_nav.c \
