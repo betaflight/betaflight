@@ -575,11 +575,14 @@ TEST(SchedulerUnittest, TestGyroTaskLate)
 
     // Late by 3.5 periods: the next period boundary is half a period from now
     simulatedTime = startTime;
-    tasks[TASK_GYRO].lastExecutedAtUs = simulatedTime - 7 * gyroPeriodUs / 2;
+    const uint32_t lastUs = simulatedTime - 7 * gyroPeriodUs / 2;
+    tasks[TASK_GYRO].lastExecutedAtUs = lastUs;
     resetGyroTaskTestFlags();
     runScheduler();
 #if SCHED_GYRO_CATCH_UP_PERIODS > 0
     EXPECT_TRUE(taskGyroRan);
+    // Within the catch-up window: the next missed period runs
+    EXPECT_EQ(clockMicrosToCycles(lastUs + gyroPeriodUs), lastTargetCycles);
 #else
     EXPECT_FALSE(taskGyroRan);
 #endif
@@ -591,6 +594,8 @@ TEST(SchedulerUnittest, TestGyroTaskLate)
     runScheduler();
 #if SCHED_GYRO_CATCH_UP_PERIODS > 0
     EXPECT_TRUE(taskGyroRan);
+    // Beyond the window: the schedule restarts from now
+    EXPECT_EQ(clockMicrosToCycles(startTime), lastTargetCycles);
 #else
     EXPECT_FALSE(taskGyroRan);
 #endif
