@@ -110,7 +110,7 @@ STATIC_UNIT_TESTED FAST_DATA_ZERO_INIT int taskQueueSize = 0;
 static FAST_DATA_ZERO_INIT bool gyroEnabled;
 
 static int32_t desiredPeriodCycles;
-static uint32_t lastTargetCycles;
+STATIC_UNIT_TESTED uint32_t lastTargetCycles;
 
 static uint8_t skippedRxAttempts = 0;
 #ifdef USE_OSD
