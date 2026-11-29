@@ -144,12 +144,18 @@ serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbac
     s->port.vTable = &tcpVTable;
 
     // common serial initialisation code should move to serialPort::init()
+    // the TCP thread may already be using the buffers of a port opened again
+    pthread_mutex_lock(&s->rxLock);
     s->port.rxBufferHead = s->port.rxBufferTail = 0;
-    s->port.txBufferHead = s->port.txBufferTail = 0;
     s->port.rxBufferSize = RX_BUFFER_SIZE;
-    s->port.txBufferSize = TX_BUFFER_SIZE;
     s->port.rxBuffer = s->rxBuffer;
+    pthread_mutex_unlock(&s->rxLock);
+
+    pthread_mutex_lock(&s->txLock);
+    s->port.txBufferHead = s->port.txBufferTail = 0;
+    s->port.txBufferSize = TX_BUFFER_SIZE;
     s->port.txBuffer = s->txBuffer;
+    pthread_mutex_unlock(&s->txLock);
 
     // callback works for IRQ-based RX ONLY
     s->port.rxCallback = rxCallback;
