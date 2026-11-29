@@ -542,6 +542,30 @@ TEST(FlightFailsafeTest, TestFailsafeSwitchModeStage1OrStage2Drop)
 
 /****************************************************************************************/
 
+TEST(FlightFailsafeTest, AHeldStage2SwitchStopsRecovery)
+{
+    deactivateBoxFailsafe();
+    failsafeStartMonitoring();
+    sysTickUptime = 0;
+    failsafeOnValidDataReceived();
+    sysTickUptime += 3000;
+    failsafeOnValidDataReceived();
+    ASSERT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_TRUE(failsafeCanRecover());
+
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_STAGE2;
+    activateBoxFailsafe();
+    EXPECT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_FALSE(failsafeCanRecover());
+
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_STAGE1;
+    EXPECT_TRUE(failsafeCanRecover());
+
+    deactivateBoxFailsafe();
+}
+
+/****************************************************************************************/
+
 TEST(FlightFailsafeTest, TestFailsafeSwitchModeStage2Land)
 {
     // given a clean start

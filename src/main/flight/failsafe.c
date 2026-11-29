@@ -182,6 +182,16 @@ void failsafeRequestRecovery(void)
     failsafeState.recoveryRequested = true;
 }
 
+static bool failsafeSwitchForcesStage2(void)
+{
+    return IS_RC_MODE_ACTIVE(BOXFAILSAFE) && failsafeConfig()->failsafe_switch_mode == FAILSAFE_SWITCH_MODE_STAGE2;
+}
+
+bool failsafeCanRecover(void)
+{
+    return failsafeIsReceivingRxData() && !failsafeSwitchForcesStage2();
+}
+
 bool failsafeIsReceivingRxData(void)
 {
     return (failsafeState.rxLinkState == FAILSAFE_RXLINK_UP);
@@ -388,7 +398,7 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
     bool armed = ARMING_FLAG(ARMED);
     beeperMode_e beeperMode = BEEPER_SILENCE;
 
-    if (IS_RC_MODE_ACTIVE(BOXFAILSAFE) && (failsafeConfig()->failsafe_switch_mode == FAILSAFE_SWITCH_MODE_STAGE2)) {
+    if (failsafeSwitchForcesStage2()) {
         // Force immediate stage 2 responses if mode is failsafe stage2 to emulate immediate loss of signal without waiting
         receivingRxData = false;
     }

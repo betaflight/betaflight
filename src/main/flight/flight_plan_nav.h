@@ -106,10 +106,12 @@ bool flightPlanNavIsInjectedPlanActive(void);
 // Guided plan (at most 4 waypoints, copied): flown at once while the executor
 // is active, else staged for the next engage. It lasts until replaced or the
 // executor disengages. A non-zero orbitRadiusM sets the HOLD orbit radius, as in
-// MAVLink: positive orbits clockwise, negative counter-clockwise. Refused while
-// a rescue is flying. LeaveGuided cancels a staged guided plan and hands an
+// MAVLink: positive orbits clockwise, negative counter-clockwise. It drops a
+// staged or flying rescue. LeaveGuided cancels a staged guided plan and hands an
 // active one back to the stored mission where it was left.
 bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, float orbitRadiusM);
+// False while a rescue has no heading yet: position control cannot fly another plan.
+bool flightPlanNavMayReplacePlan(void);
 void flightPlanNavCancelGuided(void);
 void flightPlanNavLeaveGuided(void);
 bool flightPlanNavIsGuided(void);
@@ -123,6 +125,7 @@ static inline bool flightPlanNavIsTakingOff(void) { return false; }
 // The stored mission resumes where it was left, across guided plans, rescues
 // and disengage. StartMission restarts it at index; ResumeMission continues a
 // mission that a guided plan took over. Both re-dispatch while active.
+// StartMission drops a staged or flying rescue.
 bool flightPlanNavStartMission(uint8_t index);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);

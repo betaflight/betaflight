@@ -655,42 +655,65 @@ static waypoint_t guidedWaypoint(const mavlinkCommand_t *cmd, waypointType_e typ
     };
 }
 
-static uint8_t engageGuided(const waypoint_t *wps, uint8_t count, float orbitRadiusM)
+// A guided plan replaces a failsafe plan at once, so during a failsafe only the GCS can send one,
+// and only when the failsafe can end
+static bool gcsMayTakeOver(uint32_t senderSysid)
 {
-    if (!flightPlanNavSetGuidedPlan(wps, count, orbitRadiusM)) {
+    if (!flightPlanNavMayReplacePlan()) {
+        return false;
+    }
+    if (!failsafeIsActive()) {
+        return true;
+    }
+#if ENABLE_REMOTE_ARM || ENABLE_MAVLINK_GCS_FAILSAFE
+    return mavlinkIsGcsSysid(senderSysid) && failsafeCanRecover();
+#else
+    UNUSED(senderSysid);
+    return false;
+#endif
+}
+
+static uint8_t engageGuided(const waypoint_t *wps, uint8_t count, float orbitRadiusM, uint32_t senderSysid)
+{
+    if (!gcsMayTakeOver(senderSysid) || !flightPlanNavSetGuidedPlan(wps, count, orbitRadiusM)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
+    }
+    if (failsafeIsActive()) {
+        failsafeRequestRecovery();
     }
     rcModeClearExternalOverrides();
     rcModeSetExternalOverride(BOXAUTOPILOT, true);
     return MAV_RESULT_ACCEPTED;
 }
 
-static uint8_t flyGuided(const waypoint_t *wp, float orbitRadiusM)
+static uint8_t flyGuided(const waypoint_t *wp, float orbitRadiusM, uint32_t senderSysid)
 {
     const uint8_t ready = guidedReadiness();
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
-    return engageGuided(wp, 1, orbitRadiusM);
+    return engageGuided(wp, 1, orbitRadiusM, senderSysid);
 }
 #endif
 
 // Map a Betaflight custom_mode (bfMavMode_e) onto the box-mode override. ACRO
 // clears the override (manual flight); every other selectable mode forces exactly
 // one box active. GUIDED holds and LAND lands where the craft is.
-static uint8_t applyMavCustomMode(uint32_t customMode)
+static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
 {
 #if ENABLE_FLIGHT_PLAN
     if (customMode == BF_MAV_MODE_GUIDED) {
         const waypoint_t here = guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD);
-        return flyGuided(&here, 0.0f);
+        return flyGuided(&here, 0.0f, senderSysid);
     }
 #ifndef USE_WING
     if (customMode == BF_MAV_MODE_LAND) {
         const waypoint_t here = guidedWaypoint(NULL, WAYPOINT_TYPE_LAND);
-        return flyGuided(&here, 0.0f);
+        return flyGuided(&here, 0.0f, senderSysid);
     }
 #endif
+#else
+    UNUSED(senderSysid);
 #endif
     // Resolve the target box first: a rejected mode must leave any active
     // override (e.g. an in-progress GPS Rescue) untouched.
@@ -768,7 +791,7 @@ static uint8_t handleArmDisarm(float param1)
 
 static uint8_t selectMavCustomMode(uint32_t customMode, uint32_t senderSysid)
 {
-    const uint8_t result = applyMavCustomMode(customMode);
+    const uint8_t result = applyMavCustomMode(customMode, senderSysid);
     if (result != MAV_RESULT_ACCEPTED) {
         return result;
     }
@@ -878,7 +901,7 @@ static uint8_t handleNavLand(const mavlinkCommand_t *cmd)
     waypoint_t wp = guidedWaypoint(cmd, WAYPOINT_TYPE_LAND);
     // The landing detects touchdown, so it flies there at the height it is at
     wp.altitude = gpsSol.llh.altCm;
-    return flyGuided(&wp, 0.0f);
+    return flyGuided(&wp, 0.0f, cmd->senderSysid);
 #endif
 }
 
@@ -911,7 +934,7 @@ static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
     if (wasThrottleRaised()) {
         waypoint_t hold = guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD);
         hold.altitude = cmd->altCm;
-        return flyGuided(&hold, 0.0f);
+        return flyGuided(&hold, 0.0f, cmd->senderSysid);
     }
     const uint8_t ready = takeoffReadiness();
     if (ready != MAV_RESULT_ACCEPTED) {
@@ -923,7 +946,7 @@ static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
     waypoint_t plan[] = { guidedWaypoint(NULL, WAYPOINT_TYPE_TAKEOFF), guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD) };
     plan[0].altitude = cmd->altCm;
     plan[1].altitude = cmd->altCm;
-    const uint8_t result = engageGuided(plan, ARRAYLEN(plan), 0.0f);
+    const uint8_t result = engageGuided(plan, ARRAYLEN(plan), 0.0f, cmd->senderSysid);
     if (result == MAV_RESULT_ACCEPTED) {
         setThrottleRaised();
     }
@@ -945,14 +968,14 @@ static uint8_t handleReposition(const mavlinkCommand_t *cmd)
         return MAV_RESULT_DENIED;
     }
     const waypoint_t wp = guidedWaypoint(cmd, WAYPOINT_TYPE_HOLD);
-    const uint8_t result = flyGuided(&wp, 0.0f);
+    const uint8_t result = flyGuided(&wp, 0.0f, cmd->senderSysid);
     if (result == MAV_RESULT_ACCEPTED && cmd->param[0] > 0.0f) {
         flightPlanNavSetSpeedOverride(speedParamToCmS(cmd->param[0]));
     }
     return result;
 }
 
-static uint8_t handlePauseContinue(float continueF)
+static uint8_t handlePauseContinue(float continueF, uint32_t senderSysid)
 {
     uint32_t resume;
     if (!cmdParamToUint32(continueF, 1, &resume)) {
@@ -962,10 +985,10 @@ static uint8_t handlePauseContinue(float continueF)
         return flightPlanNavResumeMission() ? MAV_RESULT_ACCEPTED : MAV_RESULT_DENIED;
     }
     const waypoint_t here = guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD);
-    return flyGuided(&here, 0.0f);
+    return flyGuided(&here, 0.0f, senderSysid);
 }
 
-static uint8_t handleMissionStart(float firstItemF)
+static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
 {
     uint32_t firstItem;
     if (!cmdParamToUint32(firstItemF, UINT8_MAX, &firstItem)) {
@@ -975,8 +998,14 @@ static uint8_t handleMissionStart(float firstItemF)
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
+    if (!gcsMayTakeOver(senderSysid)) {
+        return MAV_RESULT_TEMPORARILY_REJECTED;
+    }
     if (!flightPlanNavStartMission(firstItem)) {
         return MAV_RESULT_DENIED;
+    }
+    if (failsafeIsActive()) {
+        failsafeRequestRecovery();
     }
     rcModeClearExternalOverrides();
     rcModeSetExternalOverride(BOXAUTOPILOT, true);
@@ -1021,7 +1050,7 @@ static uint8_t handleOrbit(const mavlinkCommand_t *cmd)
         const float periodDs = flightPlanNavGuidedOrbitPeriodDs(wp.speed, radiusM);
         wp.duration = (uint16_t)constrainf(orbitsRad / (2.0f * M_PIf) * periodDs, 1.0f, UINT16_MAX);
     }
-    return flyGuided(&wp, radiusM);
+    return flyGuided(&wp, radiusM, cmd->senderSysid);
 #endif
 }
 #endif // ENABLE_FLIGHT_PLAN
@@ -1089,9 +1118,9 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_DO_REPOSITION:
         return handleReposition(cmd);
     case MAV_CMD_DO_PAUSE_CONTINUE:
-        return handlePauseContinue(param[0]);
+        return handlePauseContinue(param[0], cmd->senderSysid);
     case MAV_CMD_MISSION_START:
-        return handleMissionStart(param[0]);
+        return handleMissionStart(param[0], cmd->senderSysid);
     case MAV_CMD_DO_CHANGE_SPEED:
         return handleChangeSpeed(param[1]);
     case MAV_CMD_DO_ORBIT:

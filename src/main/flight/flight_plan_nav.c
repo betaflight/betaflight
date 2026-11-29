@@ -2496,6 +2496,26 @@ void flightPlanNavDisengage(void)
     positionNavClearTarget();
 }
 
+static void leaveRescuePlan(void)
+{
+#if ENABLE_RESCUE_PLAN
+    fp.stagedCount = 0;
+    if (fp.isRescuePlan) {
+        fp.isRescuePlan = false;
+        endHeadingRecovery();
+    }
+#endif
+}
+
+bool flightPlanNavMayReplacePlan(void)
+{
+#if ENABLE_RESCUE_PLAN && !defined(USE_WING)
+    return !(fp.active && fp.isRescuePlan && headingUnknown());
+#else
+    return true;
+#endif
+}
+
 static void loadInjectedPlan(const waypoint_t *waypoints, uint8_t count)
 {
     rememberMissionIndex();
@@ -2529,16 +2549,12 @@ bool flightPlanNavInjectPlan(const waypoint_t *waypoints, uint8_t count)
 
 bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, float orbitRadiusM)
 {
-    if (waypoints == NULL || count == 0 || count > FP_INJECTED_PLAN_MAX) {
+    if (waypoints == NULL || count == 0 || count > FP_INJECTED_PLAN_MAX || !flightPlanNavMayReplacePlan()) {
         return false;
     }
-#if ENABLE_RESCUE_PLAN
-    if (fp.active && fp.isRescuePlan) {
-        return false;
-    }
-#endif
     fp.guidedOrbitRadiusM = floatIsFinite(orbitRadiusM) ? orbitRadiusM : 0.0f;
     if (!fp.active) {
+        leaveRescuePlan();
         memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
         fp.injectedCount = count;
         fp.guidedPending = true;
@@ -2547,6 +2563,7 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
     if (!fp.isGuidedPlan) {
         fp.guidedPausedMission = missionRunning();
     }
+    leaveRescuePlan();
     loadInjectedPlan(waypoints, count);
     fp.isGuidedPlan = true;
     return true;
@@ -2597,16 +2614,12 @@ static void restartMissionAt(uint8_t index)
 
 bool flightPlanNavStartMission(uint8_t index)
 {
-    if (index >= flightPlanConfig()->waypointCount) {
+    if (index >= flightPlanConfig()->waypointCount || !flightPlanNavMayReplacePlan()) {
         return false;
     }
-#if ENABLE_RESCUE_PLAN
-    if (fp.active && fp.isRescuePlan) {
-        return false;
-    }
-#endif
     setMissionIndex(index);
     flightPlanNavCancelGuided();
+    leaveRescuePlan();
     if (fp.active) {
         restartMissionAt(index);
     }
