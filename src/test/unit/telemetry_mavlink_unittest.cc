@@ -788,6 +788,22 @@ TEST_F(MavlinkTelemetryTest, ADroppedFrameStaysDueAcrossMillisRollover)
     fakeMillis = startMs;
 }
 
+TEST_F(MavlinkTelemetryTest, AFrameDroppedForLongerThanHalfTheClockRangeStaysDue)
+{
+    const uint32_t startMs = fakeMillis;
+    tick(1100);
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES;
+    tick(1000);
+    tick(1000000000);
+    tick(1000000000);
+    sent.clear();
+
+    txFree = 1024;
+    tick(1000000000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+    fakeMillis = startMs;
+}
+
 TEST_F(MavlinkTelemetryTest, AMessageTurnedOnLongAfterBootIsSentAtItsRate)
 {
     enableStreams(0);

@@ -2201,7 +2201,9 @@ static void processMAVLinkTelemetry(void)
             if (cmpTimeMs(currentTimeMs, mavTelemetryOutputMessages[i].updateTime) >= 0) {
                 mavlinkTxDropped = false;
                 mavTelemetryOutputMessages[i].sendMessageFunc();
-                if (!mavlinkTxDropped) {
+                if (mavlinkTxDropped) {
+                    mavTelemetryOutputMessages[i].updateTime = currentTimeMs;
+                } else {
                     mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
                 }
             }
