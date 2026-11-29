@@ -580,10 +580,6 @@ static uint8_t handleRequestMessage(float param1, float param2)
         mavlinkSendAvailableModesMonitor();
         result = MAV_RESULT_ACCEPTED;
         break;
-    case MAVLINK_MSG_ID_SYSTEM_TIME:
-        mavlinkSendSystemTime();
-        result = MAV_RESULT_ACCEPTED;
-        break;
     case MAVLINK_MSG_ID_MESSAGE_INTERVAL: {
         uint32_t msgId;
         if (!cmdParamToUint32(param2, UINT32_MAX, &msgId)) {
@@ -1520,8 +1516,6 @@ static void mavlinkSendSystemStatus(void)
     msgLength = mavlink_msg_to_send_buffer(mavBuffer, &mavMsg);
     mavlinkSerialWrite(mavBuffer, msgLength);
 
-    mavlinkSendSystemTime();
-
     // Packets transmit counter to debug actual data rate
     static uint32_t transmitCounter = 0;
     DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 2, transmitCounter);  //!< System Status TX Count
@@ -1975,6 +1969,13 @@ static mavlinkTelemetryOutputMessage_t mavTelemetryOutputMessages[] = {
         .updateInterval = UINT32_MAX,
         .updateTime = 0,
         .sendMessageFunc = mavlinkSendSystemStatus,
+    },
+    {
+        .id = MAVLINK_MSG_ID_SYSTEM_TIME,
+        .stream = MAV_DATA_STREAM_EXTENDED_STATUS,
+        .updateInterval = UINT32_MAX,
+        .updateTime = 0,
+        .sendMessageFunc = mavlinkSendSystemTime,
     },
     {
         .id = MAVLINK_MSG_ID_EXTENDED_SYS_STATE,

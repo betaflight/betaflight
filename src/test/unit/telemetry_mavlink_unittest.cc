@@ -753,6 +753,25 @@ TEST_F(MavlinkTelemetryTest, AFrameThatDoesNotFitIsDroppedWholeAndStaysDue)
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
 }
 
+TEST_F(MavlinkTelemetryTest, ARetrySendsOnlyTheStatusFrameThatWasDropped)
+{
+    telemetryConfigMutable()->mavlink_extended_status_rate = 1;
+    freeMAVLinkTelemetryPort();
+    checkMAVLinkTelemetryState();
+    tick(1100);
+    sent.clear();
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_SYSTEM_TIME_LEN;
+    tick(1000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYS_STATUS), 0);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 1);
+
+    sent.clear();
+    txFree = 1024;
+    tick(100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYS_STATUS), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 0);
+}
+
 TEST_F(MavlinkTelemetryTest, HeartbeatIgnoresExtra2Rate)
 {
     enableStreams(10);
