@@ -2566,6 +2566,11 @@ static bool UBLOX_parse_gps(void)
     switch (CLSMSG(ubxRcvMsgClass, ubxRcvMsgID)) {
 
     case CLSMSG(CLASS_NAV, MSG_NAV_PVT):
+        // u-blox 7 uses the 84-byte payload preceding the optional heading/magnetic fields.
+        // A shorter payload would read fields left over from a previous message.
+        if (ubxRcvMsgPayloadLength < offsetof(ubxNavPvt_t, headVeh)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_SOL;
 #endif

@@ -408,6 +408,20 @@ flight_mixer_wing_unittest_DEFINES := \
 gps_conversion_unittest_SRC := \
 		$(USER_DIR)/common/gps_conversion.c
 
+gps_ublox_unittest_SRC := \
+		$(USER_DIR)/io/gps.c \
+		$(USER_DIR)/common/gps_conversion.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/fc/runtime_config.c
+
+gps_ublox_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+ifeq ($(OSFAMILY), macosx)
+gps_ublox_unittest_LDFLAGS := -Wl,-dead_strip
+else
+gps_ublox_unittest_LDFLAGS := -Wl,--gc-sections
+endif
+
 
 dronecan_gnss_unittest_SRC := \
 		$(TEST_DIR)/dronecan_gnss_libcanard.c
