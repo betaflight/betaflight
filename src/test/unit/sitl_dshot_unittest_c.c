@@ -19,4 +19,9 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
+// sitl_dshot.h is a header-only (static inline) helper. This translation unit
+// exists so the DShot mapping is also compiled as C (matching its use in
+// sitl.c) alongside the C++ unit test, and to satisfy the unit-test framework's
+// requirement that every test declare a non-empty _SRC.
+
 #include "sitl_dshot.h"
