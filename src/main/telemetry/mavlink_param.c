@@ -33,6 +33,8 @@
 
 #include "cli/settings_value.h"
 
+#include "fc/parameter_names.h"
+
 #include "telemetry/mavlink_lib.h"
 
 #include "telemetry/mavlink.h"
@@ -40,6 +42,8 @@
 
 #define MAVLINK_COMPONENT_ID MAV_COMP_ID_AUTOPILOT1
 #define PARAM_ID_LEN MAVLINK_MSG_PARAM_VALUE_FIELD_PARAM_ID_LEN
+#define PARAM_VALUE_FRAME_LEN (MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_VALUE_LEN)
+#define PARAM_ERROR_FRAME_LEN (MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_ERROR_LEN)
 
 typedef struct mavParam_s {
     const char *name;
@@ -49,29 +53,28 @@ typedef struct mavParam_s {
 
 // A setting not built into this firmware is left out of the list
 static const mavParam_t mavParams[] = {
-    { "GCS_SYSID",       "mavlink_gcs_sysid",          false },
-    { "GCS_FS_TIMEOUT",  "mavlink_gcs_fs_timeout",     false },
-    { "GCS_FS_ACTION",   "mavlink_gcs_fs_action",      false },
-    { "AP_MAX_VEL",      "ap_max_velocity",            false },
-    { "AP_MAX_ANGLE",    "ap_max_angle",               false },
-    { "AP_HOVER_THR",    "ap_hover_throttle",          false },
-    { "AP_LAND_ALT",     "ap_landing_altitude_m",      false },
-    { "AP_LAND_RATE",    "ap_landing_descent_rate",    false },
-    { "AP_MIN_NAV_ALT",  "ap_min_nav_altitude_m",      false },
-    { "AP_YAW_MODE",     "ap_yaw_mode",                false },
-    { "AP_RX_LOSS",      "ap_rx_loss_policy",          false },
-    { "AP_MAX_DIST",     "ap_max_distance_from_home",  false },
-    { "AP_FENCE_ACTION", "ap_geofence_action",         false },
-    { "WP_RADIUS",       "ap_waypoint_arrival_radius", false },
-    { "WP_HOLD_RADIUS",  "ap_waypoint_hold_radius",    false },
-    { "WP_ORBIT_RADIUS", "ap_hold_orbit_radius",       false },
-    { "SR_EXT_STAT",     "mavlink_ext_status_rate",    true },
-    { "SR_RC_CHAN",      "mavlink_rc_chan_rate",       true },
-    { "SR_POS",          "mavlink_pos_rate",           true },
-    { "SR_EXTRA1",       "mavlink_extra1_rate",        true },
-    { "SR_EXTRA2",       "mavlink_extra2_rate",        true },
-    { "SR_EXTRA3",       "mavlink_extra3_rate",        true },
-    { "SR_MIN_TXBUF",    "mavlink_min_txbuff",         false },
+    { "GCS_SYSID",       "mavlink_gcs_sysid",                   false },
+    { "GCS_FS_TIMEOUT",  "mavlink_gcs_fs_timeout",              false },
+    { "GCS_FS_ACTION",   "mavlink_gcs_fs_action",               false },
+    { "AP_MAX_VEL",      PARAM_NAME_AP_MAX_VELOCITY,            false },
+    { "AP_MAX_ANGLE",    PARAM_NAME_AP_MAX_ANGLE,               false },
+    { "AP_HOVER_THR",    PARAM_NAME_AP_HOVER_THROTTLE,          false },
+    { "AP_LAND_ALT",     PARAM_NAME_AP_LANDING_ALTITUDE_M,      false },
+    { "AP_LAND_RATE",    PARAM_NAME_AP_LANDING_DESCENT_RATE,    false },
+    { "AP_MIN_NAV_ALT",  PARAM_NAME_AP_MIN_NAV_ALTITUDE_M,      false },
+    { "AP_YAW_MODE",     PARAM_NAME_AP_YAW_MODE,                false },
+    { "AP_RX_LOSS",      PARAM_NAME_AP_RX_LOSS_POLICY,          false },
+    { "AP_MAX_DIST",     PARAM_NAME_AP_MAX_DISTANCE_FROM_HOME,  false },
+    { "AP_FENCE_ACTION", PARAM_NAME_AP_GEOFENCE_ACTION,         false },
+    { "WP_RADIUS",       PARAM_NAME_AP_WAYPOINT_ARRIVAL_RADIUS, false },
+    { "WP_HOLD_RADIUS",  PARAM_NAME_AP_WAYPOINT_HOLD_RADIUS,    false },
+    { "WP_ORBIT_RADIUS", PARAM_NAME_AP_HOLD_ORBIT_RADIUS,       false },
+    { "SR_EXT_STAT",     "mavlink_ext_status_rate",             true },
+    { "SR_RC_CHAN",      "mavlink_rc_chan_rate",                true },
+    { "SR_POS",          "mavlink_pos_rate",                    true },
+    { "SR_EXTRA1",       "mavlink_extra1_rate",                 true },
+    { "SR_EXTRA2",       "mavlink_extra2_rate",                 true },
+    { "SR_EXTRA3",       "mavlink_extra3_rate",                 true },
 };
 
 static struct {
@@ -147,8 +150,12 @@ static int findParam(const char *id)
     return -1;
 }
 
+// A reply that does not fit is dropped; the GCS asks again
 static void sendValue(uint16_t index)
 {
+    if (!mavlinkTxHasRoom(PARAM_VALUE_FRAME_LEN)) {
+        return;
+    }
     const clivalue_t *var = p.setting[index];
     int64_t value = 0;
     settingGetValue(var, &value);
@@ -184,6 +191,9 @@ static void sendValue(uint16_t index)
 
 static void sendError(const mavlink_message_t *msg, const char *rxId, int16_t index, uint8_t error)
 {
+    if (!mavlinkTxHasRoom(PARAM_ERROR_FRAME_LEN)) {
+        return;
+    }
     char id[PARAM_ID_LEN];
     memcpy(id, rxId, PARAM_ID_LEN);
     mavlink_msg_param_error_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg, msg->sysid, msg->compid, id, index, error);
@@ -292,7 +302,7 @@ bool mavParamHandleMessage(const mavlink_message_t *msg)
 
 bool mavParamSendNext(void)
 {
-    if (!p.listing) {
+    if (!p.listing || !mavlinkTxHasRoom(PARAM_VALUE_FRAME_LEN)) {
         return false;
     }
     sendValue(p.nextListIndex++);

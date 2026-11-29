@@ -52,6 +52,7 @@ typedef struct __mavlink_message mavlink_message_t;
 // buffer/port path.
 void mavlinkSendMessage(mavlink_message_t *msg);
 void mavlinkStreamRatesChanged(void);
+bool mavlinkTxHasRoom(uint16_t bytes);
 
 typedef struct mavlinkTelemetryOutputMessage_s {
     const uint32_t id;
@@ -59,5 +60,6 @@ typedef struct mavlinkTelemetryOutputMessage_s {
     const timeMs_t fixedInterval;
     timeMs_t updateInterval;
     timeMs_t updateTime;
+    bool intervalSet;
     void (*const sendMessageFunc)(void);
 } mavlinkTelemetryOutputMessage_t;

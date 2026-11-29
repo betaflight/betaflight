@@ -78,6 +78,8 @@ extern "C" {
 
     static int streamRateChanges;
     void mavlinkStreamRatesChanged(void) { streamRateChanges++; }
+    static bool txHasRoom;
+    bool mavlinkTxHasRoom(uint16_t) { return txHasRoom; }
 
     static std::vector<mavlink_message_t> *sentMessages = nullptr;
     void mavlinkSendMessage(mavlink_message_t *msg)
@@ -116,6 +118,7 @@ protected:
         memset(cfg, 0, sizeof(*cfg));
         cfg->maxVelocity = 500;
         streamRateChanges = 0;
+        txHasRoom = true;
         sentMessages = &sent;
         mavParamInit();
     }
@@ -223,7 +226,29 @@ TEST_F(MavlinkParamTest, ANewListRequestStartsAgainFromTheFirstParam)
     requestList();
     sent.clear();
     ASSERT_TRUE(mavParamSendNext());
-    EXPECT_EQ(values()[0].index, 0);
+    const auto list = values();
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_EQ(list[0].index, 0);
+}
+
+TEST_F(MavlinkParamTest, AReplyThatDoesNotFitIsDroppedAndTheListWaits)
+{
+    requestList();
+    mavParamSendNext();
+    txHasRoom = false;
+    EXPECT_FALSE(mavParamSendNext());
+    setUint16("AP_MAX_VEL", 1500);
+    read("SR_POS", -1);
+    setUint16("AP_MAX_VEL", 5);
+    EXPECT_EQ(sent.size(), 1u);
+    EXPECT_EQ(paramTestConfig()->maxVelocity, 1500);
+
+    txHasRoom = true;
+    sent.clear();
+    ASSERT_TRUE(mavParamSendNext());
+    const auto list = values();
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_EQ(list[0].index, 1);
 }
 
 TEST_F(MavlinkParamTest, RequestsForAnotherSystemAreIgnored)
@@ -315,7 +340,9 @@ TEST_F(MavlinkParamTest, SetOutOfRangeReportsItAndEchoesTheOldValue)
     ASSERT_TRUE(lastError(&error));
     EXPECT_EQ(error.error, MAV_PARAM_ERROR_VALUE_OUT_OF_RANGE);
     EXPECT_EQ(error.param_index, 1);
-    EXPECT_EQ(values()[0].value.param_uint32, 500u);
+    const auto list = values();
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_EQ(list[0].value.param_uint32, 500u);
 }
 
 TEST_F(MavlinkParamTest, SetRefusesAnEmptyLookupEntry)
@@ -351,7 +378,9 @@ TEST_F(MavlinkParamTest, SetWithAnUnsupportedTypeReportsAMismatch)
     ASSERT_TRUE(lastError(&error));
     EXPECT_EQ(error.error, MAV_PARAM_ERROR_TYPE_MISMATCH);
     EXPECT_EQ(paramTestConfig()->maxVelocity, 500);
-    EXPECT_EQ(values()[0].value.param_uint32, 500u);
+    const auto list = values();
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_EQ(list[0].value.param_uint32, 500u);
 }
 
 TEST_F(MavlinkParamTest, OnlyAStreamRateChangeReconfiguresTheStreams)

@@ -1164,21 +1164,24 @@ TEST_F(MavlinkTelemetryTest, ParamMessagesGoToTheParamModule)
     EXPECT_EQ(paramMessages, 3);
 }
 
-TEST_F(MavlinkTelemetryTest, ParamListIsSentOnePerPassWhenThereIsRoom)
+TEST_F(MavlinkTelemetryTest, ParamListIsSentOnePerPass)
 {
-    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_VALUE_LEN - 1;
     mavlink_message_t msg;
     mavlink_msg_param_request_list_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP);
     feed(&msg);
-    tick(20);
-    tick(20);
-    EXPECT_EQ(paramValuesSent, 0);
-
-    txFree = 1024;
+    const int sentAtRequest = paramValuesSent;
     for (int pass = 1; pass <= 3; pass++) {
         tick(20);
-        EXPECT_EQ(paramValuesSent, pass);
+        EXPECT_EQ(paramValuesSent - sentAtRequest, pass);
     }
+}
+
+TEST_F(MavlinkTelemetryTest, TxRoomIsTheFreeSpaceOnThePort)
+{
+    txFree = 24;
+    EXPECT_FALSE(mavlinkTxHasRoom(25));
+    txFree = 25;
+    EXPECT_TRUE(mavlinkTxHasRoom(25));
 }
 
 TEST_F(MavlinkTelemetryTest, PreflightStorageSavesOnlyWhenDisarmed)
@@ -1190,11 +1193,40 @@ TEST_F(MavlinkTelemetryTest, PreflightStorageSavesOnlyWhenDisarmed)
     EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_RESET_FACTORY_DEFAULT, -1), MAV_RESULT_DENIED);
     EXPECT_EQ(saveCalls, 1);
 
+    EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_WRITE_PERSISTENT + 0.5f), MAV_RESULT_DENIED);
+    EXPECT_EQ(saveCalls, 1);
+
     ENABLE_ARMING_FLAG(ARMED);
     EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_WRITE_PERSISTENT), MAV_RESULT_TEMPORARILY_REJECTED);
     EXPECT_EQ(saveCalls, 1);
 }
 #endif
+
+TEST_F(MavlinkTelemetryTest, StreamRateChangeKeepsTheRatesTheGcsSet)
+{
+    enableStreams(1);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, -1), MAV_RESULT_ACCEPTED);
+
+    telemetryConfigMutable()->mavlink_extra1_rate = 10;
+    telemetryConfigMutable()->mavlink_extra2_rate = 10;
+    mavlinkStreamRatesChanged();
+    sent.clear();
+    for (int i = 0; i < 10; i++) {
+        tick(100);
+    }
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_VFR_HUD), 0);
+    EXPECT_GE(countOf(MAVLINK_MSG_ID_ATTITUDE), 9);
+
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 0), MAV_RESULT_ACCEPTED);
+    telemetryConfigMutable()->mavlink_extra2_rate = 5;
+    mavlinkStreamRatesChanged();
+    sent.clear();
+    for (int i = 0; i < 10; i++) {
+        tick(100);
+    }
+    EXPECT_GE(countOf(MAVLINK_MSG_ID_VFR_HUD), 4);
+    EXPECT_LE(countOf(MAVLINK_MSG_ID_VFR_HUD), 6);
+}
 
 TEST_F(MavlinkTelemetryTest, RequestCommandsAcceptedAsCommandInt)
 {
@@ -1493,6 +1525,25 @@ TEST_F(MavlinkTelemetryTest, ConfiguredGcsSysidIsTheOnlyOneLocked)
     feed(&msg);
     EXPECT_TRUE(mavlinkGcsSeen());
     EXPECT_TRUE(mavlinkIsGcsSysid(GCS_SYS - 1));
+}
+
+TEST_F(MavlinkTelemetryTest, ChangingTheConfiguredGcsSysidMovesTheLock)
+{
+    mavlink_message_t msg;
+    gcsHeartbeat(&msg, GCS_SYS, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    ASSERT_TRUE(mavlinkIsGcsSysid(GCS_SYS));
+
+    mavlinkGcsConfigMutable()->sysid = 42;
+    advanceMs(3001);
+    gcsHeartbeat(&msg, GCS_SYS, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    EXPECT_FALSE(mavlinkGcsIsFresh(millis()));
+
+    gcsHeartbeat(&msg, 42, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    EXPECT_TRUE(mavlinkIsGcsSysid(42));
+    EXPECT_TRUE(mavlinkGcsIsFresh(millis()));
 }
 
 TEST_F(MavlinkTelemetryTest, PingRequestIsAnswered)
