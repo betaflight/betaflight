@@ -722,6 +722,9 @@ static uint8_t applyMavCustomMode(uint32_t customMode)
     default:
         return MAV_RESULT_DENIED;
     }
+    if (!manual && !ARMING_FLAG(ARMED) && modeBlocksArming(box)) {
+        return MAV_RESULT_TEMPORARILY_REJECTED;
+    }
 
 #if ENABLE_FLIGHT_PLAN
     if (box == BOXAUTOPILOT) {
