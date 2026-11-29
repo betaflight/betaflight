@@ -93,6 +93,7 @@ COMMON_SRC = \
             config/simplified_tuning.c \
             cli/cli.c \
             cli/settings.c \
+            cli/settings_value.c \
             drivers/dshot.c \
             drivers/dshot_command.c \
             drivers/buf_writer.c \
@@ -524,6 +525,7 @@ SIZE_OPTIMISED_SRC += \
             flight/mixer_init.c \
             cli/cli.c \
             cli/settings.c \
+            cli/settings_value.c \
             drivers/light_ws2811strip.c \
             drivers/usb_descriptor.c \
             drivers/vtx_common.c \
