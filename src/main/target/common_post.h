@@ -1055,6 +1055,14 @@ extern struct linker_symbol __fontdata_end;
 #endif
 #endif
 
+#if !defined(ENABLE_TELEMETRY_MAVLINK_PARAM)
+#if defined(USE_TELEMETRY_MAVLINK)
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 1
+#else
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 0
+#endif
+#endif
+
 // Remote arming over MAVLink is opt-in at compile time for safety. The disarm
 // path is always compiled in when commands are enabled; only the arm path is
 // gated. When enabled, arming still routes through tryArm() and honours every

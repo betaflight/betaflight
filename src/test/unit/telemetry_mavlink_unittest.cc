@@ -102,6 +102,38 @@ extern "C" {
     void serialWrite(serialPort_t *, uint8_t ch) { txBytes->push_back(ch); }
     static uint32_t txFree;
     uint32_t serialTxBytesFree(const serialPort_t *) { return txFree; }
+
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+    static int paramInitCalls;
+    static int paramMessages;
+    static bool paramListPending;
+    static int paramValuesSent;
+    static int saveCalls;
+    void mavParamInit(void) { paramInitCalls++; }
+    bool mavParamHandleMessage(const mavlink_message_t *msg)
+    {
+        switch (msg->msgid) {
+        case MAVLINK_MSG_ID_PARAM_REQUEST_LIST:
+            paramListPending = true;
+            FALLTHROUGH;
+        case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
+        case MAVLINK_MSG_ID_PARAM_SET:
+            paramMessages++;
+            return true;
+        default:
+            return false;
+        }
+    }
+    bool mavParamSendNext(void)
+    {
+        if (!paramListPending) {
+            return false;
+        }
+        paramValuesSent++;
+        return true;
+    }
+    void saveConfigAndNotify(void) { saveCalls++; }
+#endif
     uint32_t serialRxBytesWaiting(const serialPort_t *) { return rxBytes->size(); }
     uint8_t serialRead(serialPort_t *)
     {
@@ -313,6 +345,13 @@ protected:
         motorStopped = 0;
         motorCount = 4;
         txFree = 1024;
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+        paramInitCalls = 0;
+        paramMessages = 0;
+        paramListPending = false;
+        paramValuesSent = 0;
+        saveCalls = 0;
+#endif
         memset(&gpsSol, 0, sizeof(gpsSol));
         memset(&GPS_home_llh, 0, sizeof(GPS_home_llh));
         mixerConfigMutable()->mixerMode = MIXER_QUADX;
@@ -1141,7 +1180,91 @@ TEST_F(MavlinkTelemetryTest, AutopilotCapabilitiesSendsVersion)
     EXPECT_TRUE(v.capabilities & MAV_PROTOCOL_CAPABILITY_COMMAND_INT);
     EXPECT_EQ((v.capabilities & MAV_PROTOCOL_CAPABILITY_MISSION_INT) != 0, ENABLE_TELEMETRY_MAVLINK_MISSION != 0);
     EXPECT_FALSE(v.capabilities & MAV_PROTOCOL_CAPABILITY_MISSION_FENCE);
+    EXPECT_EQ((v.capabilities & MAV_PROTOCOL_CAPABILITY_PARAM_ENCODE_BYTEWISE) != 0, ENABLE_TELEMETRY_MAVLINK_PARAM != 0);
+    EXPECT_FALSE(v.capabilities & MAV_PROTOCOL_CAPABILITY_PARAM_ENCODE_C_CAST);
     EXPECT_EQ(v.flight_sw_version >> 24, (uint32_t)(FC_VERSION_YEAR - FC_CALVER_BASE_YEAR));
+}
+
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+TEST_F(MavlinkTelemetryTest, LinkUpStartsTheParamModule)
+{
+    EXPECT_EQ(paramInitCalls, 1);
+}
+
+TEST_F(MavlinkTelemetryTest, ParamMessagesGoToTheParamModule)
+{
+    mavlink_message_t msg;
+    mavlink_msg_param_request_list_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP);
+    feed(&msg);
+    mavlink_msg_param_request_read_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP, "AP_MAX_VEL", -1);
+    feed(&msg);
+    mavlink_msg_param_set_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP, "AP_MAX_VEL", 0, MAV_PARAM_TYPE_UINT16);
+    feed(&msg);
+    EXPECT_EQ(paramMessages, 3);
+}
+
+TEST_F(MavlinkTelemetryTest, ParamListIsSentOnePerPass)
+{
+    mavlink_message_t msg;
+    mavlink_msg_param_request_list_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP);
+    feed(&msg);
+    const int sentAtRequest = paramValuesSent;
+    for (int pass = 1; pass <= 3; pass++) {
+        tick(20);
+        EXPECT_EQ(paramValuesSent - sentAtRequest, pass);
+    }
+}
+
+TEST_F(MavlinkTelemetryTest, TxRoomIsTheFreeSpaceOnThePort)
+{
+    txFree = 24;
+    EXPECT_FALSE(mavlinkTxHasRoom(25));
+    txFree = 25;
+    EXPECT_TRUE(mavlinkTxHasRoom(25));
+}
+
+TEST_F(MavlinkTelemetryTest, PreflightStorageSavesOnlyWhenDisarmed)
+{
+    EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_WRITE_PERSISTENT), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(saveCalls, 1);
+
+    EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_READ_PERSISTENT), MAV_RESULT_DENIED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_RESET_FACTORY_DEFAULT, -1), MAV_RESULT_DENIED);
+    EXPECT_EQ(saveCalls, 1);
+
+    EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_WRITE_PERSISTENT + 0.5f), MAV_RESULT_DENIED);
+    EXPECT_EQ(saveCalls, 1);
+
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_STORAGE, PARAM_WRITE_PERSISTENT), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(saveCalls, 1);
+}
+#endif
+
+TEST_F(MavlinkTelemetryTest, StreamRateChangeKeepsTheRatesTheGcsSet)
+{
+    enableStreams(1);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, -1), MAV_RESULT_ACCEPTED);
+
+    telemetryConfigMutable()->mavlink_extra1_rate = 10;
+    telemetryConfigMutable()->mavlink_extra2_rate = 10;
+    mavlinkStreamRatesChanged();
+    sent.clear();
+    for (int i = 0; i < 10; i++) {
+        tick(100);
+    }
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_VFR_HUD), 0);
+    EXPECT_GE(countOf(MAVLINK_MSG_ID_ATTITUDE), 9);
+
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 0), MAV_RESULT_ACCEPTED);
+    telemetryConfigMutable()->mavlink_extra2_rate = 5;
+    mavlinkStreamRatesChanged();
+    sent.clear();
+    for (int i = 0; i < 10; i++) {
+        tick(100);
+    }
+    EXPECT_GE(countOf(MAVLINK_MSG_ID_VFR_HUD), 4);
+    EXPECT_LE(countOf(MAVLINK_MSG_ID_VFR_HUD), 6);
 }
 
 TEST_F(MavlinkTelemetryTest, RequestCommandsAcceptedAsCommandInt)
@@ -1443,6 +1566,25 @@ TEST_F(MavlinkTelemetryTest, ConfiguredGcsSysidIsTheOnlyOneLocked)
     EXPECT_TRUE(mavlinkIsGcsSysid(GCS_SYS - 1));
 }
 
+TEST_F(MavlinkTelemetryTest, ChangingTheConfiguredGcsSysidMovesTheLock)
+{
+    mavlink_message_t msg;
+    gcsHeartbeat(&msg, GCS_SYS, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    ASSERT_TRUE(mavlinkIsGcsSysid(GCS_SYS));
+
+    mavlinkGcsConfigMutable()->sysid = 42;
+    advanceMs(3001);
+    gcsHeartbeat(&msg, GCS_SYS, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    EXPECT_FALSE(mavlinkGcsIsFresh(millis()));
+
+    gcsHeartbeat(&msg, 42, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    EXPECT_TRUE(mavlinkIsGcsSysid(42));
+    EXPECT_TRUE(mavlinkGcsIsFresh(millis()));
+}
+
 TEST_F(MavlinkTelemetryTest, PingRequestIsAnswered)
 {
     mavlink_message_t msg;
@@ -1510,6 +1652,20 @@ TEST_F(MavlinkTelemetryTest, ArmingDisabledReasonsSentOnChange)
     sent.clear();
     tick(1000);
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_STATUSTEXT), 0);
+}
+
+TEST_F(MavlinkTelemetryTest, ArmingDisabledReasonsWaitForTxSpace)
+{
+    enableStreams(1);
+    txFree = 0;
+    armingDisableFlags = ARMING_DISABLED_THROTTLE;
+    sent.clear();
+    tick(1000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_STATUSTEXT), 0);
+
+    txFree = 1024;
+    tick(1000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_STATUSTEXT), 1);
 }
 
 class MavlinkExtendedSysStateTest : public MavlinkTelemetryTest {
