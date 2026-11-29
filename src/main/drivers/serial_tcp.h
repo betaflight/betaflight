@@ -26,7 +26,8 @@
 #include "io/serial.h"
 
 #define RX_BUFFER_SIZE    1400
-#define TX_BUFFER_SIZE    1400
+// tcpDyadUpdate empties it every millisecond or so
+#define TX_BUFFER_SIZE    8192
 
 typedef struct {
     serialPort_t port;
@@ -45,13 +46,13 @@ typedef struct {
 
 // tcpPort API
 void tcpDataIn(tcpPort_t *instance, uint8_t* ch, int size);
-void tcpDataOut(tcpPort_t *instance);
 
 bool tcpIsStart(void);
 // dyad is not thread-safe: the TCP thread runs dyad_update while the main
 // thread opens the UART listeners. Both hold one lock while they touch
 // dyad's stream list: the main thread through tcpDyadLock/tcpDyadUnlock,
 // the TCP thread through tcpDyadUpdate, which lets a waiting main thread in.
+// serialWrite only fills the TX buffer; tcpDyadUpdate hands it to dyad.
 void tcpDyadLock(void);
 void tcpDyadUnlock(void);
 void tcpDyadUpdate(void);

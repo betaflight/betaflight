@@ -631,7 +631,8 @@ static void* tcpThread(void* data)
 
     dyad_init();
     dyad_setTickInterval(0.2f);
-    dyad_setUpdateTimeout(0.01f);
+    // also the longest the UARTs' output waits to be sent
+    dyad_setUpdateTimeout(0.001f);
 
     while (workerRunning) {
         tcpDyadUpdate();
