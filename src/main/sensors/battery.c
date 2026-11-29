@@ -510,14 +510,15 @@ void batteryInit(void)
 
 void batteryUpdateCurrentMeter(timeUs_t currentTimeUs)
 {
+    // Keep the sampling clock current while no battery is connected.
+    static uint32_t ibatLastServiced = 0;
+    const int32_t lastUpdateAt = cmp32(currentTimeUs, ibatLastServiced);
+    ibatLastServiced = currentTimeUs;
+
     if (batteryCellCount == 0) {
         currentMeterReset(&currentMeter);
         return;
     }
-
-    static uint32_t ibatLastServiced = 0;
-    const int32_t lastUpdateAt = cmp32(currentTimeUs, ibatLastServiced);
-    ibatLastServiced = currentTimeUs;
 
     switch (batteryConfig()->currentMeterSource) {
         case CURRENT_METER_ADC:

@@ -256,11 +256,14 @@ bus_spi_unittest_DEFINES := \
 
 battery_profile_unittest_SRC := \
 		$(USER_DIR)/sensors/battery.c \
+		$(USER_DIR)/sensors/current.c \
 		$(USER_DIR)/common/maths.c \
 		$(USER_DIR)/common/filter.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/pg/pg.c
+
+battery_profile_unittest_DEFINES := USE_ADC=
 
 blackbox_unittest_SRC :=  \
 		$(USER_DIR)/blackbox/blackbox.c \

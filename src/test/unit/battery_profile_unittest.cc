@@ -47,12 +47,19 @@ extern "C" {
     #include "pg/pg_ids.h"
 
     #include "sensors/battery.h"
+    #include "sensors/adcinternal.h"
+
+    extern currentMeterADCState_t currentMeterADCState;
 
     PG_REGISTER(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 4);
 }
 
 #include "unittest_macros.h"
 #include "gtest/gtest.h"
+
+static uint16_t testBatteryVoltage;
+static uint16_t testCurrentSample;
+static unsigned currentAdcReads;
 
 // Verifies that all 3 battery profiles are initialized with the expected
 // default voltage thresholds and capacity values.
@@ -162,6 +169,85 @@ TEST(BatteryProfileTest, IndependentProfileValues)
     }
 }
 
+class BatteryCurrentTimingTest : public ::testing::Test {
+protected:
+    void setVoltage(uint16_t voltage)
+    {
+        testBatteryVoltage = voltage;
+        batteryUpdateVoltage(0);
+        batteryUpdatePresence();
+    }
+
+    void SetUp() override
+    {
+        pgResetAll();
+        batteryConfigMutable()->voltageMeterSource = VOLTAGE_METER_ADC;
+        batteryConfigMutable()->currentMeterSource = CURRENT_METER_ADC;
+        testCurrentSample = 0;
+        batteryInit();
+        setVoltage(1600);
+        // Set the sampling clock independently of the order of these tests.
+        batteryUpdateCurrentMeter(0);
+        currentMeterADCInit();
+        setVoltage(0);
+        testCurrentSample = 5; // 0.1 A with the default scale and 3300 mV reference.
+        currentAdcReads = 0;
+    }
+};
+
+TEST_F(BatteryCurrentTimingTest, FirstSampleExcludesTimeWithoutBattery)
+{
+    // The current task runs at 50 Hz while the controller is powered over USB.
+    for (uint32_t now = 20000; now <= 100000000; now += 20000) {
+        batteryUpdateCurrentMeter(now);
+    }
+    EXPECT_EQ(0u, currentAdcReads);
+    EXPECT_EQ(0, getMAhDrawn());
+
+    setVoltage(1600);
+    batteryUpdateCurrentMeter(100020000);
+    EXPECT_EQ(10, getAmperageLatest());
+    EXPECT_EQ(0, getMAhDrawn());
+    EXPECT_NEAR(10.0f * 20000 / 360000000, currentMeterADCState.mahDrawnState.mAhDrawnF, 1e-8f);
+}
+
+TEST_F(BatteryCurrentTimingTest, ReconnectionExcludesDisconnectedInterval)
+{
+    setVoltage(1600);
+    batteryUpdateCurrentMeter(20000);
+    const float previous = currentMeterADCState.mahDrawnState.mAhDrawnF;
+    setVoltage(0);
+    for (uint32_t now = 40000; now <= 100000000; now += 20000) {
+        batteryUpdateCurrentMeter(now);
+    }
+    setVoltage(1600);
+    batteryUpdateCurrentMeter(100020000);
+    EXPECT_NEAR(previous + 10.0f * 20000 / 360000000, currentMeterADCState.mahDrawnState.mAhDrawnF, 1e-8f);
+}
+
+TEST_F(BatteryCurrentTimingTest, DisconnectedClockTracksMicrosWrap)
+{
+    setVoltage(1600);
+    testCurrentSample = 0;
+    batteryUpdateCurrentMeter(UINT32_MAX - 30000);
+    setVoltage(0);
+    batteryUpdateCurrentMeter(UINT32_MAX - 9999);
+    testCurrentSample = 5;
+    setVoltage(1600);
+    batteryUpdateCurrentMeter(10000);
+    EXPECT_NEAR(10.0f * 20000 / 360000000, currentMeterADCState.mahDrawnState.mAhDrawnF, 1e-8f);
+}
+
+TEST_F(BatteryCurrentTimingTest, ConnectedSamplesContinueToAccumulate)
+{
+    setVoltage(1600);
+    for (uint32_t now = 20000; now <= 200000; now += 20000) {
+        batteryUpdateCurrentMeter(now);
+    }
+    EXPECT_EQ(10u, currentAdcReads);
+    EXPECT_NEAR(10.0f * 200000 / 360000000, currentMeterADCState.mahDrawnState.mAhDrawnF, 1e-8f);
+}
+
 // Stubs for dependencies that battery.c requires but that we don't test here
 extern "C" {
     // Runtime config stubs
@@ -241,22 +327,23 @@ extern "C" {
     void voltageMeterADCRefresh(void) {}
     void voltageMeterADCRead(voltageSensorADC_e src, voltageMeter_t *meter) {
         UNUSED(src);
-        UNUSED(meter);
+        meter->displayFiltered = testBatteryVoltage;
+        meter->unfiltered = testBatteryVoltage;
     }
     void voltageMeterGenericInit(void) {}
     void voltageMeterReset(voltageMeter_t *meter) {
-        UNUSED(meter);
+        memset(meter, 0, sizeof(*meter));
     }
     bool voltageIsStable(voltageMeter_t *vm) { UNUSED(vm); return true; }
     void voltageStableUpdate(voltageMeter_t *vm) { UNUSED(vm); }
 
-    void currentMeterADCInit(void) {}
-    void currentMeterADCRefresh(int32_t lastUpdateAt) { UNUSED(lastUpdateAt); }
-    void currentMeterADCRead(currentMeter_t *meter) {
-        UNUSED(meter);
+    uint16_t adcGetValue(adcSource_e source) {
+        EXPECT_EQ(ADC_CURRENT, source);
+        currentAdcReads++;
+        return testCurrentSample;
     }
-    void currentMeterReset(currentMeter_t *meter) {
-        UNUSED(meter);
+    uint16_t getVrefMv(void) {
+        return 3300;
     }
 
 }
