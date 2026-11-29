@@ -41,8 +41,11 @@
 #define BASE_PORT 5760
 
 static const struct serialPortVTable tcpVTable; // Forward
+static void tcpDataOut(tcpPort_t *instance);
 static tcpPort_t tcpSerialPorts[SERIAL_PORT_COUNT];
 static bool tcpPortInitialized[SERIAL_PORT_COUNT];
+// set once serTcpOpen has set up the port's buffers
+static bool tcpPortOpen[SERIAL_PORT_COUNT];
 static bool tcpStart = false;
 
 bool tcpIsStart(void)
@@ -155,6 +158,8 @@ serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbac
     s->port.baudRate = baudRate;
     s->port.options = options;
 
+    __atomic_store_n(&tcpPortOpen[id], true, __ATOMIC_RELEASE);
+
     return (serialPort_t *)s;
 }
 
@@ -228,11 +233,9 @@ static void tcpWrite(serialPort_t *instance, uint8_t ch)
         s->port.txBufferHead++;
     }
     pthread_mutex_unlock(&s->txLock);
-
-    tcpDataOut(s);
 }
 
-void tcpDataOut(tcpPort_t *instance)
+static void tcpDataOut(tcpPort_t *instance)
 {
     tcpPort_t *s = (tcpPort_t *)instance;
     if (s->conn == NULL) {
@@ -256,6 +259,15 @@ void tcpDataOut(tcpPort_t *instance)
     s->port.txBufferTail = s->port.txBufferHead;
 
     pthread_mutex_unlock(&s->txLock);
+}
+
+void tcpSendOutput(void)
+{
+    for (int i = 0; i < SERIAL_PORT_COUNT; i++) {
+        if (__atomic_load_n(&tcpPortOpen[i], __ATOMIC_ACQUIRE)) {
+            tcpDataOut(&tcpSerialPorts[i]);
+        }
+    }
 }
 
 void tcpDataIn(tcpPort_t *instance, uint8_t* ch, int size)

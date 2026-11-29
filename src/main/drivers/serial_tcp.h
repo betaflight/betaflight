@@ -26,7 +26,8 @@
 #include "io/serial.h"
 
 #define RX_BUFFER_SIZE    1400
-#define TX_BUFFER_SIZE    1400
+// tcpSendOutput empties it every millisecond or so
+#define TX_BUFFER_SIZE    8192
 
 typedef struct {
     serialPort_t port;
@@ -46,7 +47,10 @@ serialPort_t *serTcpOpen(serialPortIdentifier_e id, serialReceiveCallbackPtr rxC
 
 // tcpPort API
 void tcpDataIn(tcpPort_t *instance, uint8_t* ch, int size);
-void tcpDataOut(tcpPort_t *instance);
+// dyad is not thread-safe, so only the TCP thread uses it: serialWrite only
+// fills the TX buffer, and the TCP thread hands the buffers to dyad with
+// tcpSendOutput before each dyad_update.
+void tcpSendOutput(void);
 
 bool tcpIsStart(void);
 bool* tcpGetUsed(void);
