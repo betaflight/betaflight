@@ -176,6 +176,11 @@ extern "C" {
     void failsafeRequestRecovery(void) { recoveryRequests++; }
     static bool throttleRaised;
     bool wasThrottleRaised(void) { return throttleRaised; }
+    static bool rescueBlocksArming;
+    bool modeBlocksArming(boxId_e box)
+    {
+        return box == BOXALTHOLD || box == BOXPOSHOLD || box == BOXAUTOPILOT || (box == BOXGPSRESCUE && rescueBlocksArming);
+    }
 
     attitudeEulerAngles_t attitude;
     int32_t getEstimatedAltitudeCm(void) { return 0; }
@@ -275,6 +280,7 @@ protected:
         fakeMillis += 10000;
         fakeMicros = fakeMillis * 1000;
         armingFlags = 0;
+        rescueBlocksArming = true;
         stateFlags = 0;
         flightModeFlags = 0;
         armingDisableFlags = (armingDisableFlags_e)0;
@@ -802,8 +808,38 @@ TEST_F(MavlinkTelemetryTest, ArmUnsupportedWithoutRemoteArm)
 }
 #endif
 
+TEST_F(MavlinkTelemetryTest, SetModeThatBlocksArmingWaitsUntilArmed)
+{
+    overrideMask = 1u << BOXANGLE;
+    for (uint32_t mode : { MODE_ALT_HOLD, MODE_POS_HOLD, MODE_AUTOPILOT, MODE_RTL }) {
+        setMode(mode);
+        EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED) << "mode " << mode;
+        EXPECT_EQ(overrideMask, 1u << BOXANGLE) << "mode " << mode;
+    }
+    EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, MAV_STANDARD_MODE_MISSION), MAV_RESULT_TEMPORARILY_REJECTED);
+
+    setMode(MODE_HORIZON);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(overrideMask, 1u << BOXHORIZON);
+}
+
+TEST_F(MavlinkTelemetryTest, RtlWaitsUntilArmedWhenRescueIsNotConfigured)
+{
+    rescueBlocksArming = false;
+    overrideMask = 1u << BOXANGLE;
+    setMode(MODE_RTL);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(overrideMask, 1u << BOXANGLE);
+
+    ENABLE_ARMING_FLAG(ARMED);
+    setMode(MODE_RTL);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(overrideMask, 1u << BOXGPSRESCUE);
+}
+
 TEST_F(MavlinkTelemetryTest, SetModeFromLockedGcsRequestsFailsafeRecovery)
 {
+    ENABLE_ARMING_FLAG(ARMED);
     setMode(MODE_POS_HOLD);
     EXPECT_EQ(recoveryRequests, 0);
 
@@ -837,6 +873,7 @@ TEST_F(MavlinkTelemetryTest, SetModeForcesOneBox)
         { MODE_AUTOPILOT, BOXAUTOPILOT },
         { MODE_RTL, BOXGPSRESCUE },
     };
+    ENABLE_ARMING_FLAG(ARMED);
     for (const auto &c : cases) {
         setMode(c.mode);
         EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED) << "mode " << c.mode;
@@ -1027,6 +1064,7 @@ TEST_F(MavlinkTelemetryTest, SetStandardModeSelectsMatchingMode)
         { MAV_STANDARD_MODE_MISSION, BOXAUTOPILOT },
         { MAV_STANDARD_MODE_SAFE_RECOVERY, BOXGPSRESCUE },
     };
+    ENABLE_ARMING_FLAG(ARMED);
     for (const auto &c : cases) {
         EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, c.standardMode), MAV_RESULT_ACCEPTED) << "mode " << (int)c.standardMode;
         EXPECT_EQ(overrideMask, 1u << c.box) << "mode " << (int)c.standardMode;
@@ -1046,6 +1084,7 @@ TEST_F(MavlinkTelemetryTest, SetStandardModeRejectsUnknownWithoutTouchingOverrid
 
 TEST_F(MavlinkTelemetryTest, SetStandardModeFromLockedGcsRequestsFailsafeRecovery)
 {
+    ENABLE_ARMING_FLAG(ARMED);
     EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, MAV_STANDARD_MODE_POSITION_HOLD), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(recoveryRequests, 0);
 

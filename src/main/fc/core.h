@@ -23,6 +23,8 @@
 #include "common/time.h"
 #include "pg/pg.h"
 
+#include "fc/rc_modes.h"
+
 typedef struct throttleCorrectionConfig_s {
     uint16_t throttle_correction_angle;     // the angle when the throttle correction is maximal. in 0.1 degres, ex 225 = 22.5 ,30.0, 450 = 45.0 deg
     uint8_t throttle_correction_value;      // the correction that will be applied at throttle_correction_angle.
@@ -93,6 +95,7 @@ bool wasThrottleRaised(void);
 void setThrottleRaised(void);
 timeUs_t getLastDisarmTimeUs(void);
 bool isTryingToArm(void);
+bool modeBlocksArming(boxId_e box);
 void resetTryingToArm(void);
 
 void subTaskTelemetryPollSensors(timeUs_t currentTimeUs);

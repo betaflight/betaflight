@@ -354,6 +354,24 @@ static bool accNeedsCalibration(void)
 }
 #endif
 
+bool modeBlocksArming(boxId_e box)
+{
+    switch (box) {
+    case BOXALTHOLD:
+    case BOXPOSHOLD:
+#if ENABLE_FLIGHT_PLAN
+    case BOXAUTOPILOT:
+#endif
+        return !holdFollowsLaunch();
+#ifdef USE_GPS_RESCUE
+    case BOXGPSRESCUE:
+        return gpsRescueIsConfigured();
+#endif
+    default:
+        return false;
+    }
+}
+
 void updateArmingStatus(void)
 {
 
@@ -429,20 +447,20 @@ if (crashFlipModeActive) {
             unsetArmingDisabled(ARMING_DISABLED_BOXFAILSAFE);
         }
 
-        if (IS_RC_MODE_ACTIVE(BOXALTHOLD) && !holdFollowsLaunch()) {
+        if (IS_RC_MODE_ACTIVE(BOXALTHOLD) && modeBlocksArming(BOXALTHOLD)) {
             setArmingDisabled(ARMING_DISABLED_ALTHOLD);
         } else {
             unsetArmingDisabled(ARMING_DISABLED_ALTHOLD);
         }
 
-        if (IS_RC_MODE_ACTIVE(BOXPOSHOLD) && !holdFollowsLaunch()) {
+        if (IS_RC_MODE_ACTIVE(BOXPOSHOLD) && modeBlocksArming(BOXPOSHOLD)) {
             setArmingDisabled(ARMING_DISABLED_POSHOLD);
         } else {
             unsetArmingDisabled(ARMING_DISABLED_POSHOLD);
         }
 
 #if ENABLE_FLIGHT_PLAN
-        if (IS_RC_MODE_ACTIVE(BOXAUTOPILOT) && !holdFollowsLaunch()) {
+        if (IS_RC_MODE_ACTIVE(BOXAUTOPILOT) && modeBlocksArming(BOXAUTOPILOT)) {
             setArmingDisabled(ARMING_DISABLED_AUTOPILOT);
         } else {
             unsetArmingDisabled(ARMING_DISABLED_AUTOPILOT);
@@ -491,7 +509,7 @@ if (crashFlipModeActive) {
             } else {
                 setArmingDisabled(ARMING_DISABLED_GPS);
             }
-            if (IS_RC_MODE_ACTIVE(BOXGPSRESCUE)) {
+            if (IS_RC_MODE_ACTIVE(BOXGPSRESCUE) && modeBlocksArming(BOXGPSRESCUE)) {
                 setArmingDisabled(ARMING_DISABLED_RESC);
             } else {
                 unsetArmingDisabled(ARMING_DISABLED_RESC);
