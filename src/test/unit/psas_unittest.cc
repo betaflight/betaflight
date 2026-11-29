@@ -19,6 +19,10 @@
 #include "gtest/gtest.h"
 #include "platform.h"
 
+#if defined(UNIT_TEST_WITHOUT_GPS) && (defined(USE_GPS) || !defined(USE_PITOT))
+#error "The pitot-only PSAS tests require USE_PITOT and no USE_GPS."
+#endif
+
 extern "C" {
     #include "common/axis.h"
     #include "common/maths.h"
@@ -29,7 +33,9 @@ extern "C" {
     #include "sensors/gyro.h"
     #include "sensors/acceleration.h"
     #include "sensors/pitot.h"
+#ifdef USE_GPS
     #include "io/gps.h"
+#endif // USE_GPS
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
 
@@ -46,8 +52,11 @@ extern "C" {
     acc_t acc;
     gyro_t gyro;
     pitot_t pitot;
+#ifdef USE_GPS
     gpsSolutionData_t gpsSol;
     uint8_t stateFlags = 0;
+    static bool pitotConfigured;
+#endif // USE_GPS
     uint16_t flightModeFlags = 0;
     uint8_t armingFlags = 0;
     float testRcDeflection[3] = { 0.0f, 0.0f, 0.0f };
@@ -56,7 +65,6 @@ extern "C" {
     static bool fixedWing;
     static bool gyroOverflow;
     static bool aoaLimiterSwitch;
-    static bool pitotConfigured;
     static bool pitotCalibrated;
     static uint8_t currentPsasProfileIndex;
     static uint32_t sensorMask;
@@ -84,7 +92,9 @@ extern "C" {
     }
     bool sensors(uint32_t mask) { return (sensorMask & mask) != 0; }
     bool gyroOverflowDetected(void) { return gyroOverflow; }
+#ifdef USE_GPS
     bool pitotIsConfigured(void) { return pitotConfigured; }
+#endif // USE_GPS
     bool pitotIsCalibrated(void) { return pitotCalibrated; }
     uint8_t getCurrentPsasProfileIndex(void) { return currentPsasProfileIndex; }
 }
@@ -98,12 +108,15 @@ protected:
         fixedWing = true;
         gyroOverflow = false;
         aoaLimiterSwitch = false;
+#ifdef USE_GPS
         pitotConfigured = false;
+        stateFlags = 0;
+        gpsSol = {};
+#endif // USE_GPS
         pitotCalibrated = false;
         currentPsasProfileIndex = 0;
         sensorMask = SENSOR_ACC;
         flightModeFlags = 0;
-        stateFlags = 0;
 
         memset(&psasData, 0, sizeof(psasData));
         memset(&psasTrimmingData, 0, sizeof(psasTrimmingData));
@@ -116,7 +129,6 @@ protected:
         acc.dev.acc_1G_rec = 1.0f;
         acc.accADC.z = 1.0f;
         gyro = {};
-        gpsSol = {};
         pitot = {};
         for (float &factor : tpaFactors) {
             factor = 1.0f;
@@ -139,18 +151,26 @@ protected:
         flightModeFlags = PSAS_MODE;
     }
 
+#ifdef USE_GPS
     void setGpsSpeed(uint16_t speedCms)
     {
         stateFlags |= GPS_FIX;
         gpsSol.numSat = GPS_MIN_SAT_COUNT + 1;
         gpsSol.speed3d = speedCms;
     }
+#endif // USE_GPS
 
     void configureLiftEstimation()
     {
         profile.psas_wing_load = 1000;
         profile.psas_air_density = 1000;
+#ifdef USE_GPS
         setGpsSpeed(2000);
+#else
+        sensorMask |= SENSOR_PITOT;
+        pitotCalibrated = true;
+        pitot.diffPressure = 200.0f;
+#endif // USE_GPS
     }
 
     void runPsasForTicks(int ticks)
@@ -377,6 +397,7 @@ TEST_F(PsasTest, TpaGainsApplyOnlyToSelectedTermsAndAxes)
     EXPECT_FLOAT_EQ(psasData.yaw.Sum, 40.0f);
 }
 
+#ifdef USE_GPS
 // Three GPS speeds exercise the linear roll stick curve, the quadratic curve, and both gain limits.
 TEST_F(PsasTest, GpsSpeedUsesSeparateRollStickCurveAndClampsGains)
 {
@@ -425,14 +446,17 @@ TEST_F(PsasTest, GpsSpeedFallsBackToReferenceWithoutFixOrEnoughSatellites)
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_ROLL], 1.0f);
 }
+#endif // USE_GPS
 
-// The TPA estimate of 40 m/s gives a gain of 0.25 with GPS at the reference speed.
+// An estimated airspeed twice the reference speed gives a gain of 0.25.
 TEST_F(PsasTest, EstimatedAirspeedUsesTpaSpeed)
 {
     profile.psas_speed_curve_mode = SPEED_CURVE_MODE_AIRSPEED_TPA;
     profile.psas_speed_curve_enabled_mask = 1 << FD_PITCH;
     pidRuntime.tpaSpeed.speed = 40.0f;
+#ifdef USE_GPS
     setGpsSpeed(2000);
+#endif // USE_GPS
 
     startPsas();
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
@@ -444,7 +468,6 @@ TEST_F(PsasTest, PitotSpeedRequiresSensorAndCalibration)
 {
     profile.psas_speed_curve_mode = SPEED_CURVE_MODE_AIRSPEED_PITOT;
     profile.psas_speed_curve_enabled_mask = 1 << FD_YAW;
-    pitotConfigured = true;
     pitotCalibrated = true;
     pitot.airspeed = 4000.0f;
     startPsas();
@@ -461,6 +484,7 @@ TEST_F(PsasTest, PitotSpeedRequiresSensorAndCalibration)
     EXPECT_FLOAT_EQ(psasRuntime.speed_gains.main[FD_YAW], 1.0f);
 }
 
+#ifdef USE_GPS
 // Losing the GPS fix restarts the three-second lift validation period.
 TEST_F(PsasTest, LiftReadinessRequiresContinuousValidAirspeed)
 {
@@ -482,15 +506,42 @@ TEST_F(PsasTest, LiftReadinessRequiresContinuousValidAirspeed)
     EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
     EXPECT_FLOAT_EQ(psasData.pitch.I, 0.0f);
 }
+#endif // USE_GPS
 
-// Even with a GPS fix, lift stays invalid until the configured pitot supplies usable pressure data.
-TEST_F(PsasTest, ConfiguredPitotDisablesGpsFallbackForLiftEstimation)
+// Leaving PSAS resets lift validation even when the speed source stays valid.
+TEST_F(PsasTest, LiftReadinessRestartsAfterPsasExit)
+{
+    configureLiftEstimation();
+    profile.psas_aoa_limiter_gain = 100;
+    aoaLimiterSwitch = true;
+    startPsas();
+    runPsasForTicks(3100);
+    ASSERT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
+
+    flightModeFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+
+    flightModeFlags = PSAS_MODE;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_NOT_READY);
+    runPsasForTicks(1999);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_NOT_READY);
+
+    runPsasForTicks(1100);
+    EXPECT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON);
+}
+
+// Lift requires calibrated pitot pressure above the threshold when a pitot is configured.
+TEST_F(PsasTest, LiftEstimationRejectsUncalibratedPitotAndLowPressure)
 {
     configureLiftEstimation();
     profile.psas_aoa_limiter_gain = 100;
     aoaLimiterSwitch = true;
     sensorMask |= SENSOR_PITOT;
+#ifdef USE_GPS
     pitotConfigured = true;
+#endif // USE_GPS
+    pitotCalibrated = false;
     pitot.diffPressure = 200.0f;
     startPsas();
 
@@ -594,7 +645,11 @@ TEST_F(PsasTest, RollToYawCrossLinkRampsAndClampsWithLift)
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasData.yaw.Sum, 10.0f);
 
+#ifdef USE_GPS
     stateFlags = 0;
+#else
+    pitot.diffPressure = 0.0f;
+#endif // USE_GPS
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasData.yaw.Sum, 0.0f);
 }

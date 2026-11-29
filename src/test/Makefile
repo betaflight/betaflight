@@ -862,7 +862,11 @@ rcdevice_unittest_SRC := \
 		$(USER_DIR)/io/rcdevice_cam.c \
 		$(USER_DIR)/pg/pg.c \
 
-pid_unittest_SRC :=  \
+PSAS_TEST_SRC := \
+		$(USER_DIR)/flight/psas.c \
+		$(USER_DIR)/flight/psas_trimming.c
+
+pid_unittest_SRC = \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/filter.c \
 		$(USER_DIR)/common/maths.c \
@@ -873,9 +877,10 @@ pid_unittest_SRC :=  \
 		$(USER_DIR)/fc/runtime_config.c \
 		$(USER_DIR)/flight/pid.c \
 		$(USER_DIR)/flight/pid_init.c \
-		$(USER_DIR)/pg/pg.c
+		$(USER_DIR)/pg/pg.c \
+		$(if $(filter psas,$1),$(PSAS_TEST_SRC))
 
-pid_unittest_DEFINES := \
+pid_unittest_DEFINES = \
 		USE_ITERM_RELAX= \
 		USE_WING= \
 		USE_RC_SMOOTHING_FILTER= \
@@ -884,7 +889,8 @@ pid_unittest_DEFINES := \
 		USE_ADVANCED_TPA= \
 		USE_GPS_RESCUE= \
 		ENABLE_FLIGHT_PLAN=1 \
-		ENABLE_RESCUE_PLAN=1
+		ENABLE_RESCUE_PLAN=1 \
+		$(if $(filter psas,$1),ENABLE_PSAS=1)
 
 position_rescue_geometry_unittest_SRC := \
 		$(USER_DIR)/common/maths.c
@@ -1182,16 +1188,16 @@ pwl_unittest_SRC := \
 uvarint_unittest_SRC := \
 		$(USER_DIR)/common/uvarint.c
 
-psas_unittest_SRC :=  \
-		$(USER_DIR)/flight/psas.c \
-		$(USER_DIR)/flight/psas_trimming.c \
+psas_unittest_SRC := \
+		$(PSAS_TEST_SRC) \
 		$(USER_DIR)/common/filter.c \
-		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/maths.c
 
-psas_unittest_DEFINES := \
+psas_unittest_DEFINES = \
 		ENABLE_PSAS=1 \
 		USE_PITOT= \
 		USE_WING= \
+		$(if $(filter pitot_only,$1),UNIT_TEST_WITHOUT_GPS=)
 
 # Please tweak the following variable definitions as needed by your
 # project, except GTEST_HEADERS, which you can use in your own targets
@@ -1311,6 +1317,7 @@ TESTS_TARGET_SPECIFIC = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),
 TESTS = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),,$(test)))
 TESTS += $(addprefix accgyro_spi_lsm6dsv16x_unittest.,16x 32x 320x)
 TESTS += $(addprefix um32_uart_bidir_unittest.,nopulldown no_board_bias no_board_bias_nopulldown)
+TESTS += pid_unittest.psas psas_unittest.pitot_only
 TESTS_ALL = $(TESTS)
 
 # All Google Test headers.  Usually you shouldn't change this

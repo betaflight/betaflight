@@ -55,7 +55,9 @@
 #define BATTERY_PROFILE_COUNT 3
 #define USE_MAG
 #define USE_BARO
+#ifndef UNIT_TEST_WITHOUT_GPS
 #define USE_GPS
+#endif // UNIT_TEST_WITHOUT_GPS
 #define USE_DASHBOARD
 #define USE_TELEMETRY
 #define USE_LED_STRIP
