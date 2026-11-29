@@ -2496,6 +2496,16 @@ void flightPlanNavDisengage(void)
     positionNavClearTarget();
 }
 
+static void leaveRescuePlan(void)
+{
+#if ENABLE_RESCUE_PLAN
+    if (fp.isRescuePlan) {
+        fp.isRescuePlan = false;
+        endHeadingRecovery();
+    }
+#endif
+}
+
 static void loadInjectedPlan(const waypoint_t *waypoints, uint8_t count)
 {
     rememberMissionIndex();
@@ -2532,11 +2542,6 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
     if (waypoints == NULL || count == 0 || count > FP_INJECTED_PLAN_MAX) {
         return false;
     }
-#if ENABLE_RESCUE_PLAN
-    if (fp.active && fp.isRescuePlan) {
-        return false;
-    }
-#endif
     fp.guidedOrbitRadiusM = floatIsFinite(orbitRadiusM) ? orbitRadiusM : 0.0f;
     if (!fp.active) {
         memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
@@ -2547,6 +2552,7 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
     if (!fp.isGuidedPlan) {
         fp.guidedPausedMission = missionRunning();
     }
+    leaveRescuePlan();
     loadInjectedPlan(waypoints, count);
     fp.isGuidedPlan = true;
     return true;
@@ -2600,14 +2606,10 @@ bool flightPlanNavStartMission(uint8_t index)
     if (index >= flightPlanConfig()->waypointCount) {
         return false;
     }
-#if ENABLE_RESCUE_PLAN
-    if (fp.active && fp.isRescuePlan) {
-        return false;
-    }
-#endif
     setMissionIndex(index);
     flightPlanNavCancelGuided();
     if (fp.active) {
+        leaveRescuePlan();
         restartMissionAt(index);
     }
     return true;
