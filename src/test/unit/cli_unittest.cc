@@ -65,6 +65,8 @@ extern "C" {
     void cliHelp(const char *cmdName, char *cmdline);
     int cliGetSettingIndex(char *name, uint8_t length);
     void *cliGetValuePointer(const clivalue_t *value);
+    char *formatVtxTableBandFrequency(bool isFactory, const uint16_t *frequency, int channels);
+    char *formatVtxTablePowerValues(const uint16_t *levels, int count);
 
     typedef struct unitTest32_s {
         uint32_t u32;
@@ -122,6 +124,24 @@ extern "C" {
 #include "gtest/gtest.h"
 
 const bool PRINT_TEST_DATA = false;
+
+TEST(CLIUnittest, TestVtxTableFrequencyUint16Range)
+{
+    const uint16_t frequency[] = { 0, 9999, 10000, UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX };
+    EXPECT_STREQ(" FACTORY    0 9999 10000 65535 65535 65535 65535 65535",
+        formatVtxTableBandFrequency(true, frequency, ARRAYLEN(frequency)));
+    EXPECT_STREQ(" CUSTOM     0 9999 10000 65535 65535 65535 65535 65535",
+        formatVtxTableBandFrequency(false, frequency, ARRAYLEN(frequency)));
+    EXPECT_STREQ(" FACTORY", formatVtxTableBandFrequency(true, frequency, 0));
+}
+
+TEST(CLIUnittest, TestVtxTablePowerUint16Range)
+{
+    const uint16_t power[] = { 0, 9999, 10000, UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX };
+    EXPECT_STREQ(" 0 9999 10000 65535 65535 65535 65535 65535",
+        formatVtxTablePowerValues(power, ARRAYLEN(power)));
+    EXPECT_STREQ("", formatVtxTablePowerValues(power, 0));
+}
 
 // Verifies that cliSet correctly parses and stores an array-type setting
 // with mixed positive and negative integer values.
@@ -452,6 +472,8 @@ void bufWriterAppend(bufWriter_t *, uint8_t ch)
 }
 //void serialWriteBufShim(void *, const uint8_t *, int) {}
 void bufWriterInit(bufWriter_t *, uint8_t *, int, bufWrite_t, void *) { }
+vtxDevice_t *vtxCommonDevice(void) { return nullptr; }
+uint8_t vtxCommonGetVTXPowerLevels(const vtxDevice_t *, uint16_t *, uint16_t *) { return 0; }
 //void setArmingDisabled(armingDisableFlags_e) {}
 
 void waitForSerialPortToFinishTransmitting(serialPort_t *) {}
