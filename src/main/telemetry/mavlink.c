@@ -225,6 +225,9 @@ static void mavlinkProcessArmingStatusText(void)
     if (flags == lastArmingDisableFlags) {
         return;
     }
+    if (flags != 0 && !mavlinkTxHasRoom(MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_STATUSTEXT_LEN)) {
+        return;
+    }
     lastArmingDisableFlags = flags;
 
     if (flags == 0) {

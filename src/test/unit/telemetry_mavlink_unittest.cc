@@ -1615,6 +1615,20 @@ TEST_F(MavlinkTelemetryTest, ArmingDisabledReasonsSentOnChange)
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_STATUSTEXT), 0);
 }
 
+TEST_F(MavlinkTelemetryTest, ArmingDisabledReasonsWaitForTxSpace)
+{
+    enableStreams(1);
+    txFree = 0;
+    armingDisableFlags = ARMING_DISABLED_THROTTLE;
+    sent.clear();
+    tick(1000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_STATUSTEXT), 0);
+
+    txFree = 1024;
+    tick(1000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_STATUSTEXT), 1);
+}
+
 class MavlinkExtendedSysStateTest : public MavlinkTelemetryTest {
 protected:
     mavlink_extended_sys_state_t requestState()
