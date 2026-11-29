@@ -739,6 +739,20 @@ TEST_F(MavlinkTelemetryTest, HeartbeatAloneAtOneHzWhenStreamRatesAreZero)
     EXPECT_EQ(sent.size(), 10u);
 }
 
+TEST_F(MavlinkTelemetryTest, AFrameThatDoesNotFitIsDroppedWholeAndStaysDue)
+{
+    tick(1100);
+    sent.clear();
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES;
+    tick(1000);
+    EXPECT_TRUE(sent.empty());
+    EXPECT_TRUE(tx.empty());
+
+    txFree = 1024;
+    tick(100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
 TEST_F(MavlinkTelemetryTest, HeartbeatIgnoresExtra2Rate)
 {
     enableStreams(10);
@@ -1376,7 +1390,7 @@ TEST_F(MavlinkTelemetryTest, AvailableModesAllAreSentOnePerPass)
 
 TEST_F(MavlinkTelemetryTest, AvailableModesAllWaitsForTxSpace)
 {
-    txFree = 0;
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_COMMAND_ACK_LEN;
     EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_AVAILABLE_MODES, 0), MAV_RESULT_ACCEPTED);
     tick(20);
     tick(20);

@@ -181,10 +181,18 @@ static const bfMavModeDescriptor_t bfMavModeDescriptors[BF_MAV_MODE_COUNT] = {
 static mavlink_message_t mavMsg;
 static uint8_t mavBuffer[MAVLINK_MAX_PACKET_LEN];
 
+static bool mavlinkTxDropped;
+
+// The port overwrites queued bytes when full, so a frame that does not fit is dropped whole
 static void mavlinkSerialWrite(uint8_t * buf, uint16_t length)
 {
-    for (int i = 0; i < length; i++)
+    if (serialTxBytesFree(mavlinkPort) < length) {
+        mavlinkTxDropped = true;
+        return;
+    }
+    for (int i = 0; i < length; i++) {
         serialWrite(mavlinkPort, buf[i]);
+    }
 }
 
 // Pack-to-buffer + write helper shared with telemetry/mavlink_mission so the
@@ -2184,8 +2192,11 @@ static void processMAVLinkTelemetry(void)
     for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
         if (mavTelemetryOutputMessages[i].updateInterval != UINT32_MAX && mavTelemetryOutputMessages[i].sendMessageFunc != NULL) {
             if (currentTimeMs >= mavTelemetryOutputMessages[i].updateTime) {
+                mavlinkTxDropped = false;
                 mavTelemetryOutputMessages[i].sendMessageFunc();
-                mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
+                if (!mavlinkTxDropped) {
+                    mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
+                }
             }
         }
     }
