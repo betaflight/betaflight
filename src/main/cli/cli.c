@@ -42,6 +42,7 @@ bool cliMode = false;
 #include "build/version.h"
 
 #include "cli/settings.h"
+#include "cli/settings_value.h"
 
 #include "cms/cms.h"
 
@@ -555,23 +556,6 @@ static void cliPrintErrorLinef(const char *cmdName, const char *format, ...)
     cliPrintInternal(cliErrorWriter, "\r\n");
 }
 
-static void getMinMax(const clivalue_t *var, int *min, int *max)
-{
-    switch (var->type & VALUE_TYPE_MASK) {
-    case VAR_UINT8:
-    case VAR_UINT16:
-        *min = var->config.minmaxUnsigned.min;
-        *max = var->config.minmaxUnsigned.max;
-
-        break;
-    default:
-        *min = var->config.minmax.min;
-        *max = var->config.minmax.max;
-
-        break;
-    }
-}
-
 // Returns the full required length (excluding NUL), copying up to bufLen-1 bytes.
 // If return value >= bufLen, the output was truncated.
 // Returns -1 if the value is corrupted (e.g., NULL lookup entry).
@@ -761,13 +745,13 @@ static void printValuePointer(const char *cmdName, const clivalue_t *var, const 
                     cliPrintf(" 0 %u", var->config.u32Max);
                 }
             } else {
-                int min;
-                int max;
-                getMinMax(var, &min, &max);
+                int64_t min;
+                int64_t max;
+                settingGetRange(var, &min, &max);
                 if ((value < min) || (value > max)) {
                     valueIsCorrupted = true;
                 } else if (full) {
-                    cliPrintf(" %d %d", min, max);
+                    cliPrintf(" %d %d", (int)min, (int)max);
                 }
             }
             break;
@@ -5547,9 +5531,9 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
                 } else {
                     int value = atoi(eqptr);
 
-                    int min;
-                    int max;
-                    getMinMax(val, &min, &max);
+                    int64_t min;
+                    int64_t max;
+                    settingGetRange(val, &min, &max);
 
                     if (value >= min && value <= max) {
                         cliSetVar(val, value);
@@ -6055,8 +6039,8 @@ bool cliSetSettingByName(const char *cmdline)
                 if (endptr == valStr || *endptr != '\0') {
                     return false;
                 }
-                int min, max;
-                getMinMax(val, &min, &max);
+                int64_t min, max;
+                settingGetRange(val, &min, &max);
                 if (v < min || v > max) {
                     return false;
                 }
