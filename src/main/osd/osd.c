@@ -805,13 +805,14 @@ static void osdGetBlackboxStatusString(char * buff)
         break;
     }
 
-    if (storageDeviceIsWorking && storageTotal == 0) {
+    if (!storageDeviceIsWorking) {
+        tfp_sprintf(buff, "FAULT");
+    } else if (storageTotal == 0) {
+        // Only SD card and flash report a size (the stats screen leaves out serial devices)
         tfp_sprintf(buff, "OK");
-    } else if (storageDeviceIsWorking) {
+    } else {
         const uint16_t storageUsedPercent = (storageUsed * 100) / storageTotal;
         tfp_sprintf(buff, "%d%%", storageUsedPercent);
-    } else {
-        tfp_sprintf(buff, "FAULT");
     }
 }
 #endif
