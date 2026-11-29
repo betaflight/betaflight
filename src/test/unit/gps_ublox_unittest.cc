@@ -113,7 +113,7 @@ TEST_P(GpsUbxNavPvtTest, RejectsIncompletePayloadWithoutPublishingStaleSolution)
     EXPECT_EQ(110000000, gpsSol.llh.lon);
 }
 
-INSTANTIATE_TEST_CASE_P(PayloadLengths, GpsUbxNavPvtTest,
+INSTANTIATE_TEST_SUITE_P(PayloadLengths, GpsUbxNavPvtTest,
     ::testing::Values(0u, 1u, 20u, 24u, 60u, 77u, 78u, 83u));
 
 TEST_F(GpsUbxNavPvtTest, AcceptsLegacyAndCurrentPayloads)
