@@ -656,14 +656,17 @@ static waypoint_t guidedWaypoint(const mavlinkCommand_t *cmd, waypointType_e typ
 }
 
 // A guided plan replaces a failsafe plan at once, so during a failsafe only the GCS can send one,
-// and only while the receiver link is up for the failsafe to end
+// and only when the failsafe can end
 static bool gcsMayTakeOver(uint32_t senderSysid)
 {
+    if (!flightPlanNavMayReplacePlan()) {
+        return false;
+    }
     if (!failsafeIsActive()) {
         return true;
     }
 #if ENABLE_REMOTE_ARM || ENABLE_MAVLINK_GCS_FAILSAFE
-    return mavlinkIsGcsSysid(senderSysid) && failsafeIsReceivingRxData();
+    return mavlinkIsGcsSysid(senderSysid) && failsafeCanRecover();
 #else
     UNUSED(senderSysid);
     return false;

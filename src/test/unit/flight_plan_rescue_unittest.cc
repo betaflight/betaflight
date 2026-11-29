@@ -597,8 +597,31 @@ TEST_F(FlightPlanRescueTest, StagedRescueBeatsStagedGuided)
     EXPECT_FALSE(flightPlanNavIsGuided());
 }
 
-TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescue)
+TEST_F(FlightPlanRescueTest, GuidedPlanAndMissionStartGiveWayToAStagedRescueOnlyBeforeIt)
 {
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    flightPlanNavEngage();
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsGuided());
+
+    flightPlanNavDisengage();
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    flightPlanNavEngage();
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+}
+
+TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescueOnceItHasAHeading)
+{
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
     ASSERT_TRUE(flightPlanNavStageRescuePlan());
     flightPlanNavEngage();
     g_stubHeadingValid = false;
@@ -608,6 +631,14 @@ TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescue)
     waypoint_t land = {};
     land.altitude = 12000;
     land.type = WAYPOINT_TYPE_LAND;
+    EXPECT_FALSE(flightPlanNavMayReplacePlan());
+    EXPECT_FALSE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
+    EXPECT_FALSE(flightPlanNavStartMission(0));
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(g_headingRecoveryActive);
+
+    g_stubHeadingValid = true;
+    EXPECT_TRUE(flightPlanNavMayReplacePlan());
     ASSERT_TRUE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
 
     EXPECT_FALSE(flightPlanNavIsRescuePlanActive());

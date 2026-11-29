@@ -118,6 +118,7 @@ failsafePhase_e failsafePhase(void);
 bool failsafeIsMonitoring(void);
 bool failsafeIsActive(void);
 bool failsafeIsReceivingRxData(void);
+bool failsafeCanRecover(void);
 bool failsafeGcsLossActive(void);
 #ifdef USE_GPS_RESCUE
 bool failsafeUsesGpsRescue(void);

@@ -81,8 +81,10 @@ extern "C" {
     static bool positionReady = true;
     bool posHoldReady(void) { return positionReady; }
     void setThrottleRaised(void) { throttleRaised = true; }
-    static bool failsafeRxUp;
-    bool failsafeIsReceivingRxData(void) { return failsafeRxUp; }
+    static bool failsafeRecoverable;
+    bool failsafeCanRecover(void) { return failsafeRecoverable; }
+    static bool navMayReplace;
+    bool flightPlanNavMayReplacePlan(void) { return navMayReplace; }
 }
 
 #define HERE_LAT -335000001
@@ -118,7 +120,8 @@ protected:
         altitudeControl = true;
         positionControl = true;
         positionReady = true;
-        failsafeRxUp = true;
+        failsafeRecoverable = true;
+        navMayReplace = true;
         autopilotConfigMutable()->hoverThrottle = 1275;
 
         ENABLE_ARMING_FLAG(ARMED);
@@ -333,13 +336,13 @@ TEST_F(MavlinkGuidedTest, GuidedCommandFromTheGcsEndsAFailsafe)
     EXPECT_EQ(recoveryRequests, 1);
 }
 
-TEST_F(MavlinkGuidedTest, GuidedCommandDuringAFailsafeNeedsTheGcsAndTheReceiverLink)
+TEST_F(MavlinkGuidedTest, GuidedCommandDuringAFailsafeNeedsTheGcsAndAFailsafeThatCanEnd)
 {
     failsafeActive = true;
     EXPECT_EQ(command(MAV_CMD_NAV_LAND), MAV_RESULT_TEMPORARILY_REJECTED);
 
     lockGcs();
-    failsafeRxUp = false;
+    failsafeRecoverable = false;
     EXPECT_EQ(command(MAV_CMD_NAV_LAND), MAV_RESULT_TEMPORARILY_REJECTED);
     setMode(MODE_GUIDED);
     EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
@@ -353,15 +356,25 @@ TEST_F(MavlinkGuidedTest, MissionStartFromTheGcsEndsAFailsafe)
 {
     failsafeActive = true;
     lockGcs();
-    failsafeRxUp = false;
+    failsafeRecoverable = false;
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 1), MAV_RESULT_TEMPORARILY_REJECTED);
     EXPECT_EQ(startIndex, -1);
 
-    failsafeRxUp = true;
+    failsafeRecoverable = true;
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 1), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 1);
     EXPECT_EQ(recoveryRequests, 1);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+}
+
+TEST_F(MavlinkGuidedTest, NoTakeOverWhileTheRescueHasNoHeading)
+{
+    navMayReplace = false;
+    EXPECT_EQ(command(MAV_CMD_NAV_LAND), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 1), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(overrideMask, 0u);
 }
 
 TEST_F(MavlinkGuidedTest, ChangeSpeedSetsTheOverride)
