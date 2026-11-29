@@ -145,15 +145,22 @@
 #undef USE_ADC
 #undef USE_VCP
 #if ENABLE_SITL_OSD
+// The USE_OSD block of common_pre.h, which runs before this file. HD only: no MAX7456.
 #define USE_OSD
 #define USE_OSD_HD
 #define USE_CANVAS
 #define USE_CMS
+#define USE_CMS_FAILSAFE_MENU
+#define USE_EXTENDED_CMS_MENUS
 #define USE_MSP_DISPLAYPORT
 #define USE_OSD_OVER_MSP_DISPLAYPORT
+#define USE_OSD_ADJUSTMENTS
 #define USE_OSD_PROFILES
 #define USE_OSD_STICK_OVERLAY
 #define USE_OSD_CUSTOM_TEXT
+#if defined(USE_GPS)
+#define USE_CMS_GPS_RESCUE_MENU
+#endif
 #else
 #undef USE_OSD
 #undef USE_CMS

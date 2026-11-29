@@ -54,5 +54,12 @@ set vcd_video_system = HD
 save
 ```
 
+### Turtle mode
+SITL emulates a DShot ESC that obeys the spin direction commands. PWM stays the default; to use turtle mode:
+```
+set motor_pwm_protocol = DSHOT600
+save
+```
+
 `eeprom.bin`, size 8192 Byte, is for config saving.
 size can be changed in `src/platform/SITL/link/SITL.ld` >> `__FLASH_CONFIG_Size`

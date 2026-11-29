@@ -930,7 +930,7 @@ static void dshotRequestTelemetry(unsigned index)
 
 static void dshotCompleteMotorUpdate(void)
 {
-    // Only the frames a real ESC gets
+    // As the hardware DShot drivers: skip the update while a queued command waits for its output window
     if (dshotCommandQueueEmpty() || dshotCommandOutputIsEnabled(dshotMotorCount)) {
         const bool is3D = featureIsEnabled(FEATURE_3D);
         for (unsigned i = 0; i < pwmMotorCount && i < MAX_SUPPORTED_MOTORS; i++) {
