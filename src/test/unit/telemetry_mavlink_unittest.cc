@@ -1489,6 +1489,18 @@ TEST_F(MavlinkTelemetryTest, MessageIntervalDisabledAndUnknown)
     EXPECT_EQ(mi.interval_us, 0);
 }
 
+TEST_F(MavlinkTelemetryTest, SetMessageIntervalRejectsAnIntervalItCannotReport)
+{
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 3221225472000.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 2000000000.0f), MAV_RESULT_ACCEPTED);
+
+    EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD), MAV_RESULT_ACCEPTED);
+    mavlink_message_interval_t mi;
+    mavlink_msg_message_interval_decode(lastOf(MAVLINK_MSG_ID_MESSAGE_INTERVAL), &mi);
+    EXPECT_EQ(mi.interval_us, 2000000000);
+}
+
 TEST_F(MavlinkTelemetryTest, SetMessageIntervalChangesRateImmediately)
 {
     enableStreams(1);

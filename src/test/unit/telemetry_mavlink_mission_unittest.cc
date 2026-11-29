@@ -226,6 +226,26 @@ TEST_F(MavlinkMissionTest, ARepeatedLastItemGetsTheAckAgain)
     EXPECT_TRUE(sent.empty());
 }
 
+TEST_F(MavlinkMissionTest, ARejectedCountKeepsTheAckForARepeatedLastItem)
+{
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 20.0f);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
+
+    mavlink_message_t rally;
+    mavlink_msg_mission_count_pack(GCS_SYS, GCS_COMP, &rally, 1, 0, 1, MAV_MISSION_TYPE_RALLY, 0);
+    feed(rally);
+    sendCount(MAX_WAYPOINTS + 1);
+
+    sent.clear();
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
+    const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+    ASSERT_NE(ack, nullptr);
+    mavlink_mission_ack_t a;
+    mavlink_msg_mission_ack_decode(ack, &a);
+    EXPECT_EQ(a.type, MAV_MISSION_ACCEPTED);
+}
+
 TEST_F(MavlinkMissionTest, UploadRejectsUnsupportedReturnToLaunch)
 {
     sendCount(2);

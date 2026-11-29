@@ -562,13 +562,13 @@ static void handleCount(const mavlink_message_t *msg)
     if (!targetIsUs(mc.target_system, mc.target_component)) {
         return;
     }
-    m.uploadAccepted = false;
 
     if (mc.mission_type == MAV_MISSION_TYPE_FENCE) {
         if (mc.count > MAX_FENCE_POINTS) {
             sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_FENCE, MAV_MISSION_NO_SPACE);
             return;
         }
+        m.uploadAccepted = false;
         // MAVLink semantics: MISSION_COUNT begins a full replacement, so drop
         // the old fence up front (as the waypoint path does) rather than leave a
         // half-overwritten store visible mid-transfer. A partner that aborts must
@@ -604,6 +604,7 @@ static void handleCount(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_NO_SPACE);
         return;
     }
+    m.uploadAccepted = false;
     if (mc.count == 0) {
         flightPlanConfigMutable()->waypointCount = 0;
         missionStoreChanged();

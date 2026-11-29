@@ -620,8 +620,12 @@ static uint8_t handleSetMessageInterval(float param1, float param2)
         // param2 == 0 means "request default rate" per MAVLink spec
         success = setMessageUpdateInterval(msgId, 0);
     } else {
-        uint32_t intervalMs = (param2 >= 1000.0f) ? (uint32_t)(param2 / 1000.0f) : 1;
-        success = setMessageUpdateInterval(msgId, intervalMs);
+        // MESSAGE_INTERVAL reports the interval as int32 microseconds
+        uint32_t intervalUs;
+        if (!cmdParamToUint32(param2, INT32_MAX, &intervalUs)) {
+            return MAV_RESULT_DENIED;
+        }
+        success = setMessageUpdateInterval(msgId, MAX(intervalUs / 1000, 1U));
     }
     return success ? MAV_RESULT_ACCEPTED : MAV_RESULT_DENIED;
 }
