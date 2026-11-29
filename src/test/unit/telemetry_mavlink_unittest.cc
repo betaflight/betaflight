@@ -176,9 +176,10 @@ extern "C" {
     void failsafeRequestRecovery(void) { recoveryRequests++; }
     static bool throttleRaised;
     bool wasThrottleRaised(void) { return throttleRaised; }
+    static bool rescueBlocksArming;
     bool modeBlocksArming(boxId_e box)
     {
-        return box == BOXALTHOLD || box == BOXPOSHOLD || box == BOXAUTOPILOT || box == BOXGPSRESCUE;
+        return box == BOXALTHOLD || box == BOXPOSHOLD || box == BOXAUTOPILOT || (box == BOXGPSRESCUE && rescueBlocksArming);
     }
 
     attitudeEulerAngles_t attitude;
@@ -279,6 +280,7 @@ protected:
         fakeMillis += 10000;
         fakeMicros = fakeMillis * 1000;
         armingFlags = 0;
+        rescueBlocksArming = true;
         stateFlags = 0;
         flightModeFlags = 0;
         armingDisableFlags = (armingDisableFlags_e)0;
@@ -819,6 +821,20 @@ TEST_F(MavlinkTelemetryTest, SetModeThatBlocksArmingWaitsUntilArmed)
     setMode(MODE_HORIZON);
     EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(overrideMask, 1u << BOXHORIZON);
+}
+
+TEST_F(MavlinkTelemetryTest, RtlWaitsUntilArmedWhenRescueIsNotConfigured)
+{
+    rescueBlocksArming = false;
+    overrideMask = 1u << BOXANGLE;
+    setMode(MODE_RTL);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(overrideMask, 1u << BOXANGLE);
+
+    ENABLE_ARMING_FLAG(ARMED);
+    setMode(MODE_RTL);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(overrideMask, 1u << BOXGPSRESCUE);
 }
 
 TEST_F(MavlinkTelemetryTest, SetModeFromLockedGcsRequestsFailsafeRecovery)

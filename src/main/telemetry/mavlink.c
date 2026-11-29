@@ -722,7 +722,7 @@ static uint8_t applyMavCustomMode(uint32_t customMode)
     default:
         return MAV_RESULT_DENIED;
     }
-    if (!manual && !ARMING_FLAG(ARMED) && modeBlocksArming(box)) {
+    if (!manual && !ARMING_FLAG(ARMED) && (box == BOXGPSRESCUE || modeBlocksArming(box))) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
 
