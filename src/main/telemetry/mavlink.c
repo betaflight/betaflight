@@ -95,6 +95,9 @@
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
 #include "telemetry/mavlink_mission.h"
 #endif
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+#include "telemetry/mavlink_param.h"
+#endif
 
 #include "build/debug.h"
 #include "build/version.h"
@@ -373,6 +376,9 @@ static void mavlinkSendAutopilotVersion(void)
     uint64_t capabilities = MAV_PROTOCOL_CAPABILITY_MAVLINK2 | MAV_PROTOCOL_CAPABILITY_COMMAND_INT;
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     capabilities |= MAV_PROTOCOL_CAPABILITY_MISSION_INT;
+#endif
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+    capabilities |= MAV_PROTOCOL_CAPABILITY_PARAM_ENCODE_BYTEWISE;
 #endif
     const uint32_t flightSwVersion =
         ((uint32_t)(FC_VERSION_YEAR - FC_CALVER_BASE_YEAR) << 24) |
@@ -1054,6 +1060,21 @@ static uint8_t handleRebootShutdown(float param1)
     }
 }
 
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+static uint8_t handlePreflightStorage(float param1)
+{
+    uint32_t action;
+    if (!cmdParamToUint32(param1, UINT8_MAX, &action) || action != PARAM_WRITE_PERSISTENT) {
+        return MAV_RESULT_DENIED;
+    }
+    if (ARMING_FLAG(ARMED)) {
+        return MAV_RESULT_TEMPORARILY_REJECTED;
+    }
+    saveConfigAndNotify();
+    return MAV_RESULT_ACCEPTED;
+}
+#endif
+
 #endif // ENABLE_TELEMETRY_MAVLINK_COMMANDS
 
 static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
@@ -1079,6 +1100,10 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
         return handleSetHome(cmd);
     case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
         return handleRebootShutdown(param[0]);
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+    case MAV_CMD_PREFLIGHT_STORAGE:
+        return handlePreflightStorage(param[0]);
+#endif
 #if ENABLE_FLIGHT_PLAN
 #if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
     case MAV_CMD_NAV_TAKEOFF:
@@ -1223,6 +1248,11 @@ static void mavlinkDispatch(const mavlink_message_t *msg)
         handleCommandInt(msg);
         break;
     default:
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+        if (mavParamHandleMessage(msg)) {
+            break;
+        }
+#endif
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
         mavMissionHandleMessage(msg);
 #endif
@@ -1281,6 +1311,9 @@ static void mavlinkLinkUp(void)
     mavlinkTelemetryEnabled = true;
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionInit();
+#endif
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+    mavParamInit();
 #endif
 }
 
@@ -2031,6 +2064,11 @@ static void configureMAVLinkOutputMessagesIntervals(void)
     }
 }
 
+void mavlinkStreamRatesChanged(void)
+{
+    configureMAVLinkOutputMessagesIntervals();
+}
+
 static bool mavlinkSendStreamMessage(uint32_t messageId)
 {
     for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
@@ -2103,6 +2141,11 @@ static void processMAVLinkTelemetry(void)
         mavlinkSendAvailableMode(nextAvailableModeIndex);
         nextAvailableModeIndex = (nextAvailableModeIndex < BF_MAV_MODE_COUNT) ? nextAvailableModeIndex + 1 : 0;
     }
+#if ENABLE_TELEMETRY_MAVLINK_PARAM
+    if (serialTxBytesFree(mavlinkPort) >= MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_VALUE_LEN) {
+        mavParamSendNext();
+    }
+#endif
 }
 
 // A MAVLink receiver link is bidirectional, so telemetry rides on the RX port

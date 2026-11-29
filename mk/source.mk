@@ -306,6 +306,7 @@ COMMON_SRC = \
             telemetry/mavlink_frame.c \
             telemetry/mavlink_helpers.c \
             telemetry/mavlink_mission.c \
+            telemetry/mavlink_param.c \
             telemetry/msp_shared.c \
             telemetry/ibus.c \
             telemetry/ibus_shared.c \
