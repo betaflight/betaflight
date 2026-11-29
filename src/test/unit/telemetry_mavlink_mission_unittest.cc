@@ -199,6 +199,33 @@ TEST_F(MavlinkMissionTest, UploadWritesWaypointsToConfig)
     EXPECT_EQ(plan->waypoints[2].type, WAYPOINT_TYPE_LAND);
 }
 
+TEST_F(MavlinkMissionTest, ARepeatedLastItemGetsTheAckAgain)
+{
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 20.0f);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
+    ASSERT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ACK), 1);
+
+    sent.clear();
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
+    const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+    ASSERT_NE(ack, nullptr);
+    mavlink_mission_ack_t a;
+    mavlink_msg_mission_ack_decode(ack, &a);
+    EXPECT_EQ(a.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(a.mission_type, MAV_MISSION_TYPE_MISSION);
+    EXPECT_EQ(s_saveCalls, 1);
+
+    sent.clear();
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 20.0f);
+    EXPECT_TRUE(sent.empty());
+
+    sendCount(0);
+    sent.clear();
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
+    EXPECT_TRUE(sent.empty());
+}
+
 TEST_F(MavlinkMissionTest, UploadRejectsUnsupportedReturnToLaunch)
 {
     sendCount(2);

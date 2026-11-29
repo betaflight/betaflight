@@ -772,6 +772,35 @@ TEST_F(MavlinkTelemetryTest, ARetrySendsOnlyTheStatusFrameThatWasDropped)
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 0);
 }
 
+TEST_F(MavlinkTelemetryTest, ADroppedFrameStaysDueAcrossMillisRollover)
+{
+    const uint32_t startMs = fakeMillis;
+    fakeMillis = UINT32_MAX - 1050;
+    freeMAVLinkTelemetryPort();
+    checkMAVLinkTelemetryState();
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES;
+    tick(1040);
+    sent.clear();
+
+    txFree = 1024;
+    tick(100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+    fakeMillis = startMs;
+}
+
+TEST_F(MavlinkTelemetryTest, AMessageTurnedOnLongAfterBootIsSentAtItsRate)
+{
+    enableStreams(0);
+    advanceMs(25u * 24 * 60 * 60 * 1000);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 100000), MAV_RESULT_ACCEPTED);
+
+    sent.clear();
+    for (int i = 0; i < 10; i++) {
+        tick(100);
+    }
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_VFR_HUD), 10);
+}
+
 TEST_F(MavlinkTelemetryTest, HeartbeatIgnoresExtra2Rate)
 {
     enableStreams(10);

@@ -2109,6 +2109,14 @@ static void configureMAVLinkOutputMessagesIntervals(void)
     }
 }
 
+static void setUpdateInterval(mavlinkTelemetryOutputMessage_t *msg, uint32_t intervalMs, timeMs_t nowMs)
+{
+    msg->updateInterval = intervalMs;
+    if (intervalMs != UINT32_MAX && cmpTimeMs(msg->updateTime, nowMs + intervalMs) > 0) {
+        msg->updateTime = nowMs + intervalMs;
+    }
+}
+
 // A rate the GCS set with SET_MESSAGE_INTERVAL stays until it asks for the default again
 void mavlinkStreamRatesChanged(void)
 {
@@ -2118,10 +2126,7 @@ void mavlinkStreamRatesChanged(void)
         if (msg->intervalSet) {
             continue;
         }
-        msg->updateInterval = getDefaultUpdateInterval(msg);
-        if (msg->updateInterval != UINT32_MAX) {
-            msg->updateTime = MIN(msg->updateTime, nowMs + msg->updateInterval);
-        }
+        setUpdateInterval(msg, getDefaultUpdateInterval(msg), nowMs);
     }
 }
 
@@ -2177,10 +2182,7 @@ static bool setMessageUpdateInterval(uint32_t messageId, uint32_t intervalMs)
             if (intervalMs < MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS) {
                 intervalMs = MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS;
             }
-            msg->updateInterval = intervalMs;
-            if (intervalMs != UINT32_MAX) {
-                msg->updateTime = MIN(msg->updateTime, millis() + intervalMs);
-            }
+            setUpdateInterval(msg, intervalMs, millis());
             return true;
         }
     }
@@ -2192,7 +2194,7 @@ static void processMAVLinkTelemetry(void)
     timeMs_t currentTimeMs = millis();
     for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
         if (mavTelemetryOutputMessages[i].updateInterval != UINT32_MAX && mavTelemetryOutputMessages[i].sendMessageFunc != NULL) {
-            if (currentTimeMs >= mavTelemetryOutputMessages[i].updateTime) {
+            if (cmpTimeMs(currentTimeMs, mavTelemetryOutputMessages[i].updateTime) >= 0) {
                 mavlinkTxDropped = false;
                 mavTelemetryOutputMessages[i].sendMessageFunc();
                 if (!mavlinkTxDropped) {
