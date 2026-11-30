@@ -77,6 +77,7 @@ static struct {
     uint8_t  partnerComp;
     timeMs_t lastActivityMs;
     uint8_t  retries;
+    bool     uploadAccepted;
     timeMs_t lastCurrentTxMs;
     int16_t  pendingReachedIndex;
 } m;
@@ -150,6 +151,20 @@ static void abortUpload(uint8_t result)
 {
     sendAck(m.partnerSys, m.partnerComp, m.missionType, result);
     m.state = MISSION_IDLE;
+}
+
+static void acceptUpload(void)
+{
+    sendAck(m.partnerSys, m.partnerComp, m.missionType, MAV_MISSION_ACCEPTED);
+    m.state = MISSION_IDLE;
+    m.uploadAccepted = true;
+}
+
+// A GCS that misses the final ACK sends the last item again
+static bool isRepeatOfAcceptedLastItem(const mavlink_message_t *msg, const mavlink_mission_item_int_t *it)
+{
+    return m.state == MISSION_IDLE && m.uploadAccepted && senderIsActivePartner(msg)
+        && it->mission_type == m.missionType && it->seq + 1 == m.totalCount;
 }
 
 // The stored mission flies unless the executor is off or an injected plan (guided, rescue,
@@ -485,6 +500,7 @@ static void handleRequestList(const mavlink_message_t *msg, uint8_t missionType)
     m.partnerSys = msg->sysid;
     m.partnerComp = msg->compid;
     m.missionType = missionType;
+    m.uploadAccepted = false;
 
     if (count == 0) {
         sendCount(msg->sysid, msg->compid, missionType, 0);
@@ -552,6 +568,7 @@ static void handleCount(const mavlink_message_t *msg)
             sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_FENCE, MAV_MISSION_NO_SPACE);
             return;
         }
+        m.uploadAccepted = false;
         // MAVLink semantics: MISSION_COUNT begins a full replacement, so drop
         // the old fence up front (as the waypoint path does) rather than leave a
         // half-overwritten store visible mid-transfer. A partner that aborts must
@@ -587,6 +604,7 @@ static void handleCount(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_NO_SPACE);
         return;
     }
+    m.uploadAccepted = false;
     if (mc.count == 0) {
         flightPlanConfigMutable()->waypointCount = 0;
         missionStoreChanged();
@@ -614,6 +632,10 @@ static void handleItemInt(const mavlink_message_t *msg)
     mavlink_msg_mission_item_int_decode(msg, &it);
 
     if (!targetIsUs(it.target_system, it.target_component)) {
+        return;
+    }
+    if (isRepeatOfAcceptedLastItem(msg, &it)) {
+        sendAck(m.partnerSys, m.partnerComp, m.missionType, MAV_MISSION_ACCEPTED);
         return;
     }
     if (m.state != MISSION_RECEIVING || !senderIsActivePartner(msg)) {
@@ -647,8 +669,7 @@ static void handleItemInt(const mavlink_message_t *msg)
             return;
         }
         fenceStore.count = (uint8_t)m.totalCount;
-        sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_FENCE, MAV_MISSION_ACCEPTED);
-        m.state = MISSION_IDLE;
+        acceptUpload();
         return;
     }
 
@@ -682,8 +703,7 @@ static void handleItemInt(const mavlink_message_t *msg)
     memcpy(plan->waypoints, stagedWaypoints, m.totalCount * sizeof(stagedWaypoints[0]));
     plan->waypointCount = m.totalCount;
     missionStoreChanged();
-    sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_ACCEPTED);
-    m.state = MISSION_IDLE;
+    acceptUpload();
 }
 
 static void handleClearAll(const mavlink_message_t *msg)
@@ -716,6 +736,7 @@ static void handleClearAll(const mavlink_message_t *msg)
     }
     sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_ACCEPTED);
     m.state = MISSION_IDLE;
+    m.uploadAccepted = false;
 }
 
 static void handleMissionAck(const mavlink_message_t *msg)

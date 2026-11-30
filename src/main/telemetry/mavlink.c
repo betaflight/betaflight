@@ -181,10 +181,18 @@ static const bfMavModeDescriptor_t bfMavModeDescriptors[BF_MAV_MODE_COUNT] = {
 static mavlink_message_t mavMsg;
 static uint8_t mavBuffer[MAVLINK_MAX_PACKET_LEN];
 
+static bool mavlinkTxDropped;
+
+// The port overwrites queued bytes when full, so a frame that does not fit is dropped whole
 static void mavlinkSerialWrite(uint8_t * buf, uint16_t length)
 {
-    for (int i = 0; i < length; i++)
+    if (serialTxBytesFree(mavlinkPort) < length) {
+        mavlinkTxDropped = true;
+        return;
+    }
+    for (int i = 0; i < length; i++) {
         serialWrite(mavlinkPort, buf[i]);
+    }
 }
 
 // Pack-to-buffer + write helper shared with telemetry/mavlink_mission so the
@@ -572,10 +580,6 @@ static uint8_t handleRequestMessage(float param1, float param2)
         mavlinkSendAvailableModesMonitor();
         result = MAV_RESULT_ACCEPTED;
         break;
-    case MAVLINK_MSG_ID_SYSTEM_TIME:
-        mavlinkSendSystemTime();
-        result = MAV_RESULT_ACCEPTED;
-        break;
     case MAVLINK_MSG_ID_MESSAGE_INTERVAL: {
         uint32_t msgId;
         if (!cmdParamToUint32(param2, UINT32_MAX, &msgId)) {
@@ -616,8 +620,12 @@ static uint8_t handleSetMessageInterval(float param1, float param2)
         // param2 == 0 means "request default rate" per MAVLink spec
         success = setMessageUpdateInterval(msgId, 0);
     } else {
-        uint32_t intervalMs = (param2 >= 1000.0f) ? (uint32_t)(param2 / 1000.0f) : 1;
-        success = setMessageUpdateInterval(msgId, intervalMs);
+        // MESSAGE_INTERVAL reports the interval as int32 microseconds
+        uint32_t intervalUs;
+        if (!cmdParamToUint32(param2, INT32_MAX, &intervalUs)) {
+            return MAV_RESULT_DENIED;
+        }
+        success = setMessageUpdateInterval(msgId, MAX(intervalUs / 1000, 1U));
     }
     return success ? MAV_RESULT_ACCEPTED : MAV_RESULT_DENIED;
 }
@@ -1512,8 +1520,6 @@ static void mavlinkSendSystemStatus(void)
     msgLength = mavlink_msg_to_send_buffer(mavBuffer, &mavMsg);
     mavlinkSerialWrite(mavBuffer, msgLength);
 
-    mavlinkSendSystemTime();
-
     // Packets transmit counter to debug actual data rate
     static uint32_t transmitCounter = 0;
     DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 2, transmitCounter);  //!< System Status TX Count
@@ -1969,6 +1975,13 @@ static mavlinkTelemetryOutputMessage_t mavTelemetryOutputMessages[] = {
         .sendMessageFunc = mavlinkSendSystemStatus,
     },
     {
+        .id = MAVLINK_MSG_ID_SYSTEM_TIME,
+        .stream = MAV_DATA_STREAM_EXTENDED_STATUS,
+        .updateInterval = UINT32_MAX,
+        .updateTime = 0,
+        .sendMessageFunc = mavlinkSendSystemTime,
+    },
+    {
         .id = MAVLINK_MSG_ID_EXTENDED_SYS_STATE,
         .stream = MAV_DATA_STREAM_EXTENDED_STATUS,
         .updateInterval = UINT32_MAX,
@@ -2100,6 +2113,14 @@ static void configureMAVLinkOutputMessagesIntervals(void)
     }
 }
 
+static void setUpdateInterval(mavlinkTelemetryOutputMessage_t *msg, uint32_t intervalMs, timeMs_t nowMs)
+{
+    msg->updateInterval = intervalMs;
+    if (intervalMs != UINT32_MAX && cmpTimeMs(msg->updateTime, nowMs + intervalMs) > 0) {
+        msg->updateTime = nowMs + intervalMs;
+    }
+}
+
 // A rate the GCS set with SET_MESSAGE_INTERVAL stays until it asks for the default again
 void mavlinkStreamRatesChanged(void)
 {
@@ -2109,10 +2130,7 @@ void mavlinkStreamRatesChanged(void)
         if (msg->intervalSet) {
             continue;
         }
-        msg->updateInterval = getDefaultUpdateInterval(msg);
-        if (msg->updateInterval != UINT32_MAX) {
-            msg->updateTime = MIN(msg->updateTime, nowMs + msg->updateInterval);
-        }
+        setUpdateInterval(msg, getDefaultUpdateInterval(msg), nowMs);
     }
 }
 
@@ -2168,10 +2186,7 @@ static bool setMessageUpdateInterval(uint32_t messageId, uint32_t intervalMs)
             if (intervalMs < MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS) {
                 intervalMs = MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS;
             }
-            msg->updateInterval = intervalMs;
-            if (intervalMs != UINT32_MAX) {
-                msg->updateTime = MIN(msg->updateTime, millis() + intervalMs);
-            }
+            setUpdateInterval(msg, intervalMs, millis());
             return true;
         }
     }
@@ -2183,9 +2198,14 @@ static void processMAVLinkTelemetry(void)
     timeMs_t currentTimeMs = millis();
     for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
         if (mavTelemetryOutputMessages[i].updateInterval != UINT32_MAX && mavTelemetryOutputMessages[i].sendMessageFunc != NULL) {
-            if (currentTimeMs >= mavTelemetryOutputMessages[i].updateTime) {
+            if (cmpTimeMs(currentTimeMs, mavTelemetryOutputMessages[i].updateTime) >= 0) {
+                mavlinkTxDropped = false;
                 mavTelemetryOutputMessages[i].sendMessageFunc();
-                mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
+                if (mavlinkTxDropped) {
+                    mavTelemetryOutputMessages[i].updateTime = currentTimeMs;
+                } else {
+                    mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
+                }
             }
         }
     }

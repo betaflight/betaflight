@@ -234,8 +234,13 @@ static void tcpWrite(serialPort_t *instance, uint8_t ch)
 void tcpDataOut(tcpPort_t *instance)
 {
     tcpPort_t *s = (tcpPort_t *)instance;
-    if (s->conn == NULL) return;
     pthread_mutex_lock(&s->txLock);
+    if (s->conn == NULL) {
+        // Nothing would drain the buffer without a client, so it would stay full
+        s->port.txBufferTail = s->port.txBufferHead;
+        pthread_mutex_unlock(&s->txLock);
+        return;
+    }
 
     if (s->port.txBufferHead < s->port.txBufferTail) {
         // send data till end of buffer

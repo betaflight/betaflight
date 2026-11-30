@@ -739,6 +739,84 @@ TEST_F(MavlinkTelemetryTest, HeartbeatAloneAtOneHzWhenStreamRatesAreZero)
     EXPECT_EQ(sent.size(), 10u);
 }
 
+TEST_F(MavlinkTelemetryTest, AFrameThatDoesNotFitIsDroppedWholeAndStaysDue)
+{
+    tick(1100);
+    sent.clear();
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES;
+    tick(1000);
+    EXPECT_TRUE(sent.empty());
+    EXPECT_TRUE(tx.empty());
+
+    txFree = 1024;
+    tick(100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
+TEST_F(MavlinkTelemetryTest, ARetrySendsOnlyTheStatusFrameThatWasDropped)
+{
+    telemetryConfigMutable()->mavlink_extended_status_rate = 1;
+    freeMAVLinkTelemetryPort();
+    checkMAVLinkTelemetryState();
+    tick(1100);
+    sent.clear();
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_SYSTEM_TIME_LEN;
+    tick(1000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYS_STATUS), 0);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 1);
+
+    sent.clear();
+    txFree = 1024;
+    tick(100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYS_STATUS), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 0);
+}
+
+TEST_F(MavlinkTelemetryTest, ADroppedFrameStaysDueAcrossMillisRollover)
+{
+    const uint32_t startMs = fakeMillis;
+    fakeMillis = UINT32_MAX - 1050;
+    freeMAVLinkTelemetryPort();
+    checkMAVLinkTelemetryState();
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES;
+    tick(1040);
+    sent.clear();
+
+    txFree = 1024;
+    tick(100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+    fakeMillis = startMs;
+}
+
+TEST_F(MavlinkTelemetryTest, AFrameDroppedForLongerThanHalfTheClockRangeStaysDue)
+{
+    const uint32_t startMs = fakeMillis;
+    tick(1100);
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES;
+    tick(1000);
+    tick(1000000000);
+    tick(1000000000);
+    sent.clear();
+
+    txFree = 1024;
+    tick(1000000000);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+    fakeMillis = startMs;
+}
+
+TEST_F(MavlinkTelemetryTest, AMessageTurnedOnLongAfterBootIsSentAtItsRate)
+{
+    enableStreams(0);
+    advanceMs(25u * 24 * 60 * 60 * 1000);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 100000), MAV_RESULT_ACCEPTED);
+
+    sent.clear();
+    for (int i = 0; i < 10; i++) {
+        tick(100);
+    }
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_VFR_HUD), 10);
+}
+
 TEST_F(MavlinkTelemetryTest, HeartbeatIgnoresExtra2Rate)
 {
     enableStreams(10);
@@ -1376,7 +1454,7 @@ TEST_F(MavlinkTelemetryTest, AvailableModesAllAreSentOnePerPass)
 
 TEST_F(MavlinkTelemetryTest, AvailableModesAllWaitsForTxSpace)
 {
-    txFree = 0;
+    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_COMMAND_ACK_LEN;
     EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_AVAILABLE_MODES, 0), MAV_RESULT_ACCEPTED);
     tick(20);
     tick(20);
@@ -1425,6 +1503,18 @@ TEST_F(MavlinkTelemetryTest, MessageIntervalDisabledAndUnknown)
     EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_MESSAGE_INTERVAL, MAVLINK_MSG_ID_RAW_IMU), MAV_RESULT_ACCEPTED);
     mavlink_msg_message_interval_decode(lastOf(MAVLINK_MSG_ID_MESSAGE_INTERVAL), &mi);
     EXPECT_EQ(mi.interval_us, 0);
+}
+
+TEST_F(MavlinkTelemetryTest, SetMessageIntervalRejectsAnIntervalItCannotReport)
+{
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 3221225472000.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD, 2000000000.0f), MAV_RESULT_ACCEPTED);
+
+    EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_MESSAGE_INTERVAL, MAVLINK_MSG_ID_VFR_HUD), MAV_RESULT_ACCEPTED);
+    mavlink_message_interval_t mi;
+    mavlink_msg_message_interval_decode(lastOf(MAVLINK_MSG_ID_MESSAGE_INTERVAL), &mi);
+    EXPECT_EQ(mi.interval_us, 2000000000);
 }
 
 TEST_F(MavlinkTelemetryTest, SetMessageIntervalChangesRateImmediately)
