@@ -1653,9 +1653,14 @@ static bool blackboxWriteSysinfo(void)
                 blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_MASS, "%d", currentPidProfile->tpa_speed_adv_mass);
                 blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_DRAG_K, "%d", currentPidProfile->tpa_speed_adv_drag_k);
                 blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_THRUST, "%d", currentPidProfile->tpa_speed_adv_thrust);
+            } else if (currentPidProfile->tpa_speed_type == TPA_SPEED_PITOT) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_MAX_PITOT_SPEED, "%d", currentPidProfile->tpa_max_pitot_speed);
             }
-            blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_MAX_VOLTAGE, "%d", currentPidProfile->tpa_speed_max_voltage);
-            blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_PITCH_OFFSET, "%d", currentPidProfile->tpa_speed_pitch_offset);
+
+            if (currentPidProfile->tpa_speed_type != TPA_SPEED_PITOT) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_MAX_VOLTAGE, "%d", currentPidProfile->tpa_speed_max_voltage);
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_PITCH_OFFSET, "%d", currentPidProfile->tpa_speed_pitch_offset);
+            }
         );
 #endif
 
