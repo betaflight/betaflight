@@ -315,6 +315,14 @@ common_filter_unittest_SRC := \
 debug_annotations_unittest_SRC := \
 		$(USER_DIR)/build/debug.c
 
+dshot_bitbang_decode_unittest_SRC := \
+		$(USER_DIR)/build/debug.c \
+		$(USER_DIR)/drivers/dshot_bitbang_decode.c
+
+dshot_bitbang_decode_unittest_DEFINES := \
+		USE_DSHOT= \
+		USE_DSHOT_TELEMETRY=
+
 dshot_bitbang_frame_unittest_SRC := \
 		$(USER_DIR)/common/time.c
 
