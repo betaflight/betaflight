@@ -189,11 +189,12 @@ static mavlink_message_t mavMsg;
 static uint8_t mavBuffer[MAVLINK_MAX_PACKET_LEN];
 
 static bool mavlinkTxDropped;
+static uint16_t mavlinkTxReserve;
 
 // The port overwrites queued bytes when full, so a frame that does not fit is dropped whole
 static void mavlinkSerialWrite(uint8_t * buf, uint16_t length)
 {
-    if (serialTxBytesFree(mavlinkPort) < length) {
+    if (serialTxBytesFree(mavlinkPort) < length + mavlinkTxReserve) {
         mavlinkTxDropped = true;
         return;
     }
@@ -2094,7 +2095,16 @@ static mavlinkTelemetryOutputMessage_t mavTelemetryOutputMessages[] = {
         .updateInterval = UINT32_MAX,
         .updateTime = 0,
         .sendMessageFunc = mavlinkSendBatteryStatus,
-    }
+    },
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    {
+        .id = MAVLINK_MSG_ID_MISSION_CURRENT,
+        .fixedInterval = 1000,
+        .updateInterval = UINT32_MAX,
+        .updateTime = 0,
+        .sendMessageFunc = mavMissionSendCurrent,
+    },
+#endif
 };
 #define TELEMETRIES_OUTPUT_MESSAGES_COUNT ARRAYLEN(mavTelemetryOutputMessages)
 
@@ -2178,7 +2188,7 @@ void mavlinkStreamRatesChanged(void)
 
 bool mavlinkTxHasRoom(uint16_t bytes)
 {
-    return mavlinkPort && serialTxBytesFree(mavlinkPort) >= bytes;
+    return mavlinkPort && serialTxBytesFree(mavlinkPort) >= bytes + mavlinkTxReserve;
 }
 
 static bool mavlinkSendStreamMessage(uint32_t messageId)
@@ -2235,24 +2245,58 @@ static bool setMessageUpdateInterval(uint32_t messageId, uint32_t intervalMs)
     return false;
 }
 
-static void processMAVLinkTelemetry(void)
+static bool streamMessageIsDue(const mavlinkTelemetryOutputMessage_t *msg, timeMs_t nowMs)
 {
-    timeMs_t currentTimeMs = millis();
+    return msg->updateInterval != UINT32_MAX && msg->sendMessageFunc != NULL && cmpTimeMs(nowMs, msg->updateTime) >= 0;
+}
+
+static void sendStreamMessage(mavlinkTelemetryOutputMessage_t *msg, timeMs_t nowMs)
+{
+    mavlinkTxDropped = false;
+    msg->sendMessageFunc();
+    if (mavlinkTxDropped) {
+        msg->updateTime = nowMs;
+    } else {
+        msg->updateTime = nowMs + msg->updateInterval;
+    }
+}
+
+static mavlinkTelemetryOutputMessage_t *mostOverdueStreamMessage(timeMs_t nowMs)
+{
+    mavlinkTelemetryOutputMessage_t *next = NULL;
     for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
-        if (mavTelemetryOutputMessages[i].updateInterval != UINT32_MAX && mavTelemetryOutputMessages[i].sendMessageFunc != NULL) {
-            if (cmpTimeMs(currentTimeMs, mavTelemetryOutputMessages[i].updateTime) >= 0) {
-                mavlinkTxDropped = false;
-                mavTelemetryOutputMessages[i].sendMessageFunc();
-                if (mavlinkTxDropped) {
-                    mavTelemetryOutputMessages[i].updateTime = currentTimeMs;
-                } else {
-                    mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
-                }
+        mavlinkTelemetryOutputMessage_t *msg = &mavTelemetryOutputMessages[i];
+        if (!streamMessageIsDue(msg, nowMs)) {
+            continue;
+        }
+        if (msg->id == MAVLINK_MSG_ID_HEARTBEAT) {
+            return msg;
+        }
+        if (!next || cmpTimeMs(next->updateTime, msg->updateTime) > 0) {
+            next = msg;
+        }
+    }
+    return next;
+}
+
+// A radio that reports its buffer gets one stream frame per pass, so it sees each frame land before the next
+static void processMAVLinkTelemetry(bool oneStreamFrame)
+{
+    const timeMs_t nowMs = millis();
+    if (oneStreamFrame) {
+        mavlinkTelemetryOutputMessage_t *msg = mostOverdueStreamMessage(nowMs);
+        if (msg) {
+            sendStreamMessage(msg, nowMs);
+        }
+    } else {
+        for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
+            if (streamMessageIsDue(&mavTelemetryOutputMessages[i], nowMs)) {
+                sendStreamMessage(&mavTelemetryOutputMessages[i], nowMs);
             }
         }
     }
 
-    if (nextAvailableModeIndex && serialTxBytesFree(mavlinkPort) >= MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_AVAILABLE_MODES_LEN) {
+    if (nextAvailableModeIndex && mavlinkTxHasRoom(MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_AVAILABLE_MODES_LEN)) {
         mavlinkSendAvailableMode(nextAvailableModeIndex);
         nextAvailableModeIndex = (nextAvailableModeIndex < BF_MAV_MODE_COUNT) ? nextAvailableModeIndex + 1 : 0;
     }
@@ -2318,7 +2362,8 @@ void handleMAVLinkTelemetry(void)
 
     bool shouldSendTelemetry = false;
     uint32_t now = micros();
-    if (radioStatusIsFresh(millis())) {
+    const bool radioReporting = radioStatusIsFresh(millis());
+    if (radioReporting) {
         shouldSendTelemetry = radioTxbufFree > telemetryConfig()->mavlink_min_txbuff;
         DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 0, shouldSendTelemetry ? 1 : 0);  //!< Telemetry Due
     } else if ((now - lastMavlinkMessageTime) >= TELEMETRY_MAVLINK_DELAY) {
@@ -2326,8 +2371,10 @@ void handleMAVLinkTelemetry(void)
     }
 
     if (shouldSendTelemetry) {
-        processMAVLinkTelemetry();
+        mavlinkTxReserve = MAVLINK_TX_REPLY_RESERVE;
+        processMAVLinkTelemetry(radioReporting);
         mavlinkProcessArmingStatusText();
+        mavlinkTxReserve = 0;
         lastMavlinkMessageTime = now;
     }
 }

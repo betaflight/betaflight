@@ -27,6 +27,8 @@ extern "C" {
     void mavMissionInit(void) { missionInits++; }
     bool mavMissionHandleMessage(const mavlink_message_t *) { return false; }
     void mavMissionUpdate(timeMs_t) {}
+    static int missionCurrentSends;
+    void mavMissionSendCurrent(void) { missionCurrentSends++; }
     static int missionSaves;
     static bool missionSavedBetweenAckAndReset;
     void mavMissionSaveIfDisarmed(void)
@@ -91,6 +93,22 @@ TEST_F(MavlinkLinkUpTest, TheReceiverRadioDoesNotGateTelemetryOnAnotherPort)
     mavlinkRxPortRadioStatus(0);
     tick(1100);
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
+TEST_F(MavlinkLinkUpTest, MissionCurrentIsAOneHertzStreamBehindTheRadioGate)
+{
+    linkUp();
+    missionCurrentSends = 0;
+    tick(1100);
+    EXPECT_EQ(missionCurrentSends, 1);
+    tick(500);
+    EXPECT_EQ(missionCurrentSends, 1);
+
+    mavlink_message_t msg;
+    radioStatus(&msg, 20);
+    feed(&msg);
+    tick(1100);
+    EXPECT_EQ(missionCurrentSends, 1);
 }
 
 TEST_F(MavlinkLinkUpTest, PendingMissionIsSavedWithTheLinkDown)
