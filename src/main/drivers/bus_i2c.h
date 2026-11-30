@@ -67,5 +67,20 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t len, 
 bool i2cRead(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t len, uint8_t* buf);
 bool i2cBusy(i2cDevice_e device, bool *error);
 
+#if I2C_TRAIT_TRACKED_TRANSFER
+typedef enum {
+    I2C_TRANSFER_IDLE = 0,
+    I2C_TRANSFER_PENDING,
+    I2C_TRANSFER_COMPLETE,
+    I2C_TRANSFER_ERROR,
+} i2cTransferResult_e;
+
+// Queue one register read or write; false means no request was queued.
+// Initialize result to IDLE. Keep data and result alive while PENDING.
+// Poll i2cBusy() to service the bus timeout. Only this transfer updates result.
+bool i2cStartRegisterTransfer(i2cDevice_e device, uint8_t address, uint8_t reg, bool read,
+    uint8_t *data, uint8_t length, volatile i2cTransferResult_e *result);
+#endif
+
 uint16_t i2cGetErrorCounter(void);
 uint8_t i2cGetRegisteredDeviceCount(void);
