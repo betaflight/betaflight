@@ -149,11 +149,19 @@ jobs:
 
       - name: Build target (without revision)
         if: matrix.target != 'None' && inputs.release_build == true
-        run: make EXTRA_FLAGS=-Werror ${{ matrix.target }}
+        shell: bash
+        run: make EXTRA_FLAGS=-Werror ${{ matrix.target }} 2>&1 | tee build.log
 
       - name: Build target (with revision)
         if: matrix.target != 'None' && inputs.release_build == false
-        run: make EXTRA_FLAGS=-Werror ${{ matrix.target }}_rev
+        shell: bash
+        run: make EXTRA_FLAGS=-Werror ${{ matrix.target }}_rev 2>&1 | tee build.log
+
+      # The link step prints the usage of each memory region. Show it in the
+      # job summary. The script fails if ITCM_RAM is almost full.
+      - name: Report memory usage
+        if: ${{ !cancelled() && hashFiles('build.log') != '' }}
+        run: python3 src/utils/memory-report.py --target ${{ matrix.target }} build.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish build artifacts
         if: matrix.target != 'None'
