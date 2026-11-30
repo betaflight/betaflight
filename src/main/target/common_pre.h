@@ -227,6 +227,9 @@
 #endif
 
 #if TARGET_FLASH_SIZE >= 1024
+#if defined(USE_BARO) && !defined(ENABLE_BARO_ICP20100)
+#define ENABLE_BARO_ICP20100 1
+#endif
 #if !defined(USE_EXST) && !defined(USE_SDCARD)
 #define USE_SDCARD
 #endif

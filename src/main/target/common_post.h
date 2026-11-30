@@ -400,6 +400,17 @@
 #endif
 #endif
 
+#if !I2C_TRAIT_TRACKED_TRANSFER || !defined(USE_BARO)
+#undef ENABLE_BARO_ICP20100
+#define ENABLE_BARO_ICP20100 0
+#elif !defined(ENABLE_BARO_ICP20100)
+#ifdef USE_BARO_ICP20100
+#define ENABLE_BARO_ICP20100 1
+#else
+#define ENABLE_BARO_ICP20100 0
+#endif
+#endif
+
 // The flight plan flies its waypoints via GPS. Placed ahead of every USE_GPS
 // consumer (VARIO below, the !USE_GPS subfeature cleanup, and the GPS secondary
 // defines) so all of them see the derived USE_GPS.
