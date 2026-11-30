@@ -334,42 +334,44 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
     NVIC_SystemReset();
 }
 
-// STM32C5 system flash (ROM bootloader) base address
-#define SYSMEMBOOT_VECTOR_TABLE ((uint32_t *)FLASH_SYSTEM_BASE)
+// STM32C5 ROM bootloader vector table. It is not at the system flash base
+// (FLASH_SYSTEM_BASE, 0x0BF80000): the first 0x80 bytes there are not readable
+// from user code, and loading the initial SP / reset vector from them faults.
+// The ROM's own SystemInit sets VTOR to 0x0BF80400, and the table there holds
+// the initial SP and the reset handler (verified on STM32C562, bootloader ID
+// 0x101: SP 0x20003C18, reset 0x0BF87F35).
+#define SYSMEMBOOT_VECTOR_TABLE ((const uint32_t *)0x0BF80400)
 
-typedef void *(*bootJumpPtr)(void);
+typedef void (*bootJumpPtr)(void);
 
-typedef void resetHandler_t(void);
-
-typedef struct isrVector_s {
-    __I uint32_t    stackEnd;
-    resetHandler_t *resetHandler;
-} isrVector_t;
-
+// Called from SystemInit() right after a reset, so clocks and peripherals are
+// still in their reset state and ICACHE is off.
 void systemJumpToBootloader(void)
 {
-    //DeInit all used peripherals
-    HAL_RCC_Reset();
+    const uint32_t bootStack = SYSMEMBOOT_VECTOR_TABLE[0];
+    const uint32_t bootReset = SYSMEMBOOT_VECTOR_TABLE[1];
 
-    //Disable all system timers and set to default values
+    // Only jump into something that looks like the ROM vector table, so an
+    // unverified C5 variant with a different ROM layout reboots normally
+    // instead of hanging.
+    const bool validStack = (bootStack & 0xFFF00000U) == SRAM1_BASE;
+    const bool validReset = (bootReset & 1U) && bootReset > (uint32_t)SYSMEMBOOT_VECTOR_TABLE && bootReset < FLASH_SYSTEM_BASE + 0x10000U;
+    if (!validStack || !validReset) {
+        return;
+    }
+
     SysTick->CTRL = 0;
     SysTick->LOAD = 0;
     SysTick->VAL = 0;
 
-    //Disable all interrupts
     __disable_irq();
 
-    // Use VTOR to point directly to the system flash vector table.
     SCB->VTOR = (uint32_t)SYSMEMBOOT_VECTOR_TABLE;
+    __set_MSP(bootStack);
+    __DSB();
+    __ISB();
 
-    //default bootloader call stack routine
-    uint32_t bootStack = SYSMEMBOOT_VECTOR_TABLE[0];
-
-    bootJumpPtr SysMemBootJump = (bootJumpPtr)SYSMEMBOOT_VECTOR_TABLE[1];
-
-    __set_MSP(bootStack); //Set the main stack pointer to its default values
-
-    SysMemBootJump();
+    ((bootJumpPtr)bootReset)();
 
     while (1);
 }
