@@ -363,6 +363,7 @@ protected:
         cfg->mavlink_extra1_rate = 0;
         cfg->mavlink_extra2_rate = 0;
         cfg->mavlink_extra3_rate = 0;
+        cfg->mavlink_min_txbuff = 35;
 
         mavlink_reset_channel_status(MAVLINK_COMM_0);
 
@@ -802,6 +803,70 @@ TEST_F(MavlinkTelemetryTest, AFrameDroppedForLongerThanHalfTheClockRangeStaysDue
     tick(1000000000);
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
     fakeMillis = startMs;
+}
+
+static void radioStatus(mavlink_message_t *msg, uint8_t txbuf)
+{
+    mavlink_msg_radio_status_pack_chan(255, MAV_COMP_ID_TELEMETRY_RADIO, MAVLINK_COMM_1, msg, 200, 60, txbuf, 0, 0, 0, 0);
+}
+
+TEST_F(MavlinkTelemetryTest, ARadioOnTheTelemetryPortGatesStreams)
+{
+    mavlink_message_t msg;
+    radioStatus(&msg, 35);
+    feed(&msg);
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+
+    radioStatus(&msg, 36);
+    feed(&msg);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
+TEST_F(MavlinkTelemetryTest, StreamsFallBackToTheTimerWhenTheRadioGoesQuiet)
+{
+    mavlink_message_t msg;
+    radioStatus(&msg, 0);
+    feed(&msg);
+    tick(1100);
+    tick(3800);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+
+    tick(200);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+
+    radioStatus(&msg, 0);
+    feed(&msg);
+    sent.clear();
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+}
+
+TEST_F(MavlinkTelemetryTest, AQuietRadioStaysStaleForLongerThanHalfTheClockRange)
+{
+    const uint32_t startMs = fakeMillis;
+    mavlink_message_t msg;
+    radioStatus(&msg, 0);
+    feed(&msg);
+    tick(6000);
+    tick(1000000000);
+    tick(1000000000);
+    tick(1000000000);
+    sent.clear();
+
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+    fakeMillis = startMs;
+}
+
+TEST_F(MavlinkTelemetryTest, ALinkUpForgetsTheLastRadioReport)
+{
+    mavlink_message_t msg;
+    radioStatus(&msg, 0);
+    feed(&msg);
+    enableStreams(0);
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
 }
 
 TEST_F(MavlinkTelemetryTest, AMessageTurnedOnLongAfterBootIsSentAtItsRate)

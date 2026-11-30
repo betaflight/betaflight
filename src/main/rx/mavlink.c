@@ -44,8 +44,6 @@
 #include "drivers/time.h"
 #include "drivers/nvic.h"
 
-#include "build/debug.h"
-
 #include "telemetry/mavlink_lib.h"
 
 #ifdef USE_TELEMETRY_MAVLINK
@@ -84,8 +82,6 @@ static serialPort_t *serialPort = NULL;
 
 static mavlink_message_t mavRecvMsg;
 static mavlink_status_t mavRecvStatus;
-static volatile uint8_t txbuff_free = 100;  // tx buffer space in %, start with empty buffer
-static volatile bool txbuff_valid = false;
 static mavlinkRxQueue_t mavlinkRxQueue;
 
 static void mavlinkAddMessageToQueue(void)
@@ -330,12 +326,10 @@ static void handleIncoming_RADIO_STATUS(void)
 {
     mavlink_radio_status_t msg;
     mavlink_msg_radio_status_decode(&mavRecvMsg, &msg);
-    txbuff_valid = true;
-    txbuff_free = msg.txbuf;
-
+#ifdef USE_TELEMETRY_MAVLINK
+    mavlinkRxPortRadioStatus(msg.txbuf);
+#endif
     mavlinkParseRxStats(&msg);
-
-    DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 1, txbuff_free);  //!< TX Buffer Free [unit:%]
 }
 
 STATIC_UNIT_TESTED void mavlinkDataReceive(uint16_t c, void *data)
@@ -364,8 +358,6 @@ STATIC_UNIT_TESTED void mavlinkDataReceive(uint16_t c, void *data)
 bool mavlinkRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 {
     mavlinkRxConfig = rxConfig;
-    txbuff_valid = false;
-    txbuff_free = 100;
     memset(&overrideInput, 0, sizeof(overrideInput));
     memset(&manualInput, 0, sizeof(manualInput));
     gcsNeutralFrameTimeUs = 0;
@@ -419,24 +411,6 @@ bool mavlinkRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 
     return serialPort != NULL;
 }
-
-#ifdef USE_TELEMETRY_MAVLINK
-bool isValidMavlinkTxBuffer (void) {
-    return txbuff_valid;
-}
-
-bool shouldSendMavlinkTelemetry(void) {
-    const uint8_t mavlink_min_txbuff =  telemetryConfig()->mavlink_min_txbuff;
-    bool shouldSendTelemetry = false;
-
-    if (txbuff_valid) {
-        shouldSendTelemetry = txbuff_free > mavlink_min_txbuff;
-    }
-    DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 0, shouldSendTelemetry ? 1 : 0);  //!< Telemetry Due
-
-    return shouldSendTelemetry;
-}
-#endif
 
 #endif
 

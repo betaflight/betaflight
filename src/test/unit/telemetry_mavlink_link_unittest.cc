@@ -69,6 +69,30 @@ TEST_F(MavlinkLinkUpTest, SharedReceiverPortStartsTheMissionProtocol)
     EXPECT_EQ(missionInits, 1);
 }
 
+TEST_F(MavlinkLinkUpTest, TheReceiverRadioGatesTelemetryOnItsOwnPort)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    tx.clear();
+    mavlinkRxPortRadioStatus(0);
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+
+    mavlinkRxPortRadioStatus(80);
+    tick(1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
+TEST_F(MavlinkLinkUpTest, TheReceiverRadioDoesNotGateTelemetryOnAnotherPort)
+{
+    linkUp();
+    tx.clear();
+    mavlinkRxPortRadioStatus(0);
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
 TEST_F(MavlinkLinkUpTest, PendingMissionIsSavedWithTheLinkDown)
 {
     freeMAVLinkTelemetryPort();

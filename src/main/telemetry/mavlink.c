@@ -119,7 +119,12 @@ static armingDisableFlags_e lastArmingDisableFlags = 0;
 
 static mavlink_message_t mavRxMsg;
 static mavlink_status_t mavRxStatus;
-static bool mavlinkPortOwned = false;
+static volatile bool mavlinkPortOwned = false;
+
+#define MAVLINK_RADIO_STATUS_TIMEOUT_MS 5000
+static volatile uint8_t radioTxbufFree;
+static volatile timeMs_t radioStatusMs;
+static volatile bool radioStatusSeen;
 
 #define MAVLINK_GCS_TIMEOUT_MS 3000
 static uint32_t gcsSysid;
@@ -1267,11 +1272,38 @@ static void handleCommandLong(const mavlink_message_t *msg)
     mavlinkSendCommandAck(in.command, result, msg->sysid, msg->compid);
 }
 
+static void radioStatusReceived(uint8_t txbuf)
+{
+    radioTxbufFree = txbuf;
+    radioStatusMs = millis();
+    radioStatusSeen = true;
+    DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 1, txbuf);  //!< TX Buffer Free [unit:%]
+}
+
+void mavlinkRxPortRadioStatus(uint8_t txbuf)
+{
+    if (!mavlinkPortOwned) {
+        radioStatusReceived(txbuf);
+    }
+}
+
+// A report older than the timeout is cleared, so a long silence can't wrap back to fresh
+static bool radioStatusIsFresh(timeMs_t nowMs)
+{
+    if (radioStatusSeen && cmpTimeMs(nowMs, radioStatusMs) >= MAVLINK_RADIO_STATUS_TIMEOUT_MS) {
+        radioStatusSeen = false;
+    }
+    return radioStatusSeen;
+}
+
 static void mavlinkDispatch(const mavlink_message_t *msg)
 {
     switch (msg->msgid) {
     case MAVLINK_MSG_ID_HEARTBEAT:
         handleHeartbeatRx(msg);
+        break;
+    case MAVLINK_MSG_ID_RADIO_STATUS:
+        radioStatusReceived(mavlink_msg_radio_status_get_txbuf(msg));
         break;
 #ifdef USE_SERIALRX_MAVLINK
     case MAVLINK_MSG_ID_MANUAL_CONTROL:
@@ -1351,6 +1383,7 @@ static void mavlinkLinkUp(void)
 {
     // Reset STATUSTEXT de-dup so the first run after link-up emits any current disable reasons.
     lastArmingDisableFlags = 0;
+    radioStatusSeen = false;
     mavlinkTelemetryEnabled = true;
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionInit();
@@ -2276,8 +2309,9 @@ void handleMAVLinkTelemetry(void)
 
     bool shouldSendTelemetry = false;
     uint32_t now = micros();
-    if (isValidMavlinkTxBuffer()) {
-        shouldSendTelemetry = shouldSendMavlinkTelemetry();
+    if (radioStatusIsFresh(millis())) {
+        shouldSendTelemetry = radioTxbufFree > telemetryConfig()->mavlink_min_txbuff;
+        DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 0, shouldSendTelemetry ? 1 : 0);  //!< Telemetry Due
     } else if ((now - lastMavlinkMessageTime) >= TELEMETRY_MAVLINK_DELAY) {
         shouldSendTelemetry = true;
     }

@@ -36,6 +36,7 @@ bool mavlinkGcsSeen(void);
 bool mavlinkGcsIsFresh(timeMs_t currentTimeMs);
 bool mavlinkGcsLostFor(timeMs_t currentTimeMs, timeMs_t periodMs);
 bool mavlinkIsGcsSysid(uint32_t sysid);
+void mavlinkRxPortRadioStatus(uint8_t txbuf);
 
 // Forward-typedef so consumers can hold pointers without dragging in
 // common/mavlink.h (which carries -Wpedantic-noisy unnamed unions). When the
