@@ -600,6 +600,13 @@ static const char * const lookupTableTransponderProvider[] = {
 };
 #endif
 
+#ifdef USE_DYN_NOTCH_CUSTOM
+static const char * const lookupTableDynNotchMode[] = {
+    "STANDARD", "CUSTOM"
+};
+STATIC_ASSERT(ARRAYLEN(lookupTableDynNotchMode) == DYN_NOTCH_MODE_COUNT, lookupTableDynNotchMode_incorrect);
+#endif
+
 static const char * const lookupTableBaudRate[] = {
     "AUTO", "9600", "19200", "38400", "57600", "115200", "230400", "250000",
     "400000", "460800", "500000", "921600", "1000000", "1500000", "2000000", "2470000"
@@ -770,6 +777,9 @@ const lookupTableEntry_t lookupTables[] = {
 #ifdef USE_TRANSPONDER
     LOOKUP_TABLE_ENTRY(lookupTableTransponderProvider),
 #endif
+#ifdef USE_DYN_NOTCH_CUSTOM
+    LOOKUP_TABLE_ENTRY(lookupTableDynNotchMode),
+#endif
     LOOKUP_TABLE_ENTRY(lookupTableBaudRate),
 #ifdef USE_TELEMETRY
     LOOKUP_TABLE_ENTRY(lookupTableTelemetryProtocol),
@@ -837,6 +847,18 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_DYN_NOTCH_Q,       VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_Q_MIN, DYN_NOTCH_Q_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_q) },
     { PARAM_NAME_DYN_NOTCH_MIN_HZ,  VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_MIN_HZ_MIN, DYN_NOTCH_MIN_HZ_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_min_hz) },
     { PARAM_NAME_DYN_NOTCH_MAX_HZ,  VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_MAX_HZ_MIN, DYN_NOTCH_MAX_HZ_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_max_hz) },
+#if defined(USE_DYN_NOTCH_CUSTOM)
+// Custom Dynamic Notch: appended to PG_DYN_NOTCH_CONFIG
+    { PARAM_NAME_DYN_NOTCH_MODE,      VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_DYN_NOTCH_MODE }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_mode) },
+    { PARAM_NAME_DYN_NOTCH_G1_COUNT,  VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { 0, DYN_NOTCH_COUNT_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[0].count) },
+    { PARAM_NAME_DYN_NOTCH_G1_MIN_HZ, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_MIN_HZ_MIN, DYN_NOTCH_MAX_HZ_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[0].min_hz) },
+    { PARAM_NAME_DYN_NOTCH_G1_MAX_HZ, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_MIN_HZ_MIN, DYN_NOTCH_MAX_HZ_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[0].max_hz) },
+    { PARAM_NAME_DYN_NOTCH_G1_Q,      VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_Q_MIN, DYN_NOTCH_Q_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[0].q) },
+    { PARAM_NAME_DYN_NOTCH_G2_COUNT,  VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { 0, DYN_NOTCH_COUNT_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[1].count) },
+    { PARAM_NAME_DYN_NOTCH_G2_MIN_HZ, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_MIN_HZ_MIN, DYN_NOTCH_MAX_HZ_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[1].min_hz) },
+    { PARAM_NAME_DYN_NOTCH_G2_MAX_HZ, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_MIN_HZ_MIN, DYN_NOTCH_MAX_HZ_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[1].max_hz) },
+    { PARAM_NAME_DYN_NOTCH_G2_Q,      VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { DYN_NOTCH_Q_MIN, DYN_NOTCH_Q_MAX }, PG_DYN_NOTCH_CONFIG, offsetof(dynNotchConfig_t, dyn_notch_group[1].q) },
+#endif
 #endif
 #ifdef USE_DYN_LPF
     { "gyro_lpf1_dyn_min_hz",       VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, DYN_LPF_MAX_HZ }, PG_GYRO_CONFIG, offsetof(gyroConfig_t, gyro_lpf1_dyn_min_hz) },
