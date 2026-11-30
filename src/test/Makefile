@@ -228,6 +228,14 @@ accgyro_spi_lsm6dsv16x_unittest_DEFINES = \
                 $(if $1,$(accgyro_spi_lsm6dsv16x_unittest_$1_DEFINES), \
                     USE_ACCGYRO_LSM6DSV16X= USE_ACCGYRO_LSM6DSV32X= USE_ACCGYRO_LSM6DSK320X=)
 
+accgyro_spi_bmi088_unittest_SRC := \
+		$(USER_DIR)/drivers/accgyro/accgyro_spi_bmi088.c \
+		$(USER_DIR)/drivers/accgyro/gyro_sync.c
+
+accgyro_spi_bmi088_unittest_DEFINES := \
+		ENABLE_ACCGYRO_BMI088=1 \
+		SPI_IO_CS_CFG=0
+
 # This test is disabled due to build errors.
 # Its source code is archived in unit/battery_unittest.cc.txt
 #
@@ -701,6 +709,15 @@ serial_feature_map_novtx_unittest_DEFINES := \
 		USE_SERIALRX= \
 		USE_OSD= \
 		USE_MSP_DISPLAYPORT=
+
+sensor_acc_source_unittest_SRC := \
+		$(USER_DIR)/sensors/acceleration_init.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/vector.c \
+		$(USER_DIR)/common/sensor_alignment.c
+
+sensor_acc_source_unittest_DEFINES := ENABLE_ACCGYRO_BMI088=1 USE_ACCGYRO_ICM45686= GYRO_COUNT=2
 
 sensor_gyro_unittest_SRC := \
 		$(USER_DIR)/sensors/gyro.c \
