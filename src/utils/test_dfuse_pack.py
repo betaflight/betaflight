@@ -154,5 +154,85 @@ class TestSRecordPacking(unittest.TestCase):
                 self.assertEqual(struct.unpack_from("<II1s", output.read_bytes(), 285), (0, 1, b"a"))
 
 
+class TestDfuSeExtraction(unittest.TestCase):
+    def image(self, targets=1):
+        elements = struct.pack("<II3sII2s", 0x08000000, 3, b"abc", 0x08001000, 2, b"de")
+        target = struct.pack("<6sBI255sII", b"Target", 0, 1, b"test", len(elements), 2) + elements
+        data = struct.pack("<5sBIB", b"DfuSe", 1, len(target) * targets + 11, targets) + target * targets
+        data += struct.pack("<4H3sB", 0x2200, 0xdf11, 0x0483, 0x011a, b"UFD", 16)
+        return data + struct.pack("<I", ~binascii.crc32(data) & 0xffffffff)
+
+    def extract(self, source, dump=True):
+        return subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("dfuse-pack.py")),
+             *(["--dump"] if dump else []), str(source)], capture_output=True,
+        )
+
+    def test_extracts_every_complete_element(self):
+        for targets in (1, 2):
+            with self.subTest(targets=targets), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.dfu"
+                source.write_bytes(self.image(targets))
+                result = self.extract(source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for target in range(targets):
+                    for element, expected in enumerate((b"abc", b"de")):
+                        output = Path(str(source) + ".target%d.image%d.bin" % (target, element))
+                        self.assertEqual(output.read_bytes(), expected)
+
+    def test_invalid_later_target_preserves_existing_images(self):
+        data = bytearray(self.image(2))
+        second_target = 11 + (len(data) - 27) // 2
+        data[second_target:second_target + 6] = b"Broken"
+        data[-4:] = struct.pack("<I", ~binascii.crc32(data[:-4]) & 0xffffffff)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.dfu"
+            source.write_bytes(data)
+            output = Path(str(source) + ".target0.image0.bin")
+            output.write_bytes(b"previous image")
+            result = self.extract(source)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output.read_bytes(), b"previous image")
+            self.assertEqual(list(Path(directory).glob("*.bin")), [output])
+
+    def test_bad_crc_is_an_error_before_any_dump(self):
+        data = bytearray(self.image())
+        data[293] ^= 1
+        for dump in [False, True]:
+            with self.subTest(dump=dump), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.dfu"
+                source.write_bytes(data)
+                output = Path(str(source) + ".target0.image0.bin")
+                output.write_bytes(b"previous image")
+                result = self.extract(source, dump=dump)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"CRC", result.stderr)
+                self.assertEqual(output.read_bytes(), b"previous image")
+                self.assertFalse(Path(str(source) + ".target0.image1.bin").exists())
+
+    def test_invalid_structure_cannot_write_partial_images(self):
+        original = self.image()
+        changes = [(0, b"wrong"), (6, struct.pack("<I", len(original))), (11, b"Broken"),
+                   (277, struct.pack("<I", 22)), (281, struct.pack("<I", 1)),
+                   (281, struct.pack("<I", 3)), (289, struct.pack("<I", 64)),
+                   (len(original) - 8, b"BAD"), (len(original) - 5, b"\x0f")]
+        invalid = []
+        for offset, value in changes:
+            data = bytearray(original)
+            data[offset:offset + len(value)] = value
+            data[-4:] = struct.pack("<I", ~binascii.crc32(data[:-4]) & 0xffffffff)
+            invalid.append(data)
+        invalid.extend(original[:length] for length in [0, 10, 284, 294, len(original) - 1])
+        invalid.append(original + b"extra")
+        for index, data in enumerate(invalid):
+            with self.subTest(case=index), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.dfu"
+                source.write_bytes(data)
+                result = self.extract(source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b"Traceback", result.stderr)
+                self.assertEqual(list(Path(directory).glob("*.bin")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

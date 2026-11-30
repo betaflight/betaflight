@@ -19,6 +19,8 @@ def named(tuple,names):
   return dict(list(zip(names.split(),tuple)))
 def consume(fmt,data,names):
   n = struct.calcsize(fmt)
+  if len(data) < n:
+    raise ValueError("Truncated DfuSe header")
   return named(struct.unpack(fmt,data[:n]),names),data[n:]
 def cstring(bytestring):
   return bytestring.partition(b'\0')[0]
@@ -27,12 +29,29 @@ def compute_crc(data):
 
 def parse(file,dump_images=False):
   print('File: "%s"' % file)
-  data = open(file,'rb').read()
+  with open(file,'rb') as source:
+    data = memoryview(source.read())
+  if len(data) < 27:
+    raise ValueError("Truncated DfuSe file")
   crc = compute_crc(data[:-4])
+  suffix = named(struct.unpack('<4H3sBI',data[-16:]),'device product vendor dfu ufd len crc')
+  if suffix['ufd'] != b'UFD' or suffix['len'] != 16:
+    raise ValueError("Invalid DfuSe suffix")
+  if crc != suffix['crc']:
+    raise ValueError("CRC ERROR: computed crc32 is 0x%08x" % crc)
+  image_size = len(data) - 16
+  data = data[:-16]
   prefix, data = consume('<5sBIB',data,'signature version size targets')
+  if prefix['signature'] != b'DfuSe' or prefix['version'] != 1:
+    raise ValueError("Invalid DfuSe prefix")
+  if prefix['size'] != image_size:
+    raise ValueError("DfuSe image size does not match the file")
   print('%(signature)s v%(version)d, image size: %(size)d, targets: %(targets)d' % prefix)
+  images = []
   for t in range(prefix['targets']):
     tprefix, data  = consume('<6sBI255s2I',data,'signature altsetting named name size elements')
+    if tprefix['signature'] != b'Target':
+      raise ValueError("Invalid DfuSe target signature")
     tprefix['num'] = t
     if tprefix['named']:
       tprefix['name'] = cstring(tprefix['name'])
@@ -40,26 +59,29 @@ def parse(file,dump_images=False):
       tprefix['name'] = ''
     print('%(signature)s %(num)d, alt setting: %(altsetting)s, name: "%(name)s", size: %(size)d, elements: %(elements)d' % tprefix)
     tsize = tprefix['size']
+    if tsize > len(data):
+      raise ValueError("Truncated DfuSe target %d" % t)
     target, data = data[:tsize], data[tsize:]
     for e in range(tprefix['elements']):
       eprefix, target = consume('<2I',target,'address size')
       eprefix['num'] = e
       print('  %(num)d, address: 0x%(address)08x, size: %(size)d' % eprefix)
       esize = eprefix['size']
+      if esize > len(target):
+        raise ValueError("Truncated DfuSe element %d in target %d" % (e,t))
       image, target = target[:esize], target[esize:]
       if dump_images:
         out = '%s.target%d.image%d.bin' % (file,t,e)
-        open(out,'wb').write(image)
-        print('    DUMPED IMAGE TO "%s"' % out)
+        images.append((out,image))
     if len(target):
-      print("target %d: PARSE ERROR" % t)
-  suffix = named(struct.unpack('<4H3sBI',data[:16]),'device product vendor dfu ufd len crc')
-  print('usb: %(vendor)04x:%(product)04x, device: 0x%(device)04x, dfu: 0x%(dfu)04x, %(ufd)s, %(len)d, 0x%(crc)08x' % suffix)
-  if crc != suffix['crc']:
-    print("CRC ERROR: computed crc32 is 0x%08x" % crc)
-  data = data[16:]
+      raise ValueError("DfuSe target %d has data after its last element" % t)
   if data:
-    print("PARSE ERROR")
+    raise ValueError("DfuSe file has data after its last target")
+  print('usb: %(vendor)04x:%(product)04x, device: 0x%(device)04x, dfu: 0x%(dfu)04x, %(ufd)s, %(len)d, 0x%(crc)08x' % suffix)
+  for out,image in images:
+    with open(out,'wb') as destination:
+      destination.write(image)
+    print('    DUMPED IMAGE TO "%s"' % out)
 
 def checkbin(binfile):
   data = open(binfile,'rb').read()
@@ -209,7 +231,10 @@ if __name__=="__main__":
     if not os.path.isfile(infile):
       print("Unreadable file '%s'." % infile)
       sys.exit(1)
-    parse(infile, dump_images=options.dump_images)
+    try:
+      parse(infile, dump_images=options.dump_images)
+    except ValueError as error:
+      parser.error(str(error))
   else:
     parser.print_help()
     sys.exit(1)
