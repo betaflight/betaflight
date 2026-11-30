@@ -859,6 +859,17 @@ TEST_F(MavlinkTelemetryTest, AQuietRadioStaysStaleForLongerThanHalfTheClockRange
     fakeMillis = startMs;
 }
 
+TEST_F(MavlinkTelemetryTest, AReportingRadioKeepsGatingPastTheReportCounterRange)
+{
+    mavlink_message_t msg;
+    radioStatus(&msg, 0);
+    for (int i = 0; i < 600; i++) {
+        feed(&msg);
+        tick(10);
+    }
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+}
+
 TEST_F(MavlinkTelemetryTest, ALinkUpForgetsTheLastRadioReport)
 {
     mavlink_message_t msg;

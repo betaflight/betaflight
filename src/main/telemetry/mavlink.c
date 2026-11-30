@@ -125,7 +125,8 @@ static volatile bool mavlinkPortOwned = false;
 static volatile uint8_t radioTxbufFree;
 static volatile timeMs_t radioStatusMs;
 static volatile uint8_t radioStatusSeq;
-static uint8_t radioStatusExpiredSeq;
+static uint8_t radioStatusSeenSeq;
+static bool radioStatusFresh;
 
 #define MAVLINK_GCS_TIMEOUT_MS 3000
 static uint32_t gcsSysid;
@@ -1288,19 +1289,19 @@ void mavlinkRxPortRadioStatus(uint8_t txbuf)
     }
 }
 
+// Only this task writes the freshness state; the RX ISR just counts reports, so none is lost.
 // An expired report stays expired, so a long silence can't wrap back to fresh.
-// Only this task writes radioStatusExpiredSeq, so a report from the RX ISR is never lost.
 static bool radioStatusIsFresh(timeMs_t nowMs)
 {
     const uint8_t seq = radioStatusSeq;
-    if (seq == radioStatusExpiredSeq) {
-        return false;
+    if (seq != radioStatusSeenSeq) {
+        radioStatusSeenSeq = seq;
+        radioStatusFresh = true;
     }
-    if (cmpTimeMs(nowMs, radioStatusMs) >= MAVLINK_RADIO_STATUS_TIMEOUT_MS) {
-        radioStatusExpiredSeq = seq;
-        return false;
+    if (radioStatusFresh && cmpTimeMs(nowMs, radioStatusMs) >= MAVLINK_RADIO_STATUS_TIMEOUT_MS) {
+        radioStatusFresh = false;
     }
-    return true;
+    return radioStatusFresh;
 }
 
 static void mavlinkDispatch(const mavlink_message_t *msg)
@@ -1390,7 +1391,8 @@ static void mavlinkLinkUp(void)
 {
     // Reset STATUSTEXT de-dup so the first run after link-up emits any current disable reasons.
     lastArmingDisableFlags = 0;
-    radioStatusExpiredSeq = radioStatusSeq;
+    radioStatusSeenSeq = radioStatusSeq;
+    radioStatusFresh = false;
     mavlinkTelemetryEnabled = true;
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionInit();
