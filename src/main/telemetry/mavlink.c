@@ -124,7 +124,8 @@ static volatile bool mavlinkPortOwned = false;
 #define MAVLINK_RADIO_STATUS_TIMEOUT_MS 5000
 static volatile uint8_t radioTxbufFree;
 static volatile timeMs_t radioStatusMs;
-static volatile bool radioStatusSeen;
+static volatile uint8_t radioStatusSeq;
+static uint8_t radioStatusExpiredSeq;
 
 #define MAVLINK_GCS_TIMEOUT_MS 3000
 static uint32_t gcsSysid;
@@ -1276,7 +1277,7 @@ static void radioStatusReceived(uint8_t txbuf)
 {
     radioTxbufFree = txbuf;
     radioStatusMs = millis();
-    radioStatusSeen = true;
+    radioStatusSeq++;
     DEBUG_SET(DEBUG_MAVLINK_TELEMETRY, 1, txbuf);  //!< TX Buffer Free [unit:%]
 }
 
@@ -1287,13 +1288,19 @@ void mavlinkRxPortRadioStatus(uint8_t txbuf)
     }
 }
 
-// A report older than the timeout is cleared, so a long silence can't wrap back to fresh
+// An expired report stays expired, so a long silence can't wrap back to fresh.
+// Only this task writes radioStatusExpiredSeq, so a report from the RX ISR is never lost.
 static bool radioStatusIsFresh(timeMs_t nowMs)
 {
-    if (radioStatusSeen && cmpTimeMs(nowMs, radioStatusMs) >= MAVLINK_RADIO_STATUS_TIMEOUT_MS) {
-        radioStatusSeen = false;
+    const uint8_t seq = radioStatusSeq;
+    if (seq == radioStatusExpiredSeq) {
+        return false;
     }
-    return radioStatusSeen;
+    if (cmpTimeMs(nowMs, radioStatusMs) >= MAVLINK_RADIO_STATUS_TIMEOUT_MS) {
+        radioStatusExpiredSeq = seq;
+        return false;
+    }
+    return true;
 }
 
 static void mavlinkDispatch(const mavlink_message_t *msg)
@@ -1383,7 +1390,7 @@ static void mavlinkLinkUp(void)
 {
     // Reset STATUSTEXT de-dup so the first run after link-up emits any current disable reasons.
     lastArmingDisableFlags = 0;
-    radioStatusSeen = false;
+    radioStatusExpiredSeq = radioStatusSeq;
     mavlinkTelemetryEnabled = true;
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionInit();
