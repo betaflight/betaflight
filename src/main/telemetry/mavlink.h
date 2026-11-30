@@ -53,6 +53,10 @@ typedef struct __mavlink_message mavlink_message_t;
 // buffer/port path.
 void mavlinkSendMessage(mavlink_message_t *msg);
 void mavlinkStreamRatesChanged(void);
+
+// Streams and lists leave room for the largest reply (AUTOPILOT_VERSION), so a reply never waits behind them
+#define MAVLINK_TX_REPLY_RESERVE (MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_AUTOPILOT_VERSION_LEN)
+
 bool mavlinkTxHasRoom(uint16_t bytes);
 
 typedef struct mavlinkTelemetryOutputMessage_s {

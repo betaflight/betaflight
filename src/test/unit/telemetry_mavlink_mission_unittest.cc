@@ -631,7 +631,7 @@ TEST_F(MavlinkMissionTest, MissionItemReachedEmitted)
     ASSERT_NE(s_reachedListener, nullptr);
     s_reachedListener(2);
 
-    mavMissionUpdate(0); // time 0 avoids a coincident MISSION_CURRENT
+    mavMissionUpdate(0);
     const mavlink_message_t *reached = lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_REACHED);
     ASSERT_NE(reached, nullptr);
     mavlink_mission_item_reached_t mr;
@@ -651,7 +651,7 @@ TEST_F(MavlinkMissionTest, MissionCurrentReflectsExecutorState)
     s_navState = FP_NAV_TARGETING;
     s_navIndex = 1;
 
-    mavMissionUpdate(1000);
+    mavMissionSendCurrent();
     const mavlink_message_t *cur = lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT);
     ASSERT_NE(cur, nullptr);
     mavlink_mission_current_t mc;
@@ -670,7 +670,7 @@ TEST_F(MavlinkMissionTest, MissionCurrentShowsWhereAnInjectedPlanResumesTheMissi
     s_navMissionIndex = 2;
     s_navMissionPaused = true;
 
-    mavMissionUpdate(1000);
+    mavMissionSendCurrent();
     const mavlink_message_t *cur = lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT);
     ASSERT_NE(cur, nullptr);
     mavlink_mission_current_t mc;
@@ -684,7 +684,7 @@ TEST_F(MavlinkMissionTest, MissionCurrentWhileTheModeIsOff)
 {
     flightPlanConfigMutable()->waypointCount = 3;
 
-    mavMissionUpdate(1000);
+    mavMissionSendCurrent();
     mavlink_mission_current_t mc;
     mavlink_msg_mission_current_decode(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), &mc);
     EXPECT_EQ(mc.seq, 0);
@@ -692,7 +692,7 @@ TEST_F(MavlinkMissionTest, MissionCurrentWhileTheModeIsOff)
 
     s_navMissionIndex = 1;
     sent.clear();
-    mavMissionUpdate(2000);
+    mavMissionSendCurrent();
     mavlink_msg_mission_current_decode(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), &mc);
     EXPECT_EQ(mc.seq, 1);
     EXPECT_EQ(mc.mission_state, MISSION_STATE_NOT_STARTED);
@@ -700,7 +700,7 @@ TEST_F(MavlinkMissionTest, MissionCurrentWhileTheModeIsOff)
     s_navMissionIndex = 0;
     s_navMissionPaused = true;
     sent.clear();
-    mavMissionUpdate(3000);
+    mavMissionSendCurrent();
     mavlink_msg_mission_current_decode(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), &mc);
     EXPECT_EQ(mc.seq, 0);
     EXPECT_EQ(mc.mission_state, MISSION_STATE_PAUSED);

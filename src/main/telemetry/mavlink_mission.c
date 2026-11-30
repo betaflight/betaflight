@@ -60,7 +60,6 @@
 #define MISSION_UPLOAD_RETRY_MS   1500
 #define MISSION_UPLOAD_MAX_RETRY  5
 #define MISSION_DOWNLOAD_IDLE_MS  5000
-#define MISSION_CURRENT_PERIOD_MS 1000
 
 typedef enum {
     MISSION_IDLE,
@@ -78,7 +77,6 @@ static struct {
     timeMs_t lastActivityMs;
     uint8_t  retries;
     bool     uploadAccepted;
-    timeMs_t lastCurrentTxMs;
     int16_t  pendingReachedIndex;
 } m;
 
@@ -756,9 +754,9 @@ static void onWaypointReached(uint8_t index)
     m.pendingReachedIndex = index;
 }
 
-// Pack and send MISSION_CURRENT from live executor state. Driven at 1 Hz by
-// mavMissionUpdate() and once immediately in response to MISSION_SET_CURRENT.
-static void sendMissionCurrent(void)
+// Pack and send MISSION_CURRENT from live executor state. Sent at 1 Hz from the
+// telemetry stream table and once immediately in response to MISSION_SET_CURRENT.
+void mavMissionSendCurrent(void)
 {
     const uint16_t total = flightPlanConfig()->waypointCount;
     const bool flying = missionFlying();
@@ -792,7 +790,7 @@ static void handleSetCurrent(const mavlink_message_t *msg)
         return;
     }
     // Acknowledge by broadcasting the new cursor.
-    sendMissionCurrent();
+    mavMissionSendCurrent();
 }
 
 void mavMissionInit(void)
@@ -877,13 +875,6 @@ void mavMissionUpdate(timeMs_t nowMs)
             (uint16_t)m.pendingReachedIndex);
         mavlinkSendMessage(&txMsg);
         m.pendingReachedIndex = -1;
-    }
-
-    // MISSION_CURRENT @ 1 Hz — lets QGC display the live cursor whether or not
-    // the mission is being executed.
-    if ((nowMs - m.lastCurrentTxMs) >= MISSION_CURRENT_PERIOD_MS) {
-        sendMissionCurrent();
-        m.lastCurrentTxMs = nowMs;
     }
 }
 

@@ -126,7 +126,7 @@ extern "C" {
     }
     bool mavParamSendNext(void)
     {
-        if (!paramListPending) {
+        if (!paramListPending || !mavlinkTxHasRoom(MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_VALUE_LEN)) {
             return false;
         }
         paramValuesSent++;
@@ -761,7 +761,7 @@ TEST_F(MavlinkTelemetryTest, ARetrySendsOnlyTheStatusFrameThatWasDropped)
     checkMAVLinkTelemetryState();
     tick(1100);
     sent.clear();
-    txFree = MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_SYSTEM_TIME_LEN;
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_SYSTEM_TIME_LEN;
     tick(1000);
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYS_STATUS), 0);
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 1);
@@ -868,6 +868,74 @@ TEST_F(MavlinkTelemetryTest, AReportingRadioKeepsGatingPastTheReportCounterRange
         tick(10);
     }
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+}
+
+static std::vector<uint32_t> streamIds(const std::vector<mavlink_message_t> &sent)
+{
+    std::vector<uint32_t> ids;
+    for (const auto &m : sent) {
+        ids.push_back(m.msgid);
+    }
+    return ids;
+}
+
+TEST_F(MavlinkTelemetryTest, AReportingRadioGetsOneStreamFramePerPassHeartbeatFirstThenMostOverdue)
+{
+    telemetryConfigMutable()->mavlink_extended_status_rate = 1;
+    enableStreams(10);
+    advanceMs(1100);
+
+    mavlink_message_t msg;
+    radioStatus(&msg, 80);
+    feed(&msg);
+    for (int pass = 0; pass < 4; pass++) {
+        tick(1);
+    }
+    const std::vector<uint32_t> expected = {
+        MAVLINK_MSG_ID_HEARTBEAT, MAVLINK_MSG_ID_VFR_HUD, MAVLINK_MSG_ID_SYS_STATUS,
+        MAVLINK_MSG_ID_SYSTEM_TIME, MAVLINK_MSG_ID_EXTENDED_SYS_STATE,
+    };
+    EXPECT_EQ(streamIds(sent), expected);
+}
+
+TEST_F(MavlinkTelemetryTest, WithoutARadioEveryDueStreamGoesInOnePass)
+{
+    telemetryConfigMutable()->mavlink_extended_status_rate = 1;
+    enableStreams(10);
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_VFR_HUD), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYS_STATUS), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_SYSTEM_TIME), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_EXTENDED_SYS_STATE), 1);
+}
+
+TEST_F(MavlinkTelemetryTest, AStreamFrameLeavesRoomForAReply)
+{
+    enableStreams(0);
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_HEARTBEAT_LEN - 1;
+    tick(1100);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 0);
+    EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_AUTOPILOT_VERSION), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_AUTOPILOT_VERSION), 1);
+
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_HEARTBEAT_LEN;
+    tick(20);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HEARTBEAT), 1);
+}
+
+TEST_F(MavlinkTelemetryTest, TheModesListLeavesRoomForAReply)
+{
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_AVAILABLE_MODES_LEN - 1;
+    EXPECT_EQ(ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_AVAILABLE_MODES, 0), MAV_RESULT_ACCEPTED);
+    tick(20);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_AVAILABLE_MODES), 0);
+
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_AVAILABLE_MODES_LEN;
+    tick(20);
+    const mavlink_message_t *mode = lastOf(MAVLINK_MSG_ID_AVAILABLE_MODES);
+    ASSERT_NE(mode, nullptr);
+    EXPECT_EQ(mavlink_msg_available_modes_get_mode_index(mode), 1);
 }
 
 TEST_F(MavlinkTelemetryTest, ALinkUpForgetsTheLastRadioReport)
@@ -1367,6 +1435,21 @@ TEST_F(MavlinkTelemetryTest, ParamListIsSentOnePerPass)
         tick(20);
         EXPECT_EQ(paramValuesSent - sentAtRequest, pass);
     }
+}
+
+TEST_F(MavlinkTelemetryTest, TheParamListLeavesRoomForAReply)
+{
+    mavlink_message_t msg;
+    mavlink_msg_param_request_list_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP);
+    feed(&msg);
+    const int sentAtRequest = paramValuesSent;
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_VALUE_LEN - 1;
+    tick(20);
+    EXPECT_EQ(paramValuesSent, sentAtRequest);
+
+    txFree = MAVLINK_TX_REPLY_RESERVE + MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_PARAM_VALUE_LEN;
+    tick(20);
+    EXPECT_EQ(paramValuesSent, sentAtRequest + 1);
 }
 
 TEST_F(MavlinkTelemetryTest, TxRoomIsTheFreeSpaceOnThePort)
