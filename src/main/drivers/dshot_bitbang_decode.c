@@ -336,7 +336,8 @@ FAST_CODE uint32_t decode_bb( uint16_t buffer[], uint32_t count, uint32_t bit, t
     uint32_t value = 0;
     uint32_t bits = 0;
 
-    // Two samples per 32-bit load, at whatever alignment p has.
+    // Two samples per 32-bit load, at whatever alignment p has. The first
+    // sample is the low half of the word: little-endian, as every target is.
     while (p <= lastP) {
         uint32_t word;
         memcpy(&word, p, sizeof(word));

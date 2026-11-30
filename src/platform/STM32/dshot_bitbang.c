@@ -318,6 +318,8 @@ static void bbSetupDma(bbPort_t *bbPort)
     bbDMA_ITConfig(bbPort);
 }
 
+// FAST_CODE and not FAST_IRQ_HANDLER, which is empty on F7: this runs twice per
+// port group on every motor update, at the end of the frame and of the capture.
 FAST_CODE void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
 {
     if (!bbDMAEventPending(descriptor)) {
@@ -587,13 +589,6 @@ static NOINLINE bool bbDeferFrame(void)
 #endif
 
     return false;
-}
-
-static bool bbTelemetryWait(void)
-{
-    // Nothing waits here any more: bbUpdateInit() has already decided whether
-    // this update goes out.
-    return bbFrameDeferred;
 }
 
 static FAST_CODE void bbUpdateInit(void)
@@ -879,7 +874,7 @@ static const motorVTable_t bbVTable = {
     .enable = bbEnableMotors,
     .disable = bbDisableMotors,
     .isMotorEnabled = bbIsMotorEnabled,
-    .telemetryWait = bbTelemetryWait,
+    .telemetryWait = NULL, // nothing waits: bbUpdateInit() defers the update instead
     .decodeTelemetry = bbDecodeTelemetry,
     .updateInit = bbUpdateInit,
     .write = bbWrite,

@@ -24,9 +24,9 @@
 
 #include "common/time.h"
 
-// Decode one motor's answer from the port input buffer. 'now' is the time of
-// the capture, read once per port group by the caller; the decoder uses it to
-// re-check its preamble skip every MARGIN_CHECK_INTERVAL_US.
+// Decode one motor's answer from the port input buffer. 'now' is the current
+// time, which the caller reads once for all motors; the decoder uses it only
+// to re-check its preamble skip every MARGIN_CHECK_INTERVAL_US.
 #ifdef USE_DSHOT_BITBAND
 uint32_t decode_bb_bitband( uint16_t buffer[], uint32_t count, uint32_t bit, timeUs_t now);
 #else
