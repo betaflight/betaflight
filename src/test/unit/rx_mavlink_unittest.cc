@@ -65,6 +65,9 @@ extern "C" {
     static bool gcsFresh;
     bool mavlinkGcsIsFresh(timeMs_t) { return gcsFresh; }
     bool mavlinkIsGcsSysid(uint32_t sysid) { return gcsSysid != 0 && sysid == gcsSysid; }
+    static int radioStatusReports;
+    static uint8_t lastTxbuf;
+    void mavlinkRxPortRadioStatus(uint8_t txbuf) { radioStatusReports++; lastTxbuf = txbuf; }
 
     extern const rxConfig_t *mavlinkRxConfig;
 
@@ -137,7 +140,8 @@ protected:
         lastRssi = 0;
         lastLinkQuality = 0;
         rxCallback = NULL;
-        telemetryConfigMutable()->mavlink_min_txbuff = 35;
+        radioStatusReports = 0;
+        lastTxbuf = 0;
 
         mavlink_message_t drained;
         while (mavlinkGetNextQueueMessage(&drained)) {
@@ -294,23 +298,15 @@ TEST_F(MavlinkRxTest, OverrideAndRadioStatusAreNotQueued)
     EXPECT_FALSE(mavlinkGetNextQueueMessage(&msg));
 }
 
-TEST_F(MavlinkRxTest, NoTelemetryBeforeRadioStatus)
-{
-    EXPECT_FALSE(isValidMavlinkTxBuffer());
-    EXPECT_FALSE(shouldSendMavlinkTelemetry());
-}
-
-TEST_F(MavlinkRxTest, RadioStatusTxBufGatesTelemetry)
+TEST_F(MavlinkRxTest, RadioStatusTxBufGoesToTelemetry)
 {
     sendRadioStatus(200, 60, 80);
-    EXPECT_TRUE(isValidMavlinkTxBuffer());
-    EXPECT_TRUE(shouldSendMavlinkTelemetry());
+    EXPECT_EQ(radioStatusReports, 1);
+    EXPECT_EQ(lastTxbuf, 80);
 
     sendRadioStatus(200, 60, 35);
-    EXPECT_FALSE(shouldSendMavlinkTelemetry());
-
-    sendRadioStatus(200, 60, 36);
-    EXPECT_TRUE(shouldSendMavlinkTelemetry());
+    EXPECT_EQ(radioStatusReports, 2);
+    EXPECT_EQ(lastTxbuf, 35);
 }
 
 TEST_F(MavlinkRxTest, RadioStatusReportsRssiAndLinkQuality)
