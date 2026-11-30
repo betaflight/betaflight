@@ -2055,14 +2055,14 @@ static mavlinkTelemetryOutputMessage_t mavTelemetryOutputMessages[] = {
     },
     {
         .id = MAVLINK_MSG_ID_GPS_GLOBAL_ORIGIN,
-        .stream = MAV_DATA_STREAM_POSITION,
+        .defaultInterval = 5000,
         .updateInterval = UINT32_MAX,
         .updateTime = 0,
         .sendMessageFunc = mavlinkSendGpsGlobalOrigin,
     },
     {
         .id = MAVLINK_MSG_ID_HOME_POSITION,
-        .stream = MAV_DATA_STREAM_POSITION,
+        .defaultInterval = 5000,
         .updateInterval = UINT32_MAX,
         .updateTime = 0,
         .sendMessageFunc = mavlinkSendHomePosition,
@@ -2112,6 +2112,9 @@ static uint32_t getDefaultUpdateInterval(const mavlinkTelemetryOutputMessage_t *
 {
     if (msg->fixedInterval) {
         return msg->fixedInterval;
+    }
+    if (msg->defaultInterval) {
+        return msg->defaultInterval;
     }
 
     uint32_t rate = 0;

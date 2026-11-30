@@ -63,6 +63,7 @@ typedef struct mavlinkTelemetryOutputMessage_s {
     const uint32_t id;
     const uint8_t stream;
     const timeMs_t fixedInterval;
+    const timeMs_t defaultInterval;
     timeMs_t updateInterval;
     timeMs_t updateTime;
     bool intervalSet;
