@@ -436,6 +436,14 @@ protected:
         return n;
     }
 
+    int32_t intervalUsOf(uint32_t msgid)
+    {
+        ackResultFor(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_MESSAGE_INTERVAL, msgid);
+        mavlink_message_interval_t mi;
+        mavlink_msg_message_interval_decode(lastOf(MAVLINK_MSG_ID_MESSAGE_INTERVAL), &mi);
+        return mi.interval_us;
+    }
+
     void commandLong(uint16_t command, float p1 = 0, float p2 = 0, float p3 = 0, float p4 = 0,
         float p5 = 0, float p6 = 0, float p7 = 0, uint8_t targetSys = FC_SYS, uint8_t targetComp = FC_COMP)
     {
@@ -2014,6 +2022,33 @@ TEST_F(MavlinkTelemetryTest, RequestMessageGpsGlobalOrigin)
     ASSERT_NE(m, nullptr);
     EXPECT_EQ(mavlink_msg_gps_global_origin_get_latitude(m), -335000000);
     EXPECT_EQ(mavlink_msg_gps_global_origin_get_altitude(m), 42000);
+}
+
+TEST_F(MavlinkTelemetryTest, HomeAndOriginGoEveryFiveSecondsWhateverThePositionRate)
+{
+    GPS_home_llh.lat = -335000000;
+    ENABLE_STATE(GPS_FIX_HOME);
+    telemetryConfigMutable()->mavlink_position_rate = 10;
+    freeMAVLinkTelemetryPort();
+    checkMAVLinkTelemetryState();
+    tx.clear();
+    sent.clear();
+    for (int i = 0; i < 505; i++) {
+        tick(20);
+    }
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_HOME_POSITION), 2);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_GPS_GLOBAL_ORIGIN), 2);
+    EXPECT_EQ(intervalUsOf(MAVLINK_MSG_ID_GPS_RAW_INT), 100000);
+    EXPECT_EQ(intervalUsOf(MAVLINK_MSG_ID_HOME_POSITION), 5000000);
+    EXPECT_EQ(intervalUsOf(MAVLINK_MSG_ID_GPS_GLOBAL_ORIGIN), 5000000);
+}
+
+TEST_F(MavlinkTelemetryTest, AGcsCanSetTheHomeIntervalAndGoBackToFiveSeconds)
+{
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_HOME_POSITION, 1000000), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(intervalUsOf(MAVLINK_MSG_ID_HOME_POSITION), 1000000);
+    EXPECT_EQ(ackResultFor(MAV_CMD_SET_MESSAGE_INTERVAL, MAVLINK_MSG_ID_HOME_POSITION, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(intervalUsOf(MAVLINK_MSG_ID_HOME_POSITION), 5000000);
 }
 
 TEST_F(MavlinkTelemetryTest, RequestMessageSystemTime)
