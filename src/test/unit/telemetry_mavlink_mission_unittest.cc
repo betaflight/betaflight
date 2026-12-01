@@ -821,6 +821,57 @@ TEST_F(MavlinkMissionTest, MissionIdFollowsADirectChangeToTheStoredPlan)
     EXPECT_NE(currentMissionId(sent), id);
 }
 
+// A download serves one plan: an edit (by CLI) part way through ends it rather than mix two plans under the
+// first one's id.
+TEST_F(MavlinkMissionTest, DownloadEndsWhenThePlanChangesPartWay)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 2;
+    plan->waypoints[0] = makeWaypoint(100, 200, 1200, WAYPOINT_TYPE_FLYOVER);
+    plan->waypoints[1] = makeWaypoint(300, 400, 0, WAYPOINT_TYPE_LAND);
+
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    mavlink_message_t req;
+    mavlink_msg_mission_request_int_pack(GCS_SYS, GCS_COMP, &req, 1, 0, 0, MAV_MISSION_TYPE_MISSION);
+    feed(req);
+    ASSERT_NE(lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), nullptr);
+
+    // Same count, different altitude: the seq still resolves, the plan does not.
+    plan->waypoints[1].altitude = 500;
+    sent.clear();
+    mavlink_msg_mission_request_int_pack(GCS_SYS, GCS_COMP, &req, 1, 0, 1, MAV_MISSION_TYPE_MISSION);
+    feed(req);
+    EXPECT_EQ(lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), nullptr);
+    const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+    ASSERT_NE(ack, nullptr);
+    mavlink_mission_ack_t a;
+    mavlink_msg_mission_ack_decode(ack, &a);
+    EXPECT_EQ(a.type, MAV_MISSION_ERROR);
+}
+
+// The ACK for an upload names the plan that upload stored, even when repeated after the plan has since
+// changed (by CLI); MISSION_CURRENT reports the change.
+TEST_F(MavlinkMissionTest, ARepeatedAckKeepsTheIdOfThePlanItAccepted)
+{
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 20.0f);
+    sendItem(1, MAV_CMD_NAV_LAND, 2, 0.0f, 300, 400, 0.0f);
+    mavlink_mission_ack_t ack;
+    mavlink_msg_mission_ack_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ACK), &ack);
+    const uint32_t id = ack.opaque_id;
+    ASSERT_NE(id, 0u);
+
+    flightPlanConfigMutable()->waypoints[0].altitude += 100;
+    sent.clear();
+    sendItem(1, MAV_CMD_NAV_LAND, 2, 0.0f, 300, 400, 0.0f);
+    mavlink_msg_mission_ack_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ACK), &ack);
+    EXPECT_EQ(ack.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(ack.opaque_id, id);
+    EXPECT_NE(currentMissionId(sent), id);
+}
+
 // MAV_CMD_NAV_WAYPOINT param3, the pass radius: 0 passes through the waypoint, anything else passes by it.
 TEST_F(MavlinkMissionTest, UploadMapsThePassRadiusToFlyoverOrFlyby)
 {

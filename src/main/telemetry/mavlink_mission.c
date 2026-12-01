@@ -84,6 +84,7 @@ static struct {
     timeMs_t lastActivityMs;
     uint8_t  retries;
     bool     uploadAccepted;
+    uint32_t planId;            // download: the plan's id when COUNT went out; upload: the id it was accepted with
     int16_t  pendingReachedSeq;
 } m;
 
@@ -177,10 +178,11 @@ static void sendAck(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType
     sendAckWithId(partnerSys, partnerComp, missionType, result, 0);
 }
 
-// A completed upload reports the id of the plan it stored.
+// A completed upload reports the id of the plan it stored. A repeat of that ACK keeps the id: the plan
+// may have changed since (by CLI), and MISSION_CURRENT reports that.
 static void sendUploadAccepted(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType)
 {
-    sendAckWithId(partnerSys, partnerComp, missionType, MAV_MISSION_ACCEPTED, planIdOf(missionType));
+    sendAckWithId(partnerSys, partnerComp, missionType, MAV_MISSION_ACCEPTED, m.planId);
 }
 
 static void sendRequestInt(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType, uint16_t seq)
@@ -205,6 +207,7 @@ static void abortUpload(uint8_t result)
 
 static void acceptUpload(void)
 {
+    m.planId = planIdOf(m.missionType);
     sendUploadAccepted(m.partnerSys, m.partnerComp, m.missionType);
     m.state = MISSION_IDLE;
     m.uploadAccepted = true;
@@ -704,6 +707,7 @@ static void handleRequestList(const mavlink_message_t *msg, uint8_t missionType)
     m.state = MISSION_SENDING;
     m.nextSeq = 0;
     m.totalCount = count;
+    m.planId = planIdOf(missionType);
     m.lastActivityMs = millis();
     sendCount(msg->sysid, msg->compid, missionType, count);
 }
@@ -736,7 +740,8 @@ static void handleRequestInt(const mavlink_message_t *msg)
         return;
     }
 
-    if (!sendMissionItem(msg->sysid, msg->compid, req.seq)) {
+    // An edit (by CLI) part way through a download would mix two plans under the first one's id.
+    if (planIdOf(m.missionType) != m.planId || !sendMissionItem(msg->sysid, msg->compid, req.seq)) {
         sendAck(msg->sysid, msg->compid, m.missionType, MAV_MISSION_ERROR);
         m.state = MISSION_IDLE;
         return;
