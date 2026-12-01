@@ -132,14 +132,9 @@ static bool senderIsActivePartner(const mavlink_message_t *msg)
     return msg->sysid == m.partnerSys && msg->compid == m.partnerComp;
 }
 
-// Id of the stored mission plan: MISSION_CURRENT.mission_id and the opaque_id of
-// MISSION_COUNT (download) and MISSION_ACK (upload). A GCS compares it to tell
-// whether the plan on the vehicle changed. It is computed from the stored plan
-// itself, so an edit through the CLI changes it as an upload does. 0 means no
-// mission.
-static uint32_t missionPlanId(void)
+// Hash of the stored waypoints; 0 for none.
+static uint32_t storedPlanHash(const flightPlanConfig_t *plan)
 {
-    const flightPlanConfig_t *plan = flightPlanConfig();
     if (plan->waypointCount == 0) {
         return 0;
     }
@@ -157,6 +152,61 @@ static uint32_t missionPlanId(void)
         id = fnv_update(id, &wp->pattern, sizeof(wp->pattern));
         id = fnv_update(id, &wp->yawBehaviour, sizeof(wp->yawBehaviour));
     }
+    return id ? id : 1;
+}
+
+// Mission item numbering. The stored plan keeps no DO_CHANGE_SPEED items, so a
+// download numbers the items canonically: a speed item only where the speed of
+// a positional waypoint changes. An upload may number them otherwise (a speed
+// item that changes nothing, -1 "no change", one ahead of a modifier or at the
+// end). Its numbering is kept, in RAM, for as long as the stored plan is the
+// one it uploaded, so that the seqs the GCS uploaded keep meaning the same
+// waypoints in a download, MISSION_CURRENT, MISSION_ITEM_REACHED, SET_CURRENT
+// and MISSION_START.
+#define MISSION_ITEM_BITS_BYTES ((MAX_MISSION_ITEMS + 7) / 8)
+
+static struct {
+    uint32_t planHash;      // storedPlanHash() of the plan it numbers; 0: none
+    uint16_t count;
+    uint8_t  speedItems[MISSION_ITEM_BITS_BYTES];   // bit per seq: a DO_CHANGE_SPEED item
+} uploadNumbering;
+
+// Speed items of the upload in progress, kept on acceptance.
+static uint8_t stagedSpeedItems[MISSION_ITEM_BITS_BYTES];
+
+static bool isSpeedItemBit(const uint8_t *bits, unsigned seq)
+{
+    return bits[seq / 8] & (1u << (seq % 8));
+}
+
+static void setSpeedItemBit(uint8_t *bits, unsigned seq, bool isSpeedItem)
+{
+    if (isSpeedItem) {
+        bits[seq / 8] |= (1u << (seq % 8));
+    } else {
+        bits[seq / 8] &= ~(1u << (seq % 8));
+    }
+}
+
+static bool uploadNumberingApplies(uint32_t planHash)
+{
+    return uploadNumbering.planHash != 0 && uploadNumbering.planHash == planHash;
+}
+
+// Id of the stored mission plan: MISSION_CURRENT.mission_id and the opaque_id of
+// MISSION_COUNT (download) and MISSION_ACK (upload). A GCS compares it to tell
+// whether the plan on the vehicle changed. It is computed from the stored plan
+// itself, so an edit through the CLI changes it as an upload does, and from an
+// upload's own numbering while that is kept, so the id changes when the
+// numbering does (as after a reboot, which forgets it). 0 means no mission.
+static uint32_t missionPlanId(void)
+{
+    const uint32_t hash = storedPlanHash(flightPlanConfig());
+    if (!uploadNumberingApplies(hash)) {
+        return hash;
+    }
+    uint32_t id = fnv_update(hash, &uploadNumbering.count, sizeof(uploadNumbering.count));
+    id = fnv_update(id, uploadNumbering.speedItems, (uploadNumbering.count + 7) / 8);
     return id ? id : 1;
 }
 
@@ -234,10 +284,9 @@ static uint8_t missionCursor(void)
 
 // Mission items vs stored waypoints. The stored waypoints carry their own
 // speed; MAVLink carries it in MAV_CMD_DO_CHANGE_SPEED items, in effect for the
-// positional waypoints that follow. A download leads each positional waypoint
-// whose speed differs from the one in effect with such an item, so mission item
-// seqs and waypoint indices differ, and every seq crossing between MAVLink and
-// the executor goes through the mapping below.
+// positional waypoints that follow. So mission item seqs and waypoint indices
+// differ, and every seq crossing between MAVLink and the executor goes through
+// the numbering below.
 
 // Modifier waypoints have no leg to fly, so no speed (YAW_RATE keeps its yaw
 // rate there).
@@ -253,24 +302,46 @@ static bool waypointIsPositional(const waypoint_t *wp)
     }
 }
 
-// Seq of the item for waypoint index, after its speed item if it has one. An
-// index at or past the waypoint count gives the number of items.
-static uint16_t missionItemSeq(const flightPlanConfig_t *plan, unsigned index)
+// The numbering of the stored plan's items: the kept upload's, or else the
+// canonical one, which leads each positional waypoint whose speed differs from
+// the one in effect with a speed item. Fills in which seqs are speed items and
+// returns the number of items.
+static uint16_t missionNumbering(const flightPlanConfig_t *plan, uint8_t *speedItems)
 {
+    if (uploadNumberingApplies(storedPlanHash(plan))) {
+        memcpy(speedItems, uploadNumbering.speedItems, MISSION_ITEM_BITS_BYTES);
+        return uploadNumbering.count;
+    }
+    memset(speedItems, 0, MISSION_ITEM_BITS_BYTES);
     uint16_t seq = 0;
     uint16_t speedCmS = 0;
     for (unsigned i = 0; i < plan->waypointCount; i++) {
         const waypoint_t *wp = &plan->waypoints[i];
         if (waypointIsPositional(wp) && wp->speed != speedCmS) {
             speedCmS = wp->speed;
-            seq++;
-        }
-        if (i == index) {
-            return seq;
+            setSpeedItemBit(speedItems, seq++, true);
         }
         seq++;
     }
     return seq;
+}
+
+// Seq of the item for waypoint index, after any speed items leading it. An
+// index at or past the waypoint count gives the number of items.
+static uint16_t missionItemSeq(const flightPlanConfig_t *plan, unsigned index)
+{
+    uint8_t speedItems[MISSION_ITEM_BITS_BYTES];
+    const uint16_t count = missionNumbering(plan, speedItems);
+    unsigned stored = 0;
+    for (uint16_t seq = 0; seq < count; seq++) {
+        if (!isSpeedItemBit(speedItems, seq)) {
+            if (stored == index) {
+                return seq;
+            }
+            stored++;
+        }
+    }
+    return count;
 }
 
 static uint16_t missionItemCount(const flightPlanConfig_t *plan)
@@ -278,34 +349,58 @@ static uint16_t missionItemCount(const flightPlanConfig_t *plan)
     return missionItemSeq(plan, plan->waypointCount);
 }
 
-// Waypoint index of item seq. A speed item gives the waypoint it leads.
+// Waypoint index of item seq. A speed item gives the waypoint it leads, which
+// is the waypoint count for a speed item at the end of an uploaded mission.
 static bool missionItemAt(const flightPlanConfig_t *plan, uint16_t seq, uint8_t *index, bool *isSpeedItem)
 {
-    uint16_t itemSeq = 0;
-    uint16_t speedCmS = 0;
-    for (unsigned i = 0; i < plan->waypointCount; i++) {
-        const waypoint_t *wp = &plan->waypoints[i];
-        if (waypointIsPositional(wp) && wp->speed != speedCmS) {
-            speedCmS = wp->speed;
-            if (itemSeq++ == seq) {
-                *index = i;
-                *isSpeedItem = true;
-                return true;
-            }
-        }
-        if (itemSeq++ == seq) {
-            *index = i;
-            *isSpeedItem = false;
-            return true;
+    uint8_t speedItems[MISSION_ITEM_BITS_BYTES];
+    if (seq >= missionNumbering(plan, speedItems)) {
+        return false;
+    }
+    uint8_t stored = 0;
+    for (uint16_t itemSeq = 0; itemSeq < seq; itemSeq++) {
+        if (!isSpeedItemBit(speedItems, itemSeq)) {
+            stored++;
         }
     }
-    return false;
+    *index = stored;
+    *isSpeedItem = isSpeedItemBit(speedItems, seq);
+    return true;
 }
 
 bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
 {
+    const flightPlanConfig_t *plan = flightPlanConfig();
     bool isSpeedItem;
-    return missionItemAt(flightPlanConfig(), seq, index, &isSpeedItem);
+    return missionItemAt(plan, seq, index, &isSpeedItem) && *index < plan->waypointCount;
+}
+
+// Keeps the numbering of the upload just stored, unless it is the canonical one.
+static void keepUploadNumbering(const flightPlanConfig_t *plan, uint16_t count)
+{
+    uploadNumbering.planHash = 0;
+    uint8_t canonical[MISSION_ITEM_BITS_BYTES];
+    if (missionNumbering(plan, canonical) == count && memcmp(canonical, stagedSpeedItems, sizeof(canonical)) == 0) {
+        return;
+    }
+    uploadNumbering.count = count;
+    memcpy(uploadNumbering.speedItems, stagedSpeedItems, sizeof(uploadNumbering.speedItems));
+    uploadNumbering.planHash = storedPlanHash(plan);
+}
+
+// The speed a speed item leading waypoint index gives: the speed of the first
+// positional waypoint from there on. The one an upload's speed item gave may
+// differ only where it had no effect (-1, or a speed overridden by the next
+// speed item: those download as the speed that is flown; or one at the end,
+// which downloads as the default).
+static uint16_t speedItemSpeedCmS(const flightPlanConfig_t *plan, unsigned index)
+{
+    for (unsigned i = index; i < plan->waypointCount; i++) {
+        if (waypointIsPositional(&plan->waypoints[i])) {
+            return plan->waypoints[i].speed;
+        }
+    }
+    return 0;
 }
 
 static void sendSpeedItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq, uint16_t speedCmS)
@@ -348,11 +443,11 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         // The mission changed under the download
         return false;
     }
-    const waypoint_t *wp = &plan->waypoints[index];
     if (isSpeedItem) {
-        sendSpeedItem(partnerSys, partnerComp, seq, wp->speed);
+        sendSpeedItem(partnerSys, partnerComp, seq, speedItemSpeedCmS(plan, index));
         return true;
     }
+    const waypoint_t *wp = &plan->waypoints[index];
 
     uint16_t command;
     float param1 = 0.0f;
@@ -811,6 +906,7 @@ static void handleCount(const mavlink_message_t *msg)
     m.uploadAccepted = false;
     if (mc.count == 0) {
         flightPlanConfigMutable()->waypointCount = 0;
+        uploadNumbering.planHash = 0;
         missionStoreChanged();
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_ACCEPTED);
         m.state = MISSION_IDLE;
@@ -825,6 +921,7 @@ static void handleCount(const mavlink_message_t *msg)
     m.totalCount = mc.count;
     m.stagedCount = 0;
     m.stagedSpeedCmS = 0;
+    memset(stagedSpeedItems, 0, sizeof(stagedSpeedItems));
     m.partnerSys = msg->sysid;
     m.partnerComp = msg->compid;
     m.lastActivityMs = millis();
@@ -898,6 +995,7 @@ static void handleItemInt(const mavlink_message_t *msg)
         }
         stagedWaypoints[m.stagedCount++] = wp;
     }
+    setSpeedItemBit(stagedSpeedItems, it.seq, it.command == MAV_CMD_DO_CHANGE_SPEED);
 
     m.nextSeq++;
     m.lastActivityMs = millis();
@@ -919,6 +1017,7 @@ static void handleItemInt(const mavlink_message_t *msg)
     flightPlanConfig_t *plan = flightPlanConfigMutable();
     memcpy(plan->waypoints, stagedWaypoints, m.stagedCount * sizeof(stagedWaypoints[0]));
     plan->waypointCount = m.stagedCount;
+    keepUploadNumbering(plan, m.totalCount);
     missionStoreChanged();
     acceptUpload();
 }
@@ -949,6 +1048,7 @@ static void handleClearAll(const mavlink_message_t *msg)
     }
     if (clearMission) {
         flightPlanConfigMutable()->waypointCount = 0;
+        uploadNumbering.planHash = 0;
         missionStoreChanged();
     }
     sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_ACCEPTED);
@@ -1017,6 +1117,7 @@ static void handleSetCurrent(const mavlink_message_t *msg)
 void mavMissionInit(void)
 {
     memset(&m, 0, sizeof(m));
+    memset(&uploadNumbering, 0, sizeof(uploadNumbering));
     m.state = MISSION_IDLE;
     m.pendingReachedSeq = -1;
     flightPlanNavSetReachedListener(onWaypointReached);

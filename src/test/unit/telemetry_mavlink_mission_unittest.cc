@@ -1220,3 +1220,149 @@ TEST_F(MavlinkMissionSpeedTest, SetCurrentGivesTheWaypointOfTheItem)
     uint8_t index;
     EXPECT_FALSE(mavMissionItemToWaypointIndex(6, &index));
 }
+
+class MavlinkMissionNumberingTest : public MavlinkMissionSpeedTest {
+protected:
+    // Speed items a download would not give: -1, a repeated speed and one at the end.
+    // Stored: A, B, C at 4 m/s, D at 4 m/s; canonically A B speed C D, 5 items.
+    std::vector<mavlink_mission_item_int_t> nonCanonicalItems() {
+        std::vector<mavlink_mission_item_int_t> items = {
+            waypointItem(1, 1),     // 0: A
+            speedItem(-1.0f),       // 1: no change
+            waypointItem(2, 2),     // 2: B
+            speedItem(4.0f),        // 3
+            waypointItem(3, 3),     // 4: C
+            speedItem(4.0f),        // 5: the speed in effect
+            waypointItem(4, 4),     // 6: D
+            speedItem(6.0f),        // 7: nothing follows
+        };
+        for (uint16_t seq = 0; seq < items.size(); seq++) {
+            items[seq].seq = seq;
+        }
+        return items;
+    }
+
+    int setCurrent(uint16_t seq) {
+        s_setCurrentArg = -1;
+        mavlink_message_t sc;
+        mavlink_msg_mission_set_current_pack(GCS_SYS, GCS_COMP, &sc, 1, 0, seq);
+        feed(sc);
+        return s_setCurrentArg;
+    }
+};
+
+// The seqs a GCS uploaded keep naming the waypoints it uploaded them for.
+TEST_F(MavlinkMissionNumberingTest, AnUploadKeepsItsNumbering)
+{
+    const mavlink_mission_ack_t ack = upload(nonCanonicalItems());
+    ASSERT_EQ(ack.type, MAV_MISSION_ACCEPTED);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, 4);
+
+    s_navActive = true;
+    s_navState = FP_NAV_TARGETING;
+    s_navIndex = 2;
+    EXPECT_EQ(current().total, 8);
+    EXPECT_EQ(current().seq, 4);
+    s_navIndex = 3;
+    EXPECT_EQ(current().seq, 6);
+    EXPECT_EQ(current().mission_id, ack.opaque_id);
+
+    sent.clear();
+    s_reachedListener(1);
+    mavMissionUpdate(0);
+    mavlink_mission_item_reached_t mr;
+    mavlink_msg_mission_item_reached_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_REACHED), &mr);
+    EXPECT_EQ(mr.seq, 2);
+
+    EXPECT_EQ(setCurrent(1), 1);
+    EXPECT_EQ(setCurrent(4), 2);
+    EXPECT_EQ(setCurrent(5), 3);
+    EXPECT_EQ(setCurrent(6), 3);
+    EXPECT_EQ(setCurrent(7), -1);   // leads no waypoint
+    uint8_t index;
+    EXPECT_FALSE(mavMissionItemToWaypointIndex(7, &index));
+}
+
+// A download gives the uploaded items at their seqs, with the speeds that are flown, and uploads
+// back as the same plan.
+TEST_F(MavlinkMissionNumberingTest, ADownloadGivesTheUploadedNumbering)
+{
+    const uint32_t id = upload(nonCanonicalItems()).opaque_id;
+    s_navActive = false;
+
+    const auto items = download();
+    ASSERT_EQ(items.size(), 8u);
+    const auto uploaded = nonCanonicalItems();
+    for (unsigned seq = 0; seq < items.size(); seq++) {
+        EXPECT_EQ(items[seq].command, uploaded[seq].command) << seq;
+        EXPECT_EQ(items[seq].x, uploaded[seq].x) << seq;
+    }
+    EXPECT_FLOAT_EQ(items[1].param2, -2.0f);    // B flies the default
+    EXPECT_FLOAT_EQ(items[3].param2, 4.0f);
+    EXPECT_FLOAT_EQ(items[5].param2, 4.0f);
+    EXPECT_FLOAT_EQ(items[7].param2, -2.0f);
+
+    const flightPlanConfig_t stored = *flightPlanConfig();
+    const mavlink_mission_ack_t ack = upload(items);
+    EXPECT_EQ(ack.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(ack.opaque_id, id);
+    EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+}
+
+// The kept numbering is the uploaded plan's: a change to the plan, or a reboot that forgets it,
+// gives the canonical numbering under another id.
+TEST_F(MavlinkMissionNumberingTest, TheNumberingGoesWithThePlan)
+{
+    const uint32_t id = upload(nonCanonicalItems()).opaque_id;
+    s_navActive = false;
+
+    flightPlanConfigMutable()->waypoints[0].altitude += 100;    // by CLI
+    EXPECT_EQ(current().total, 5);
+    EXPECT_NE(current().mission_id, id);
+    flightPlanConfigMutable()->waypoints[0].altitude -= 100;
+    EXPECT_EQ(current().total, 8);
+    EXPECT_EQ(current().mission_id, id);
+
+    mavMissionInit();
+    EXPECT_EQ(current().total, 5);
+    EXPECT_NE(current().mission_id, id);
+    EXPECT_NE(current().mission_id, 0u);
+}
+
+TEST_F(MavlinkMissionNumberingTest, AFailedUploadKeepsTheNumbering)
+{
+    const uint32_t id = upload(nonCanonicalItems()).opaque_id;
+
+    std::vector<mavlink_mission_item_int_t> items = { waypointItem(9, 9), speedItem(0.0f) };
+    items[1].seq = 1;
+    EXPECT_EQ(upload(items).type, MAV_MISSION_INVALID_PARAM2);
+    EXPECT_EQ(current().total, 8);
+    EXPECT_EQ(current().mission_id, id);
+}
+
+// A canonical upload keeps no numbering of its own, so its id is the plan's and outlasts a reboot.
+TEST_F(MavlinkMissionNumberingTest, ACanonicalUploadKeepsThePlanId)
+{
+    storeSpeedPlan();
+    const uint32_t storedId = current().mission_id;
+    const auto items = download();
+    EXPECT_EQ(upload(items).opaque_id, storedId);
+    mavMissionInit();
+    EXPECT_EQ(current().mission_id, storedId);
+}
+
+TEST_F(MavlinkMissionNumberingTest, ClearingForgetsTheNumbering)
+{
+    const auto items = nonCanonicalItems();
+    const uint32_t id = upload(items).opaque_id;
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    mavlink_message_t clear;
+    mavlink_msg_mission_clear_all_pack(GCS_SYS, GCS_COMP, &clear, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(clear);
+    EXPECT_EQ(current().total, 0);
+
+    *flightPlanConfigMutable() = stored;    // the same plan again, by CLI
+    EXPECT_EQ(current().total, 5);
+    EXPECT_NE(current().mission_id, id);
+}
