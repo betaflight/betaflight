@@ -1366,3 +1366,37 @@ TEST_F(MavlinkMissionNumberingTest, ClearingForgetsTheNumbering)
     EXPECT_EQ(current().total, 5);
     EXPECT_NE(current().mission_id, id);
 }
+
+// A speed item ahead of the first waypoint, and a -1 "no change" between two:
+// both are dropped from the stored plan, and the seqs still name the waypoints
+// they were uploaded for.
+TEST_F(MavlinkMissionNumberingTest, LeadingAndNoChangeSpeedItemsKeepTheNumbering)
+{
+    std::vector<mavlink_mission_item_int_t> items = {
+        speedItem(5.0f),        // 0
+        waypointItem(1, 1),     // 1: A
+        speedItem(-1.0f),       // 2: no change
+        waypointItem(2, 2),     // 3: B
+        waypointItem(3, 3),     // 4: C
+    };
+    for (uint16_t seq = 0; seq < items.size(); seq++) {
+        items[seq].seq = seq;
+    }
+    ASSERT_EQ(upload(items).type, MAV_MISSION_ACCEPTED);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, 3);
+
+    EXPECT_EQ(setCurrent(1), 0);
+    EXPECT_EQ(setCurrent(3), 1);
+    EXPECT_EQ(setCurrent(4), 2);
+    uint8_t index;
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(4, &index));
+    EXPECT_EQ(index, 2);
+
+    s_navActive = false;
+    const auto downloaded = download();
+    ASSERT_EQ(downloaded.size(), items.size());
+    for (unsigned seq = 0; seq < downloaded.size(); seq++) {
+        EXPECT_EQ(downloaded[seq].command, items[seq].command) << seq;
+        EXPECT_EQ(downloaded[seq].x, items[seq].x) << seq;
+    }
+}
