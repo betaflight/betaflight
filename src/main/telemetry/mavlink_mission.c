@@ -223,6 +223,14 @@ static uint8_t missionCursor(void)
     return missionFlying() ? flightPlanNavGetCurrentIndex() : flightPlanNavGetMissionIndex();
 }
 
+// MAV_CMD_NAV_WAYPOINT param3 for a FLYBY waypoint: any value above 0 means
+// "pass by"; the arrival radius is the closest to what the executor flies.
+static float flybyPassRadiusM(void)
+{
+    const uint16_t radiusCm = autopilotConfig()->waypointArrivalRadius;
+    return radiusCm ? radiusCm * 0.01f : 1.0f;
+}
+
 static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq)
 {
     if (m.missionType == MAV_MISSION_TYPE_FENCE) {
@@ -285,9 +293,16 @@ static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         param2 = (float)wp->speed;
         lat = 0; lon = 0; zM = 0.0f;
         break;
-    case WAYPOINT_TYPE_FLYOVER:
     case WAYPOINT_TYPE_FLYBY:
+        // A pass radius (param3) above 0 passes by the waypoint; give the
+        // radius it counts as reached at.
+        command = MAV_CMD_NAV_WAYPOINT;
+        param1 = wp->duration * 0.1f;
+        param3 = flybyPassRadiusM();
+        break;
+    case WAYPOINT_TYPE_FLYOVER:
     default:
+        // Pass radius 0: pass through the waypoint.
         command = MAV_CMD_NAV_WAYPOINT;
         param1 = wp->duration * 0.1f;
         break;
@@ -407,10 +422,15 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
     switch (it->command) {
     case MAV_CMD_NAV_WAYPOINT:
     case MAV_CMD_NAV_SPLINE_WAYPOINT:
+        // NAV_WAYPOINT param3 is the pass radius: 0 passes through the
+        // waypoint (FLYOVER), anything else passes by it (FLYBY; the sign
+        // only gives the orbit direction). The radius itself is not stored:
+        // the executor flies its own corner.
         // SPLINE_WAYPOINT shares the param1/x/y/z layout with NAV_WAYPOINT; the
         // executor flies a straight line through it, which is a faithful
         // approximation for the QGC plan-editor's curved preview.
-        wp->type = WAYPOINT_TYPE_FLYBY;
+        wp->type = (it->command == MAV_CMD_NAV_SPLINE_WAYPOINT || it->param3 != 0.0f)
+            ? WAYPOINT_TYPE_FLYBY : WAYPOINT_TYPE_FLYOVER;
         if (it->param1 > 0.0f) {
             const float ds = it->param1 * 10.0f;
             wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)ds;

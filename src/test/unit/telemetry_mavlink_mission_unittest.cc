@@ -193,7 +193,7 @@ TEST_F(MavlinkMissionTest, UploadWritesWaypointsToConfig)
     const flightPlanConfig_t *plan = flightPlanConfig();
     ASSERT_EQ(plan->waypointCount, 3);
     EXPECT_EQ(plan->waypoints[0].type, WAYPOINT_TYPE_TAKEOFF);
-    EXPECT_EQ(plan->waypoints[1].type, WAYPOINT_TYPE_FLYBY);
+    EXPECT_EQ(plan->waypoints[1].type, WAYPOINT_TYPE_FLYOVER);
     EXPECT_EQ(plan->waypoints[1].latitude, 300);
     EXPECT_EQ(plan->waypoints[1].longitude, 400);
     EXPECT_EQ(plan->waypoints[2].type, WAYPOINT_TYPE_LAND);
@@ -284,7 +284,7 @@ TEST_F(MavlinkMissionTest, RejectedUploadKeepsPreviousMission)
     ASSERT_EQ(plan->waypointCount, 2);
     EXPECT_EQ(plan->waypoints[0].type, WAYPOINT_TYPE_TAKEOFF);
     EXPECT_EQ(plan->waypoints[0].latitude, 100);
-    EXPECT_EQ(plan->waypoints[1].type, WAYPOINT_TYPE_FLYBY);
+    EXPECT_EQ(plan->waypoints[1].type, WAYPOINT_TYPE_FLYOVER);
     EXPECT_EQ(plan->waypoints[1].latitude, 300);
     EXPECT_EQ(plan->waypoints[1].longitude, 400);
 }
@@ -334,7 +334,7 @@ TEST_F(MavlinkMissionTest, UploadWaypointAcceptsNanYaw)
     mavlink_msg_mission_ack_decode(ack, &result);
     EXPECT_EQ(result.type, MAV_MISSION_ACCEPTED);
     ASSERT_EQ(flightPlanConfig()->waypointCount, 1);
-    EXPECT_EQ(flightPlanConfig()->waypoints[0].type, WAYPOINT_TYPE_FLYBY);
+    EXPECT_EQ(flightPlanConfig()->waypoints[0].type, WAYPOINT_TYPE_FLYOVER);
 }
 
 TEST_F(MavlinkMissionTest, UploadTakeoffAndLandAcceptNanYaw)
@@ -817,4 +817,58 @@ TEST_F(MavlinkMissionTest, MissionIdFollowsADirectChangeToTheStoredPlan)
 
     plan->waypointCount = 3;
     EXPECT_NE(currentMissionId(sent), id);
+}
+
+// MAV_CMD_NAV_WAYPOINT param3, the pass radius: 0 passes through the waypoint, anything else passes by it.
+TEST_F(MavlinkMissionTest, UploadMapsThePassRadiusToFlyoverOrFlyby)
+{
+    sendCount(5);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 5, 0.0f, 100, 200, 20.0f, 0.0f, 0.0f, 0.0f);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 5, 0.0f, 100, 200, 20.0f, 0.0f, 0.0f, 5.0f);
+    sendItem(2, MAV_CMD_NAV_WAYPOINT, 5, 0.0f, 100, 200, 20.0f, 0.0f, 0.0f, -5.0f);   // counter-clockwise
+    sendItem(3, MAV_CMD_NAV_SPLINE_WAYPOINT, 5, 0.0f, 100, 200, 20.0f, 0.0f, 0.0f, 0.0f);
+    sendItem(4, MAV_CMD_NAV_WAYPOINT, 5, 0.0f, 100, 200, 20.0f, NAN, 0.0f, 0.0f);
+
+    const flightPlanConfig_t *plan = flightPlanConfig();
+    ASSERT_EQ(plan->waypointCount, 5);
+    EXPECT_EQ(plan->waypoints[0].type, WAYPOINT_TYPE_FLYOVER);
+    EXPECT_EQ(plan->waypoints[1].type, WAYPOINT_TYPE_FLYBY);
+    EXPECT_EQ(plan->waypoints[2].type, WAYPOINT_TYPE_FLYBY);
+    EXPECT_EQ(plan->waypoints[3].type, WAYPOINT_TYPE_FLYBY);
+    EXPECT_EQ(plan->waypoints[4].type, WAYPOINT_TYPE_FLYOVER);
+}
+
+TEST_F(MavlinkMissionTest, DownloadGivesAFlybyAPassRadius)
+{
+    autopilotConfigMutable()->waypointArrivalRadius = 350;
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 2;
+    plan->waypoints[0] = makeWaypoint(100, 200, 1200, WAYPOINT_TYPE_FLYOVER);
+    plan->waypoints[1] = makeWaypoint(300, 400, 1200, WAYPOINT_TYPE_FLYBY);
+
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    auto requestItem = [&](uint16_t seq) {
+        mavlink_message_t req;
+        mavlink_msg_mission_request_int_pack(GCS_SYS, GCS_COMP, &req, 1, 0, seq, MAV_MISSION_TYPE_MISSION);
+        feed(req);
+        mavlink_mission_item_int_t it;
+        mavlink_msg_mission_item_int_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), &it);
+        return it;
+    };
+
+    mavlink_mission_item_int_t it = requestItem(0);
+    EXPECT_EQ(it.command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_FLOAT_EQ(it.param3, 0.0f);
+    it = requestItem(1);
+    EXPECT_EQ(it.command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_FLOAT_EQ(it.param3, 3.5f);
+
+    // Without an arrival radius a fly-by still needs a pass radius above 0
+    autopilotConfigMutable()->waypointArrivalRadius = 0;
+    feed(list);
+    requestItem(0);
+    it = requestItem(1);
+    EXPECT_FLOAT_EQ(it.param3, 1.0f);
 }
