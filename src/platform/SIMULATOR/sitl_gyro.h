@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 // Map a simulator IMU angular-velocity sample (rad/s) from the simulator's IMU
 // sensor frame onto Betaflight's body gyro axes (roll, pitch, yaw), still rad/s.
 //
@@ -44,4 +46,21 @@ static inline void sitlGyroBodyFromSim(const double rpy[3], double *roll, double
     *roll  =  rpy[0];
     *pitch = -rpy[1];
     *yaw   = -rpy[2];
+}
+
+// Map a simulator accelerometer sample (m/s^2, specific force) onto Betaflight's
+// body axes, still m/s^2. Betaflight reads +1 g on Z when level.
+//
+// Gazebo: the BetaflightPlugin reads the same FRD IMU sensor entity as for the
+// gyro, so the same FRD -> NWU conversion applies: keep X, negate Y and Z. At
+// rest the sensor reads -g on its Z (down), which becomes +g.
+//
+// Legacy bridges (X-Plane, RealFlight): all three axes are negated, as SITL has
+// always done for them. Their accelerometer frame is not documented here, so it
+// is left unchanged.
+static inline void sitlAccBodyFromSim(const double acc[3], bool gazeboBridge, double *x, double *y, double *z)
+{
+    *x = gazeboBridge ? acc[0] : -acc[0];
+    *y = -acc[1];
+    *z = -acc[2];
 }

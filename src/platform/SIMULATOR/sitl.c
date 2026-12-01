@@ -299,9 +299,12 @@ static void updateState(const fdm_packet* pkt)
     }
 
     int16_t x,y,z;
-    x = constrain(-pkt->imu_linear_acceleration_xyz[0] * ACC_SCALE, -32767, 32767);
-    y = constrain(-pkt->imu_linear_acceleration_xyz[1] * ACC_SCALE, -32767, 32767);
-    z = constrain(-pkt->imu_linear_acceleration_xyz[2] * ACC_SCALE, -32767, 32767);
+    // See sitlAccBodyFromSim() for the frame conversion.
+    double accX, accY, accZ;
+    sitlAccBodyFromSim(pkt->imu_linear_acceleration_xyz, ENABLE_GAZEBO_BRIDGE, &accX, &accY, &accZ);
+    x = constrain(accX * ACC_SCALE, -32767, 32767);
+    y = constrain(accY * ACC_SCALE, -32767, 32767);
+    z = constrain(accZ * ACC_SCALE, -32767, 32767);
     virtualAccSet(virtualAccDev, x, y, z);
 
     // Map simulator IMU angular velocity (FRD sensor frame) onto Betaflight gyro

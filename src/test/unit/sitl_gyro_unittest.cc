@@ -53,3 +53,31 @@ TEST(SitlGyroUnittest, ClockwiseYawIsNegative)
     EXPECT_DOUBLE_EQ(pitch, 0.0);
     EXPECT_LT(yaw, 0.0);
 }
+
+// The accelerometer uses the gyro's FRD -> NWU conversion for Gazebo, so level
+// at rest (-g on the sensor's Z) reads +1 g on Betaflight's Z, and forward
+// acceleration reads positive X.
+TEST(SitlGyroUnittest, GazeboAccelerometerKeepsXAndNegatesYZ)
+{
+    const double acc[3] = { 1.0, 2.0, -9.80665 };
+    double x, y, z;
+
+    sitlAccBodyFromSim(acc, true, &x, &y, &z);
+
+    EXPECT_DOUBLE_EQ(x,  1.0);
+    EXPECT_DOUBLE_EQ(y, -2.0);
+    EXPECT_DOUBLE_EQ(z,  9.80665);
+}
+
+// The legacy bridges keep the mapping SITL has always used for them.
+TEST(SitlGyroUnittest, LegacyAccelerometerNegatesAllAxes)
+{
+    const double acc[3] = { 1.0, 2.0, 3.0 };
+    double x, y, z;
+
+    sitlAccBodyFromSim(acc, false, &x, &y, &z);
+
+    EXPECT_DOUBLE_EQ(x, -1.0);
+    EXPECT_DOUBLE_EQ(y, -2.0);
+    EXPECT_DOUBLE_EQ(z, -3.0);
+}
