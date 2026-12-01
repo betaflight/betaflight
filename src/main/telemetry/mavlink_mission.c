@@ -28,6 +28,7 @@
 
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
 
+#include "common/crc.h"
 #include "common/maths.h"
 #include "common/time.h"
 
@@ -124,11 +125,56 @@ static bool senderIsActivePartner(const mavlink_message_t *msg)
     return msg->sysid == m.partnerSys && msg->compid == m.partnerComp;
 }
 
-static void sendAck(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType, uint8_t result)
+// Id of the stored mission plan: MISSION_CURRENT.mission_id and the opaque_id of
+// MISSION_COUNT (download) and MISSION_ACK (upload). A GCS compares it to tell
+// whether the plan on the vehicle changed. It is computed from the stored plan
+// itself, so an edit through the CLI changes it as an upload does. 0 means no
+// mission.
+static uint32_t missionPlanId(void)
+{
+    const flightPlanConfig_t *plan = flightPlanConfig();
+    if (plan->waypointCount == 0) {
+        return 0;
+    }
+    uint32_t id = fnv_update(FNV_OFFSET_BASIS, &plan->waypointCount, sizeof(plan->waypointCount));
+    for (unsigned i = 0; i < plan->waypointCount; i++) {
+        // Field by field: the struct padding is not part of the plan.
+        const waypoint_t *wp = &plan->waypoints[i];
+        id = fnv_update(id, &wp->latitude, sizeof(wp->latitude));
+        id = fnv_update(id, &wp->longitude, sizeof(wp->longitude));
+        id = fnv_update(id, &wp->altitude, sizeof(wp->altitude));
+        id = fnv_update(id, &wp->speed, sizeof(wp->speed));
+        id = fnv_update(id, &wp->duration, sizeof(wp->duration));
+        id = fnv_update(id, &wp->vertRate, sizeof(wp->vertRate));
+        id = fnv_update(id, &wp->type, sizeof(wp->type));
+        id = fnv_update(id, &wp->pattern, sizeof(wp->pattern));
+        id = fnv_update(id, &wp->yawBehaviour, sizeof(wp->yawBehaviour));
+    }
+    return id ? id : 1;
+}
+
+// Only the waypoint mission has a plan id; the RAM-only fence reports none.
+static uint32_t planIdOf(uint8_t missionType)
+{
+    return (missionType == MAV_MISSION_TYPE_MISSION) ? missionPlanId() : 0;
+}
+
+static void sendAckWithId(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType, uint8_t result, uint32_t opaqueId)
 {
     mavlink_msg_mission_ack_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-        partnerSys, partnerComp, result, missionType, 0);
+        partnerSys, partnerComp, result, missionType, opaqueId);
     mavlinkSendMessage(&txMsg);
+}
+
+static void sendAck(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType, uint8_t result)
+{
+    sendAckWithId(partnerSys, partnerComp, missionType, result, 0);
+}
+
+// A completed upload reports the id of the plan it stored.
+static void sendUploadAccepted(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType)
+{
+    sendAckWithId(partnerSys, partnerComp, missionType, MAV_MISSION_ACCEPTED, planIdOf(missionType));
 }
 
 static void sendRequestInt(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType, uint16_t seq)
@@ -141,7 +187,7 @@ static void sendRequestInt(uint8_t partnerSys, uint8_t partnerComp, uint8_t miss
 static void sendCount(uint8_t partnerSys, uint8_t partnerComp, uint8_t missionType, uint16_t count)
 {
     mavlink_msg_mission_count_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-        partnerSys, partnerComp, count, missionType, 0);
+        partnerSys, partnerComp, count, missionType, planIdOf(missionType));
     mavlinkSendMessage(&txMsg);
 }
 
@@ -153,7 +199,7 @@ static void abortUpload(uint8_t result)
 
 static void acceptUpload(void)
 {
-    sendAck(m.partnerSys, m.partnerComp, m.missionType, MAV_MISSION_ACCEPTED);
+    sendUploadAccepted(m.partnerSys, m.partnerComp, m.missionType);
     m.state = MISSION_IDLE;
     m.uploadAccepted = true;
 }
@@ -633,7 +679,7 @@ static void handleItemInt(const mavlink_message_t *msg)
         return;
     }
     if (isRepeatOfAcceptedLastItem(msg, &it)) {
-        sendAck(m.partnerSys, m.partnerComp, m.missionType, MAV_MISSION_ACCEPTED);
+        sendUploadAccepted(m.partnerSys, m.partnerComp, m.missionType);
         return;
     }
     if (m.state != MISSION_RECEIVING || !senderIsActivePartner(msg)) {
@@ -773,7 +819,7 @@ void mavMissionSendCurrent(void)
         missionState = MISSION_STATE_NOT_STARTED;
     }
     mavlink_msg_mission_current_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-        seq, total, missionState, missionMode, 0, 0, 0);
+        seq, total, missionState, missionMode, missionPlanId(), 0, 0);
     mavlinkSendMessage(&txMsg);
 }
 

@@ -719,3 +719,102 @@ TEST_F(MavlinkMissionTest, SetCurrentDispatchesAndEchoesCursor)
     EXPECT_EQ(s_setCurrentArg, 2);
     EXPECT_NE(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
 }
+
+static uint32_t currentMissionId(std::vector<mavlink_message_t> &sent)
+{
+    sent.clear();
+    mavMissionSendCurrent();
+    EXPECT_EQ(sent.size(), 1u);
+    mavlink_mission_current_t mc;
+    mavlink_msg_mission_current_decode(&sent.back(), &mc);
+    return mc.mission_id;
+}
+
+TEST_F(MavlinkMissionTest, MissionIdIsZeroWithoutAMission)
+{
+    EXPECT_EQ(currentMissionId(sent), 0u);
+
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    mavlink_mission_count_t mc;
+    mavlink_msg_mission_count_decode(lastOfType(MAVLINK_MSG_ID_MISSION_COUNT), &mc);
+    EXPECT_EQ(mc.count, 0);
+    EXPECT_EQ(mc.opaque_id, 0u);
+}
+
+TEST_F(MavlinkMissionTest, MissionIdIsReportedOnUploadDownloadAndCurrent)
+{
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 20.0f);
+    sendItem(1, MAV_CMD_NAV_LAND, 2, 0.0f, 300, 400, 0.0f);
+
+    mavlink_mission_ack_t ack;
+    mavlink_msg_mission_ack_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ACK), &ack);
+    ASSERT_EQ(ack.type, MAV_MISSION_ACCEPTED);
+    const uint32_t id = ack.opaque_id;
+    EXPECT_NE(id, 0u);
+
+    // The same id streams in MISSION_CURRENT, and stays put while the plan does
+    EXPECT_EQ(currentMissionId(sent), id);
+    EXPECT_EQ(currentMissionId(sent), id);
+
+    // and comes with the count of a download
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    mavlink_mission_count_t mc;
+    mavlink_msg_mission_count_decode(lastOfType(MAVLINK_MSG_ID_MISSION_COUNT), &mc);
+    EXPECT_EQ(mc.opaque_id, id);
+
+    // A GCS that missed the ACK and repeats the last item gets the id again
+    mavlink_message_t ackFromGcs;
+    mavlink_msg_mission_ack_pack(GCS_SYS, GCS_COMP, &ackFromGcs, 1, 0, MAV_MISSION_ACCEPTED, MAV_MISSION_TYPE_MISSION, 0);
+    feed(ackFromGcs);
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 20.0f);
+    sendItem(1, MAV_CMD_NAV_LAND, 2, 0.0f, 300, 400, 0.0f);
+    sent.clear();
+    sendItem(1, MAV_CMD_NAV_LAND, 2, 0.0f, 300, 400, 0.0f);
+    mavlink_msg_mission_ack_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ACK), &ack);
+    EXPECT_EQ(ack.opaque_id, id);
+
+    // Clearing the mission leaves no id
+    mavlink_message_t clear;
+    mavlink_msg_mission_clear_all_pack(GCS_SYS, GCS_COMP, &clear, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(clear);
+    EXPECT_EQ(currentMissionId(sent), 0u);
+}
+
+// The CLI writes the stored mission directly, without the mission protocol: the id must follow.
+TEST_F(MavlinkMissionTest, MissionIdFollowsADirectChangeToTheStoredPlan)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 2;
+    plan->waypoints[0] = makeWaypoint(100, 200, 1200, WAYPOINT_TYPE_FLYOVER);
+    plan->waypoints[1] = makeWaypoint(300, 400, 0, WAYPOINT_TYPE_LAND);
+    const uint32_t id = currentMissionId(sent);
+    EXPECT_NE(id, 0u);
+
+    plan->waypoints[0].altitude = 1300;
+    const uint32_t movedId = currentMissionId(sent);
+    EXPECT_NE(movedId, id);
+
+    plan->waypoints[0].altitude = 1200;
+    EXPECT_EQ(currentMissionId(sent), id);
+
+    plan->waypoints[1].speed = 300;
+    EXPECT_NE(currentMissionId(sent), id);
+    plan->waypoints[1].speed = 0;
+
+    plan->waypoints[0].type = WAYPOINT_TYPE_FLYBY;
+    EXPECT_NE(currentMissionId(sent), id);
+    plan->waypoints[0].type = WAYPOINT_TYPE_FLYOVER;
+
+    // Waypoints past the count are not part of the plan
+    plan->waypoints[2] = makeWaypoint(1, 2, 3, WAYPOINT_TYPE_HOLD);
+    EXPECT_EQ(currentMissionId(sent), id);
+
+    plan->waypointCount = 3;
+    EXPECT_NE(currentMissionId(sent), id);
+}
