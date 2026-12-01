@@ -80,6 +80,7 @@
 
 #include "dyad.h"
 #include "udplink.h"
+#include "sitl_attitude.h"
 #include "sitl_gyro.h"
 
 // ENABLE_GAZEBO_BRIDGE selects the Gazebo-specific packet handling below
@@ -325,22 +326,15 @@ static void updateState(const fdm_packet* pkt)
     // Consumed by the direct-attitude path and by the virtual mag feed, which
     // must use the same rotation or mag fusion fights the fed attitude.
 #if ENABLE_GAZEBO_BRIDGE
-    // The Gazebo BetaflightPlugin sends the quaternion conjugated by Rx(π)
-    // (q_plugin = Rx(π) * M * Rx(π), with M the FLU-body to ENU-world
-    // attitude). Undo the conjugation (negate qy/qz), then rotate the world
-    // frame by Rz(π/2) (ENU -> NWU): q = Rz(π/2) * Rx(π) * q_plugin * Rx(π).
-    // FLU body equals Betaflight's internal NWU body, so the result is the
-    // proper body-to-world rotation - the Euler display and every rMat
-    // vector consumer (position estimator, mag fusion) agree at any heading.
-    const float pktQw = pkt->imu_orientation_quat[0];
-    const float pktQx = pkt->imu_orientation_quat[1];
-    const float pktQy = -pkt->imu_orientation_quat[2];
-    const float pktQz = -pkt->imu_orientation_quat[3];
-    static const float k = 0.70710678f; // cos(π/4) = sin(π/4) = √2/2
-    const float attQw = k * (pktQw - pktQz);
-    const float attQx = k * (pktQx - pktQy);
-    const float attQy = k * (pktQy + pktQx);
-    const float attQz = k * (pktQz + pktQw);
+    // See sitlGazeboAttitudeQuat() for the frame conversion. The Euler display
+    // and every rMat vector consumer (position estimator, mag fusion) then agree
+    // at any heading.
+    float att[4];
+    sitlGazeboAttitudeQuat(pkt->imu_orientation_quat, att);
+    const float attQw = att[0];
+    const float attQx = att[1];
+    const float attQy = att[2];
+    const float attQz = att[3];
 #else
     // Legacy bridges send the body-to-world quaternion directly
     const float attQw = pkt->imu_orientation_quat[0];
