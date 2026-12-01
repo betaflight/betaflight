@@ -69,14 +69,16 @@ Euler betaflightAttitude(const Quat &m)
 
 } // namespace
 
-// Betaflight's yaw is counter-clockwise from North. In ENU, a craft whose nose
-// points East has the identity attitude, so it must read yaw -90 (not +90).
+// These checks use the yaw angle of the quaternion, which is counter-clockwise
+// from North. Betaflight's reported heading (attitude.values.yaw) is the negative
+// of that angle, so it is clockwise. In ENU, a craft whose nose points East has
+// the identity attitude, so the quaternion yaw must be -90 (heading 90), not +90.
 TEST(SitlAttitudeUnittest, HeadingFollowsTheCompass)
 {
     EXPECT_NEAR(betaflightAttitude(aboutZ(0)).yaw,            -90.0, 1e-4);  // East
     EXPECT_NEAR(betaflightAttitude(aboutZ(M_PI / 2)).yaw,       0.0, 1e-4);  // North
     EXPECT_NEAR(betaflightAttitude(aboutZ(M_PI)).yaw,          90.0, 1e-4);  // West
-    EXPECT_NEAR(betaflightAttitude(aboutZ(-M_PI / 2)).yaw,   -180.0, 1e-4);  // South, as -180
+    EXPECT_NEAR(fabs(betaflightAttitude(aboutZ(-M_PI / 2)).yaw), 180.0, 1e-4);  // South, +-180
 }
 
 TEST(SitlAttitudeUnittest, LevelReadsLevel)

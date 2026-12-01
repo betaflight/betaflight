@@ -37,10 +37,9 @@
 //   Pitch = -wy_FRD -> negate Y
 //   Yaw   = -wz_FRD -> negate Z
 //
-// The yaw sign applies to every bridge. Feeding +wz_FRD (as #15354 did for
-// Gazebo) inverts the yaw feedback: with the default mixer the quad spins up
-// after takeoff, and "yaw_motors_reversed" only masks it by also reversing the
-// yaw stick (#16009).
+// The yaw sign applies to every bridge. Feeding +wz_FRD inverts the yaw
+// feedback: with the default mixer the quad spins up after takeoff, and
+// "yaw_motors_reversed" only masks it by also reversing the yaw stick (#16009).
 static inline void sitlGyroBodyFromSim(const double rpy[3], double *roll, double *pitch, double *yaw)
 {
     *roll  =  rpy[0];

@@ -31,8 +31,8 @@
 // from ENU to NWU: North = +y_ENU and West = -x_ENU, so (e, n, u) -> (n, -e, u).
 // That is a rotation of -pi/2 about Z, and q = Rz(-pi/2) * M.
 //
-// Rz(+pi/2) instead puts the heading 180 deg off: the attitude reads yaw +90 for
-// a craft that faces East. Position hold then steers the wrong way, and the
+// Rz(+pi/2) instead puts the heading 180 deg off: the quaternion yaw (CCW) reads
+// +90 for a craft that faces East, where it must read -90. Position hold then steers the wrong way, and the
 // craft tilts away as soon as it leaves the ground.
 static inline void sitlGazeboAttitudeQuat(const double qPlugin[4], float att[4])
 {
