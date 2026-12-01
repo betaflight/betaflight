@@ -62,6 +62,10 @@
 #define MISSION_UPLOAD_MAX_RETRY  5
 #define MISSION_DOWNLOAD_IDLE_MS  5000
 
+// Mission items in a download: every waypoint, each led by a DO_CHANGE_SPEED
+// item at most. Larger uploads are refused up front.
+#define MAX_MISSION_ITEMS (2 * MAX_WAYPOINTS)
+
 typedef enum {
     MISSION_IDLE,
     MISSION_RECEIVING,  // sent REQUEST_INT, awaiting MISSION_ITEM_INT
@@ -72,13 +76,15 @@ static struct {
     missionState_e state;
     uint8_t  missionType;       // MAV_MISSION_TYPE of the active transfer
     uint16_t nextSeq;
-    uint16_t totalCount;
+    uint16_t totalCount;        // mission items in the transfer
+    uint8_t  stagedCount;       // waypoints staged by the upload so far
+    uint16_t stagedSpeedCmS;    // upload: speed of the waypoints that follow (0 = autopilot max velocity)
     uint8_t  partnerSys;
     uint8_t  partnerComp;
     timeMs_t lastActivityMs;
     uint8_t  retries;
     bool     uploadAccepted;
-    int16_t  pendingReachedIndex;
+    int16_t  pendingReachedSeq;
 } m;
 
 static bool missionSavePending;
@@ -223,6 +229,94 @@ static uint8_t missionCursor(void)
     return missionFlying() ? flightPlanNavGetCurrentIndex() : flightPlanNavGetMissionIndex();
 }
 
+// Mission items vs stored waypoints. The stored waypoints carry their own
+// speed; MAVLink carries it in MAV_CMD_DO_CHANGE_SPEED items, in effect for the
+// positional waypoints that follow. A download leads each positional waypoint
+// whose speed differs from the one in effect with such an item, so mission item
+// seqs and waypoint indices differ, and every seq crossing between MAVLink and
+// the executor goes through the mapping below.
+
+// Modifier waypoints have no leg to fly, so no speed (YAW_RATE keeps its yaw
+// rate there).
+static bool waypointIsPositional(const waypoint_t *wp)
+{
+    switch (wp->type) {
+    case WAYPOINT_TYPE_ALT_CHANGE:
+    case WAYPOINT_TYPE_DELAY:
+    case WAYPOINT_TYPE_YAW_RATE:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// Seq of the item for waypoint index, after its speed item if it has one. An
+// index at or past the waypoint count gives the number of items.
+static uint16_t missionItemSeq(const flightPlanConfig_t *plan, unsigned index)
+{
+    uint16_t seq = 0;
+    uint16_t speedCmS = 0;
+    for (unsigned i = 0; i < plan->waypointCount; i++) {
+        const waypoint_t *wp = &plan->waypoints[i];
+        if (waypointIsPositional(wp) && wp->speed != speedCmS) {
+            speedCmS = wp->speed;
+            seq++;
+        }
+        if (i == index) {
+            return seq;
+        }
+        seq++;
+    }
+    return seq;
+}
+
+static uint16_t missionItemCount(const flightPlanConfig_t *plan)
+{
+    return missionItemSeq(plan, plan->waypointCount);
+}
+
+// Waypoint index of item seq. A speed item gives the waypoint it leads.
+static bool missionItemAt(const flightPlanConfig_t *plan, uint16_t seq, uint8_t *index, bool *isSpeedItem)
+{
+    uint16_t itemSeq = 0;
+    uint16_t speedCmS = 0;
+    for (unsigned i = 0; i < plan->waypointCount; i++) {
+        const waypoint_t *wp = &plan->waypoints[i];
+        if (waypointIsPositional(wp) && wp->speed != speedCmS) {
+            speedCmS = wp->speed;
+            if (itemSeq++ == seq) {
+                *index = i;
+                *isSpeedItem = true;
+                return true;
+            }
+        }
+        if (itemSeq++ == seq) {
+            *index = i;
+            *isSpeedItem = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
+{
+    bool isSpeedItem;
+    return missionItemAt(flightPlanConfig(), seq, index, &isSpeedItem);
+}
+
+static void sendSpeedItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq, uint16_t speedCmS)
+{
+    // -2 returns to the default speed: the autopilot max velocity.
+    const float speedMps = speedCmS ? speedCmS * 0.01f : -2.0f;
+    mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
+        partnerSys, partnerComp, seq, MAV_FRAME_MISSION, MAV_CMD_DO_CHANGE_SPEED, 0, 1,
+        SPEED_TYPE_GROUNDSPEED, speedMps, -1.0f, 0.0f,
+        0, 0, 0.0f,
+        MAV_MISSION_TYPE_MISSION);
+    mavlinkSendMessage(&txMsg);
+}
+
 // MAV_CMD_NAV_WAYPOINT param3 for a FLYBY waypoint: any value above 0 means
 // "pass by"; the arrival radius is the closest to what the executor flies.
 static float flybyPassRadiusM(void)
@@ -231,7 +325,7 @@ static float flybyPassRadiusM(void)
     return radiusCm ? radiusCm * 0.01f : 1.0f;
 }
 
-static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq)
+static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq)
 {
     if (m.missionType == MAV_MISSION_TYPE_FENCE) {
         const fencePoint_t *fpt = &fenceStore.points[seq];
@@ -241,11 +335,21 @@ static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
             fpt->lat, fpt->lon, 0.0f,
             MAV_MISSION_TYPE_FENCE);
         mavlinkSendMessage(&txMsg);
-        return;
+        return true;
     }
 
     const flightPlanConfig_t *plan = flightPlanConfig();
-    const waypoint_t *wp = &plan->waypoints[seq];
+    uint8_t index;
+    bool isSpeedItem;
+    if (!missionItemAt(plan, seq, &index, &isSpeedItem)) {
+        // The mission changed under the download
+        return false;
+    }
+    const waypoint_t *wp = &plan->waypoints[index];
+    if (isSpeedItem) {
+        sendSpeedItem(partnerSys, partnerComp, seq, wp->speed);
+        return true;
+    }
 
     uint16_t command;
     float param1 = 0.0f;
@@ -308,7 +412,7 @@ static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         break;
     }
 
-    const uint8_t current = (seq == missionCursor()) ? 1 : 0;
+    const uint8_t current = (index == missionCursor()) ? 1 : 0;
 
     mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
         partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL_INT, command, current, 1,
@@ -316,6 +420,7 @@ static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         lat, lon, zM,
         MAV_MISSION_TYPE_MISSION);
     mavlinkSendMessage(&txMsg);
+    return true;
 }
 
 // True for the fence item commands we accept and round-trip.
@@ -369,7 +474,31 @@ static bool yawMayBeNan(uint16_t command)
     }
 }
 
-static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t *wp,
+// MAV_CMD_DO_CHANGE_SPEED in an upload: param2 is the ground speed for the
+// positional waypoints that follow, -1 keeps the speed in effect and -2 returns
+// to the default (the autopilot max velocity). The speed type is not checked:
+// a multirotor flies its airspeed as ground speed. Throttle is ignored.
+static bool decodeChangeSpeed(const mavlink_mission_item_int_t *it, uint16_t *speedCmS, uint8_t *resultOut)
+{
+    if (!floatIsFinite(it->param2)) {
+        *resultOut = MAV_MISSION_INVALID_PARAM2;
+        return false;
+    }
+    if (it->param2 > 0.0f) {
+        // Rounded, so that a downloaded speed uploads unchanged.
+        *speedCmS = (uint16_t)lrintf(constrainf(it->param2 * 100.0f, 1.0f, UINT16_MAX));
+    } else if (it->param2 <= -1.5f) {
+        *speedCmS = 0;
+    } else if (it->param2 == 0.0f) {
+        // A speed of 0 is no speed to fly a leg at (DO_CHANGE_SPEED as a
+        // command is denied for it as well).
+        *resultOut = MAV_MISSION_INVALID_PARAM2;
+        return false;
+    }
+    return true;
+}
+
+static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t speedCmS, waypoint_t *wp,
                                 uint8_t *resultOut)
 {
     if (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH) {
@@ -411,7 +540,7 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
     wp->latitude = isModifier ? 0 : it->x;
     wp->longitude = isModifier ? 0 : it->y;
     wp->altitude = altCm;
-    wp->speed = 0;
+    wp->speed = isModifier ? 0 : speedCmS;
     wp->duration = 0;
     wp->pattern = WAYPOINT_PATTERN_NONE;
     // MAVLink has no vocabulary for a per-waypoint climb rate or nose behaviour, so an uploaded
@@ -560,7 +689,7 @@ static void handleRequestList(const mavlink_message_t *msg, uint8_t missionType)
 {
     const uint16_t count = (missionType == MAV_MISSION_TYPE_FENCE)
         ? fenceStore.count
-        : flightPlanConfig()->waypointCount;
+        : missionItemCount(flightPlanConfig());
     m.partnerSys = msg->sysid;
     m.partnerComp = msg->compid;
     m.missionType = missionType;
@@ -607,7 +736,11 @@ static void handleRequestInt(const mavlink_message_t *msg)
         return;
     }
 
-    sendMissionItem(msg->sysid, msg->compid, req.seq);
+    if (!sendMissionItem(msg->sysid, msg->compid, req.seq)) {
+        sendAck(msg->sysid, msg->compid, m.missionType, MAV_MISSION_ERROR);
+        m.state = MISSION_IDLE;
+        return;
+    }
     if (req.seq == m.totalCount - 1) {
         // Final item — partner is expected to send MISSION_ACK; drop to IDLE on receipt
         // or via the SENDING-idle timeout.
@@ -664,7 +797,9 @@ static void handleCount(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_DENIED);
         return;
     }
-    if (mc.count > MAX_WAYPOINTS) {
+    // The count is of mission items, DO_CHANGE_SPEED items included; the
+    // waypoints the items store are checked against MAX_WAYPOINTS as they come.
+    if (mc.count > MAX_MISSION_ITEMS) {
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_NO_SPACE);
         return;
     }
@@ -683,6 +818,8 @@ static void handleCount(const mavlink_message_t *msg)
     m.missionType = MAV_MISSION_TYPE_MISSION;
     m.nextSeq = 0;
     m.totalCount = mc.count;
+    m.stagedCount = 0;
+    m.stagedSpeedCmS = 0;
     m.partnerSys = msg->sysid;
     m.partnerComp = msg->compid;
     m.lastActivityMs = millis();
@@ -737,14 +874,25 @@ static void handleItemInt(const mavlink_message_t *msg)
         return;
     }
 
-    waypoint_t wp;
     uint8_t result = MAV_MISSION_ACCEPTED;
-    if (!mapMavCmdToWaypoint(&it, &wp, &result)) {
-        abortUpload(result);
-        return;
+    if (it.command == MAV_CMD_DO_CHANGE_SPEED) {
+        // Not stored: it sets the speed of the waypoints that follow.
+        if (!decodeChangeSpeed(&it, &m.stagedSpeedCmS, &result)) {
+            abortUpload(result);
+            return;
+        }
+    } else {
+        waypoint_t wp;
+        if (!mapMavCmdToWaypoint(&it, m.stagedSpeedCmS, &wp, &result)) {
+            abortUpload(result);
+            return;
+        }
+        if (m.stagedCount >= MAX_WAYPOINTS) {
+            abortUpload(MAV_MISSION_NO_SPACE);
+            return;
+        }
+        stagedWaypoints[m.stagedCount++] = wp;
     }
-
-    stagedWaypoints[it.seq] = wp;
 
     m.nextSeq++;
     m.lastActivityMs = millis();
@@ -764,8 +912,8 @@ static void handleItemInt(const mavlink_message_t *msg)
 
     // Replace the active mission with the staged items.
     flightPlanConfig_t *plan = flightPlanConfigMutable();
-    memcpy(plan->waypoints, stagedWaypoints, m.totalCount * sizeof(stagedWaypoints[0]));
-    plan->waypointCount = m.totalCount;
+    memcpy(plan->waypoints, stagedWaypoints, m.stagedCount * sizeof(stagedWaypoints[0]));
+    plan->waypointCount = m.stagedCount;
     missionStoreChanged();
     acceptUpload();
 }
@@ -817,16 +965,17 @@ static void handleMissionAck(const mavlink_message_t *msg)
 
 static void onWaypointReached(uint8_t index)
 {
-    m.pendingReachedIndex = index;
+    m.pendingReachedSeq = missionItemSeq(flightPlanConfig(), index);
 }
 
 // Pack and send MISSION_CURRENT from live executor state. Sent at 1 Hz from the
 // telemetry stream table and once immediately in response to MISSION_SET_CURRENT.
 void mavMissionSendCurrent(void)
 {
-    const uint16_t total = flightPlanConfig()->waypointCount;
+    const flightPlanConfig_t *plan = flightPlanConfig();
+    const uint16_t total = missionItemCount(plan);
     const bool flying = missionFlying();
-    const uint16_t seq = total ? missionCursor() : 0;
+    const uint16_t seq = total ? missionItemSeq(plan, missionCursor()) : 0;
     const uint8_t missionMode = flying ? 1 : 2;
     uint8_t missionState;
     if (total == 0) {
@@ -850,7 +999,8 @@ static void handleSetCurrent(const mavlink_message_t *msg)
     if (!targetIsUs(sc.target_system, sc.target_component)) {
         return;
     }
-    if (sc.seq > UINT8_MAX || !flightPlanNavSetCurrentIndex((uint8_t)sc.seq)) {
+    uint8_t index;
+    if (!mavMissionItemToWaypointIndex(sc.seq, &index) || !flightPlanNavSetCurrentIndex(index)) {
         // Per spec, a failed SET_CURRENT is reported via MISSION_ACK(MAV_MISSION_ERROR).
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_ERROR);
         return;
@@ -863,7 +1013,7 @@ void mavMissionInit(void)
 {
     memset(&m, 0, sizeof(m));
     m.state = MISSION_IDLE;
-    m.pendingReachedIndex = -1;
+    m.pendingReachedSeq = -1;
     flightPlanNavSetReachedListener(onWaypointReached);
 }
 
@@ -936,11 +1086,11 @@ void mavMissionUpdate(timeMs_t nowMs)
     }
 
     // MISSION_ITEM_REACHED — drain as soon as the executor flagged one.
-    if (m.pendingReachedIndex >= 0) {
+    if (m.pendingReachedSeq >= 0) {
         mavlink_msg_mission_item_reached_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-            (uint16_t)m.pendingReachedIndex);
+            (uint16_t)m.pendingReachedSeq);
         mavlinkSendMessage(&txMsg);
-        m.pendingReachedIndex = -1;
+        m.pendingReachedSeq = -1;
     }
 }
 

@@ -37,5 +37,8 @@ bool mavMissionHandleMessage(const mavlink_message_t *msg);
 void mavMissionUpdate(timeMs_t nowMs);
 void mavMissionSendCurrent(void);
 void mavMissionSaveIfDisarmed(void);
+// Stored waypoint index of MAVLink mission item seq; a DO_CHANGE_SPEED item
+// gives the waypoint it leads. False past the end of the mission.
+bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index);
 
 #endif

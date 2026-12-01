@@ -1030,10 +1030,25 @@ static uint8_t handlePauseContinue(float continueF, uint32_t senderSysid)
     return flyGuided(&here, 0.0f, senderSysid);
 }
 
+// Mission items include DO_CHANGE_SPEED items that are not stored as waypoints.
+static bool missionItemToWaypointIndex(uint16_t seq, uint8_t *index)
+{
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    return mavMissionItemToWaypointIndex(seq, index);
+#else
+    // Without the mission protocol there are no speed items.
+    if (seq > UINT8_MAX) {
+        return false;
+    }
+    *index = seq;
+    return true;
+#endif
+}
+
 static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
 {
     uint32_t firstItem;
-    if (!cmdParamToUint32(firstItemF, UINT8_MAX, &firstItem)) {
+    if (!cmdParamToUint32(firstItemF, UINT16_MAX, &firstItem)) {
         return MAV_RESULT_DENIED;
     }
     const uint8_t ready = guidedReadiness();
@@ -1043,7 +1058,8 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     if (!gcsMayTakeOver(senderSysid)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
-    if (!flightPlanNavStartMission(firstItem)) {
+    uint8_t firstIndex;
+    if (!missionItemToWaypointIndex(firstItem, &firstIndex) || !flightPlanNavStartMission(firstIndex)) {
         return MAV_RESULT_DENIED;
     }
     if (failsafeIsActive()) {

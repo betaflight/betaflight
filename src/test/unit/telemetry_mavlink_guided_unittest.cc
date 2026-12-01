@@ -70,6 +70,23 @@ extern "C" {
         startIndex = index;
         return startResult;
     }
+
+    // The mission protocol, as far as the commands reach it. Mission items here: a
+    // DO_CHANGE_SPEED item leads each waypoint, so waypoint index = item seq / 2.
+    void mavMissionInit(void) {}
+    bool mavMissionHandleMessage(const mavlink_message_t *) { return false; }
+    void mavMissionUpdate(timeMs_t) {}
+    void mavMissionSendCurrent(void) {}
+    void mavMissionSaveIfDisarmed(void) {}
+    static unsigned missionItemCount = 20;
+    bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
+    {
+        if (seq >= missionItemCount) {
+            return false;
+        }
+        *index = seq / 2;
+        return true;
+    }
     void flightPlanNavSetSpeedOverride(uint16_t speedCmS) { speedOverrideCmS = speedCmS; }
     uint16_t flightPlanNavGuidedOrbitPeriodDs(uint16_t, float) { return 200; }
     bool isAltitudeAvailable(void) { return altitudeAvailable; }
@@ -321,9 +338,26 @@ TEST_F(MavlinkGuidedTest, MissionStartStartsAtTheFirstItem)
     EXPECT_EQ(overrideMask, 0u);
 
     startResult = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 2);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+}
+
+// The first item is a mission item seq: speed items are not stored waypoints.
+TEST_F(MavlinkGuidedTest, MissionStartMapsTheFirstItemToItsWaypoint)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 7), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 3);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
+
+    // A seq is not limited to the range of a waypoint index
+    missionItemCount = 400;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 150);
+    missionItemCount = 20;
 }
 
 TEST_F(MavlinkGuidedTest, GuidedCommandFromTheGcsEndsAFailsafe)
@@ -361,7 +395,7 @@ TEST_F(MavlinkGuidedTest, MissionStartFromTheGcsEndsAFailsafe)
     EXPECT_EQ(startIndex, -1);
 
     failsafeRecoverable = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 1);
     EXPECT_EQ(recoveryRequests, 1);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);

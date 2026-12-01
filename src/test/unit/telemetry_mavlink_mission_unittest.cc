@@ -63,8 +63,9 @@ extern "C" {
     bool flightPlanNavSetCurrentIndex(uint8_t index) { s_setCurrentArg = index; return true; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn fn) { s_reachedListener = fn; }
 
-    // Fixed orbit period so LOITER_TURNS <-> ORBIT conversion is deterministic.
-    uint16_t flightPlanNavOrbitPeriodDs(uint16_t) { return 250; }
+    // Deterministic orbit period for the LOITER_TURNS <-> ORBIT conversion: 250 ds at the
+    // default speed, longer at a set one so the conversion shows the speed it used.
+    uint16_t flightPlanNavOrbitPeriodDs(uint16_t speedCmS) { return 250 + speedCmS / 10; }
     static int s_missionChangedCalls = 0;
     void flightPlanNavMissionChanged(void) { s_missionChangedCalls++; }
 #ifdef USE_WING
@@ -235,7 +236,7 @@ TEST_F(MavlinkMissionTest, ARejectedCountKeepsTheAckForARepeatedLastItem)
     mavlink_message_t rally;
     mavlink_msg_mission_count_pack(GCS_SYS, GCS_COMP, &rally, 1, 0, 1, MAV_MISSION_TYPE_RALLY, 0);
     feed(rally);
-    sendCount(MAX_WAYPOINTS + 1);
+    sendCount(2 * MAX_WAYPOINTS + 1);   // more items than a mission can have, speed items included
 
     sent.clear();
     sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
@@ -628,6 +629,7 @@ TEST_F(MavlinkMissionTest, DownloadGivesTheRadiusTheOrbitIsFlownAt)
 
 TEST_F(MavlinkMissionTest, MissionItemReachedEmitted)
 {
+    flightPlanConfigMutable()->waypointCount = 3;
     ASSERT_NE(s_reachedListener, nullptr);
     s_reachedListener(2);
 
@@ -871,4 +873,299 @@ TEST_F(MavlinkMissionTest, DownloadGivesAFlybyAPassRadius)
     requestItem(0);
     it = requestItem(1);
     EXPECT_FLOAT_EQ(it.param3, 1.0f);
+}
+
+static waypoint_t withSpeed(waypoint_t wp, uint16_t speedCmS)
+{
+    wp.speed = speedCmS;
+    return wp;
+}
+
+class MavlinkMissionSpeedTest : public MavlinkMissionTest {
+protected:
+    std::vector<mavlink_mission_item_int_t> download() {
+        std::vector<mavlink_mission_item_int_t> items;
+        mavlink_message_t list;
+        mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+        feed(list);
+        mavlink_mission_count_t mc;
+        mavlink_msg_mission_count_decode(lastOfType(MAVLINK_MSG_ID_MISSION_COUNT), &mc);
+        for (uint16_t seq = 0; seq < mc.count; seq++) {
+            mavlink_message_t req;
+            mavlink_msg_mission_request_int_pack(GCS_SYS, GCS_COMP, &req, 1, 0, seq, MAV_MISSION_TYPE_MISSION);
+            sent.clear();
+            feed(req);
+            const mavlink_message_t *item = lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT);
+            EXPECT_NE(item, nullptr);
+            if (!item) {
+                break;
+            }
+            mavlink_mission_item_int_t it;
+            mavlink_msg_mission_item_int_decode(item, &it);
+            EXPECT_EQ(it.seq, seq);
+            items.push_back(it);
+        }
+        return items;
+    }
+
+    // Upload as a GCS would send back what it downloaded; returns the final ACK.
+    mavlink_mission_ack_t upload(std::vector<mavlink_mission_item_int_t> items) {
+        sendCount(items.size());
+        for (auto &it : items) {
+            it.target_system = 1;
+            it.target_component = 0;
+            mavlink_message_t msg;
+            mavlink_msg_mission_item_int_encode(GCS_SYS, GCS_COMP, &msg, &it);
+            feed(msg);
+        }
+        mavlink_mission_ack_t ack = {};
+        const mavlink_message_t *m = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+        EXPECT_NE(m, nullptr);
+        if (m) {
+            mavlink_msg_mission_ack_decode(m, &ack);
+        }
+        return ack;
+    }
+
+    mavlink_mission_item_int_t speedItem(float speedMps) {
+        mavlink_mission_item_int_t it = {};
+        it.frame = MAV_FRAME_MISSION;
+        it.command = MAV_CMD_DO_CHANGE_SPEED;
+        it.param1 = SPEED_TYPE_GROUNDSPEED;
+        it.param2 = speedMps;
+        it.param3 = -1.0f;
+        it.autocontinue = 1;
+        it.mission_type = MAV_MISSION_TYPE_MISSION;
+        return it;
+    }
+
+    mavlink_mission_item_int_t waypointItem(int32_t lat, int32_t lon) {
+        mavlink_mission_item_int_t it = {};
+        it.frame = MAV_FRAME_GLOBAL_INT;
+        it.command = MAV_CMD_NAV_WAYPOINT;
+        it.x = lat;
+        it.y = lon;
+        it.z = 20.0f;
+        it.autocontinue = 1;
+        it.mission_type = MAV_MISSION_TYPE_MISSION;
+        return it;
+    }
+
+    // 0: FLYOVER, 1: speed 5 m/s, 2: FLYOVER, 3: FLYOVER, 4: default speed, 5: FLYOVER
+    void storeSpeedPlan() {
+        flightPlanConfig_t *plan = flightPlanConfigMutable();
+        plan->waypointCount = 4;
+        plan->waypoints[0] = makeWaypoint(100, 100, 2000, WAYPOINT_TYPE_FLYOVER);
+        plan->waypoints[1] = withSpeed(makeWaypoint(200, 200, 2000, WAYPOINT_TYPE_FLYOVER), 500);
+        plan->waypoints[2] = withSpeed(makeWaypoint(300, 300, 2000, WAYPOINT_TYPE_FLYOVER), 500);
+        plan->waypoints[3] = makeWaypoint(400, 400, 2000, WAYPOINT_TYPE_FLYOVER);
+    }
+
+    mavlink_mission_current_t current() {
+        sent.clear();
+        mavMissionSendCurrent();
+        mavlink_mission_current_t mc;
+        mavlink_msg_mission_current_decode(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), &mc);
+        return mc;
+    }
+};
+
+TEST_F(MavlinkMissionSpeedTest, DownloadLeadsAChangedSpeedWithASpeedItem)
+{
+    storeSpeedPlan();
+    const auto items = download();
+    ASSERT_EQ(items.size(), 6u);
+    EXPECT_EQ(items[0].command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_EQ(items[1].command, MAV_CMD_DO_CHANGE_SPEED);
+    EXPECT_FLOAT_EQ(items[1].param1, SPEED_TYPE_GROUNDSPEED);
+    EXPECT_FLOAT_EQ(items[1].param2, 5.0f);
+    EXPECT_EQ(items[2].command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_EQ(items[2].x, 200);
+    EXPECT_EQ(items[3].command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_EQ(items[3].x, 300);
+    EXPECT_EQ(items[4].command, MAV_CMD_DO_CHANGE_SPEED);
+    EXPECT_FLOAT_EQ(items[4].param2, -2.0f);
+    EXPECT_EQ(items[5].command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_EQ(items[5].x, 400);
+}
+
+// Everything the stored mission keeps that MAVLink has vocabulary for survives a download and
+// upload: speeds, flyover and fly-by, orbit turns at the leg's speed, and modifiers between legs.
+TEST_F(MavlinkMissionSpeedTest, DownloadThenUploadRestoresTheMission)
+{
+    autopilotConfigMutable()->waypointArrivalRadius = 500;
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 9;
+    plan->waypoints[0] = makeWaypoint(100, 200, 11200, WAYPOINT_TYPE_TAKEOFF);
+    plan->waypoints[1] = withSpeed(makeWaypoint(300, 400, 12000, WAYPOINT_TYPE_FLYOVER, WAYPOINT_PATTERN_NONE, 20), 333);
+    plan->waypoints[2] = withSpeed(makeWaypoint(500, 600, 12000, WAYPOINT_TYPE_FLYBY), 333);
+    plan->waypoints[3] = makeWaypoint(0, 0, 13000, WAYPOINT_TYPE_ALT_CHANGE, 1);
+    plan->waypoints[4] = withSpeed(makeWaypoint(700, 800, 13000, WAYPOINT_TYPE_HOLD, WAYPOINT_PATTERN_ORBIT, 560), 300);
+    plan->waypoints[5] = makeWaypoint(0, 0, 0, WAYPOINT_TYPE_DELAY, WAYPOINT_PATTERN_NONE, 50);
+    plan->waypoints[6] = withSpeed(makeWaypoint(900, 1000, 12500, WAYPOINT_TYPE_FLYBY), 1200);
+    plan->waypoints[7] = makeWaypoint(1100, 1200, 12500, WAYPOINT_TYPE_FLYOVER);
+    plan->waypoints[8] = makeWaypoint(1300, 1400, 10000, WAYPOINT_TYPE_LAND);
+    const flightPlanConfig_t stored = *plan;
+    const uint32_t storedId = current().mission_id;
+
+    const auto items = download();
+    // 9 waypoints and 4 speed changes: to 3.33, to 3, to 12 and back to the default
+    ASSERT_EQ(items.size(), 13u);
+    EXPECT_FLOAT_EQ(items[1].param2, 3.33f);
+    EXPECT_FLOAT_EQ(items[2].param3, 0.0f);     // FLYOVER passes through
+    EXPECT_FLOAT_EQ(items[3].param3, 5.0f);     // FLYBY passes by
+    EXPECT_EQ(items[6].command, MAV_CMD_NAV_LOITER_TURNS);
+    EXPECT_FLOAT_EQ(items[6].param1, 2.0f);     // 560 ds at 280 ds a turn at 3 m/s
+
+    memset(plan, 0, sizeof(*plan));
+    const mavlink_mission_ack_t ack = upload(items);
+    EXPECT_EQ(ack.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(ack.opaque_id, storedId);
+
+    ASSERT_EQ(plan->waypointCount, stored.waypointCount);
+    for (unsigned i = 0; i < stored.waypointCount; i++) {
+        const waypoint_t &want = stored.waypoints[i];
+        const waypoint_t &got = plan->waypoints[i];
+        EXPECT_EQ(got.type, want.type) << i;
+        EXPECT_EQ(got.latitude, want.latitude) << i;
+        EXPECT_EQ(got.longitude, want.longitude) << i;
+        EXPECT_EQ(got.altitude, want.altitude) << i;
+        EXPECT_EQ(got.speed, want.speed) << i;
+        EXPECT_EQ(got.duration, want.duration) << i;
+        EXPECT_EQ(got.pattern, want.pattern) << i;
+    }
+    EXPECT_EQ(current().mission_id, storedId);
+}
+
+TEST_F(MavlinkMissionSpeedTest, UploadAppliesASpeedToTheWaypointsThatFollow)
+{
+    std::vector<mavlink_mission_item_int_t> items = {
+        waypointItem(1, 1),
+        speedItem(4.0f),
+        waypointItem(2, 2),
+        speedItem(-1.0f),           // no change
+        waypointItem(3, 3),
+        speedItem(-2.0f),           // the default
+        waypointItem(4, 4),
+        speedItem(2.5f),
+        speedItem(6.0f),            // the last one counts
+    };
+    items.push_back(waypointItem(5, 5));
+    for (uint16_t seq = 0; seq < items.size(); seq++) {
+        items[seq].seq = seq;
+    }
+    EXPECT_EQ(upload(items).type, MAV_MISSION_ACCEPTED);
+
+    const flightPlanConfig_t *plan = flightPlanConfig();
+    ASSERT_EQ(plan->waypointCount, 5);
+    EXPECT_EQ(plan->waypoints[0].speed, 0);
+    EXPECT_EQ(plan->waypoints[1].speed, 400);
+    EXPECT_EQ(plan->waypoints[2].speed, 400);
+    EXPECT_EQ(plan->waypoints[3].speed, 0);
+    EXPECT_EQ(plan->waypoints[4].speed, 600);
+}
+
+TEST_F(MavlinkMissionSpeedTest, UploadRejectsANonsenseSpeed)
+{
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    for (float speed : { 0.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+        std::vector<mavlink_mission_item_int_t> items = { speedItem(speed), waypointItem(1, 1) };
+        items[1].seq = 1;
+        EXPECT_EQ(upload(items).type, MAV_MISSION_INVALID_PARAM2) << speed;
+        EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+    }
+}
+
+// The count is of items; the limit is of the waypoints they store.
+TEST_F(MavlinkMissionSpeedTest, UploadLimitsTheWaypointsNotTheItems)
+{
+    std::vector<mavlink_mission_item_int_t> items;
+    for (int i = 0; i < MAX_WAYPOINTS; i++) {
+        items.push_back(speedItem(1.0f + i));
+        items.push_back(waypointItem(i, i));
+    }
+    for (uint16_t seq = 0; seq < items.size(); seq++) {
+        items[seq].seq = seq;
+    }
+    EXPECT_EQ(upload(items).type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(flightPlanConfig()->waypointCount, MAX_WAYPOINTS);
+    EXPECT_EQ(flightPlanConfig()->waypoints[MAX_WAYPOINTS - 1].speed, 100 * MAX_WAYPOINTS);
+
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+    items.clear();
+    for (int i = 0; i <= MAX_WAYPOINTS; i++) {
+        items.push_back(waypointItem(i, i));
+        items.back().seq = i;
+    }
+    EXPECT_EQ(upload(items).type, MAV_MISSION_NO_SPACE);
+    EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+}
+
+TEST_F(MavlinkMissionSpeedTest, MissionCurrentGivesTheItemOfTheWaypoint)
+{
+    storeSpeedPlan();
+    s_navActive = true;
+    s_navState = FP_NAV_TARGETING;
+
+    s_navIndex = 0;
+    EXPECT_EQ(current().seq, 0);
+    EXPECT_EQ(current().total, 6);
+    s_navIndex = 1;
+    EXPECT_EQ(current().seq, 2);
+    s_navIndex = 2;
+    EXPECT_EQ(current().seq, 3);
+    s_navIndex = 3;
+    EXPECT_EQ(current().seq, 5);
+
+    // The download marks the waypoint item, not its speed item, as current
+    s_navIndex = 1;
+    const auto items = download();
+    EXPECT_EQ(items[1].current, 0);
+    EXPECT_EQ(items[2].current, 1);
+}
+
+TEST_F(MavlinkMissionSpeedTest, ItemReachedGivesTheItemOfTheWaypoint)
+{
+    storeSpeedPlan();
+    for (const auto &reached : { std::make_pair(0, 0), std::make_pair(1, 2), std::make_pair(2, 3), std::make_pair(3, 5) }) {
+        sent.clear();
+        s_reachedListener(reached.first);
+        mavMissionUpdate(0);
+        mavlink_mission_item_reached_t mr;
+        mavlink_msg_mission_item_reached_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_REACHED), &mr);
+        EXPECT_EQ(mr.seq, reached.second) << reached.first;
+    }
+}
+
+TEST_F(MavlinkMissionSpeedTest, SetCurrentGivesTheWaypointOfTheItem)
+{
+    storeSpeedPlan();
+    // A speed item gives the waypoint it leads
+    for (const auto &item : { std::make_pair(0, 0), std::make_pair(1, 1), std::make_pair(2, 1),
+                              std::make_pair(3, 2), std::make_pair(4, 3), std::make_pair(5, 3) }) {
+        s_setCurrentArg = -1;
+        mavlink_message_t sc;
+        mavlink_msg_mission_set_current_pack(GCS_SYS, GCS_COMP, &sc, 1, 0, item.first);
+        feed(sc);
+        EXPECT_EQ(s_setCurrentArg, item.second) << item.first;
+
+        uint8_t index = 0xff;
+        EXPECT_TRUE(mavMissionItemToWaypointIndex(item.first, &index));
+        EXPECT_EQ(index, item.second);
+    }
+
+    s_setCurrentArg = -1;
+    sent.clear();
+    mavlink_message_t sc;
+    mavlink_msg_mission_set_current_pack(GCS_SYS, GCS_COMP, &sc, 1, 0, 6);
+    feed(sc);
+    EXPECT_EQ(s_setCurrentArg, -1);
+    mavlink_mission_ack_t ack;
+    mavlink_msg_mission_ack_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ACK), &ack);
+    EXPECT_EQ(ack.type, MAV_MISSION_ERROR);
+    uint8_t index;
+    EXPECT_FALSE(mavMissionItemToWaypointIndex(6, &index));
 }
