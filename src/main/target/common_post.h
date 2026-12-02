@@ -1077,6 +1077,10 @@ extern struct linker_symbol __fontdata_end;
 #define ENABLE_MAVLINK_GCS_FAILSAFE 0
 #endif
 
+#if defined(USE_MAVLINK_GCS_CONTROL) && !(defined(USE_SERIALRX_MAVLINK) && defined(USE_TELEMETRY_MAVLINK) && ENABLE_FLIGHT_PLAN)
+#error "USE_MAVLINK_GCS_CONTROL needs MAVLink serial RX, MAVLink telemetry and the flight plan, which this target removes"
+#endif
+
 #if !defined(ENABLE_RX_UDP)
 #define ENABLE_RX_UDP 0
 #endif

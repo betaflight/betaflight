@@ -127,9 +127,13 @@ static inline bool flightPlanNavIsTakingOff(void) { return false; }
 // mission that a guided plan took over. Both re-dispatch while active.
 // StartMission drops a staged or flying rescue.
 bool flightPlanNavStartMission(uint8_t index);
+// True when the first positional waypoint of the stored mission at or after index is TAKEOFF.
+// altCm gets the altitude it climbs to, after any ALT_CHANGE before it.
+bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);
 bool flightPlanNavIsMissionPaused(void);
+// True while the stored mission is flown or a mission start waits to engage.
 bool flightPlanNavIsFlyingMission(void);
 
 // Cruise speed for every non-rescue leg (0 = each leg's own speed), capped to

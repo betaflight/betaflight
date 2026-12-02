@@ -87,6 +87,13 @@ extern "C" {
         *index = seq / 2;
         return true;
     }
+    static bool missionTakesOff;
+    static int32_t missionTakeoffAltCm;
+    bool flightPlanNavMissionTakeoffAltitude(uint8_t, int32_t *altCm)
+    {
+        *altCm = missionTakeoffAltCm;
+        return missionTakesOff;
+    }
     void flightPlanNavSetSpeedOverride(uint16_t speedCmS) { speedOverrideCmS = speedCmS; }
     uint16_t flightPlanNavGuidedOrbitPeriodDs(uint16_t, float) { return 200; }
     bool isAltitudeAvailable(void) { return altitudeAvailable; }
@@ -132,6 +139,8 @@ protected:
         resumeResult = false;
         startIndex = -1;
         startResult = true;
+        missionTakesOff = false;
+        missionTakeoffAltCm = HERE_ALT_CM + 1000;
         speedOverrideCmS = -1;
         altitudeAvailable = true;
         altitudeControl = true;
@@ -358,6 +367,68 @@ TEST_F(MavlinkGuidedTest, MissionStartMapsTheFirstItemToItsWaypoint)
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 150);
     missionItemCount = 20;
+}
+
+TEST_F(MavlinkGuidedTest, AMissionThatTakesOffStartsFromTheGround)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 0);
+    EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+    EXPECT_TRUE(throttleRaised);
+}
+
+TEST_F(MavlinkGuidedTest, AnAirborneStartOfAMissionThatTakesOffSkipsTheTakeoffChecks)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 0);
+}
+
+TEST_F(MavlinkGuidedTest, AGroundMissionStartNeedsTheTakeoffChecks)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+
+    ENABLE_STATE(GPS_FIX_HOME);
+    autopilotConfigMutable()->hoverThrottle = 0;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_DENIED);
+
+    autopilotConfigMutable()->hoverThrottle = 1275;
+    DISABLE_ARMING_FLAG(ARMED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(overrideMask, 0u);
+    EXPECT_FALSE(throttleRaised);
+}
+
+TEST_F(MavlinkGuidedTest, AGroundMissionStartNeedsATakeoffThatClimbs)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+    missionTakeoffAltCm = HERE_ALT_CM + 50;
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_FALSE(throttleRaised);
+}
+
+TEST_F(MavlinkGuidedTest, AGroundMissionStartThatFailsLeavesTheThrottleLatch)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+    startResult = false;
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_DENIED);
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_EQ(overrideMask, 0u);
 }
 
 TEST_F(MavlinkGuidedTest, GuidedCommandFromTheGcsEndsAFailsafe)

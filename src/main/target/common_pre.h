@@ -524,6 +524,35 @@
 
 #endif // defined(USE_SERIALRX_CRSF)
 
+// USE_MAVLINK_GCS_CONTROL feature pack
+#ifdef USE_MAVLINK_GCS_CONTROL
+
+#ifndef USE_FLIGHT_PLAN
+#define USE_FLIGHT_PLAN
+#endif
+
+#ifndef USE_SERIALRX
+#define USE_SERIALRX
+#endif
+
+#ifndef USE_SERIALRX_MAVLINK
+#define USE_SERIALRX_MAVLINK
+#endif
+
+#ifndef USE_TELEMETRY
+#define USE_TELEMETRY
+#endif
+
+#ifndef ENABLE_REMOTE_ARM
+#define ENABLE_REMOTE_ARM 1
+#endif
+
+#ifndef ENABLE_MAVLINK_GCS_FAILSAFE
+#define ENABLE_MAVLINK_GCS_FAILSAFE 1
+#endif
+
+#endif // USE_MAVLINK_GCS_CONTROL
+
 // The SERIALRX_MAVLINK provider can not work without TELEMETRY_MAVLINK
 #if defined(USE_SERIALRX_MAVLINK) && !defined(USE_TELEMETRY_MAVLINK)
 #define USE_TELEMETRY_MAVLINK

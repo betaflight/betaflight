@@ -281,6 +281,7 @@ static struct {
     bool guidedPending;         // injected[] holds a guided plan for the next engage
     bool isGuidedPlan;          // the active injected plan is guided
     bool guidedPausedMission;   // and it took over a mission that can resume
+    bool missionStartPending;   // the mission was started while idle and runs at the next engage
     float guidedOrbitRadiusM;   // 0: the configured hold radius; positive orbits clockwise
 
 #if ENABLE_RESCUE_PLAN
@@ -2369,6 +2370,7 @@ void flightPlanNavInit(void)
     fp.guidedPending = false;
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
+    fp.missionStartPending = false;
     fp.guidedOrbitRadiusM = 0.0f;
     fp.patternPending = false;
     fp.patternActive = false;
@@ -2404,6 +2406,7 @@ void flightPlanNavEngage(void)
     fp.guidedPending = false;
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
+    fp.missionStartPending = false;
     if (!guided) {
         fp.injectedCount = 0;
     }
@@ -2558,6 +2561,7 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
         memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
         fp.injectedCount = count;
         fp.guidedPending = true;
+        fp.missionStartPending = false;
         return true;
     }
     if (!fp.isGuidedPlan) {
@@ -2569,12 +2573,18 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
     return true;
 }
 
-void flightPlanNavCancelGuided(void)
+static void dropPendingGuidedPlan(void)
 {
     if (fp.guidedPending) {
         fp.guidedPending = false;
         fp.injectedCount = 0;
     }
+}
+
+void flightPlanNavCancelGuided(void)
+{
+    dropPendingGuidedPlan();
+    fp.missionStartPending = false;
 }
 
 bool flightPlanNavIsGuided(void)
@@ -2622,8 +2632,29 @@ bool flightPlanNavStartMission(uint8_t index)
     leaveRescuePlan();
     if (fp.active) {
         restartMissionAt(index);
+    } else {
+        fp.missionStartPending = true;
     }
     return true;
+}
+
+bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
+{
+    const flightPlanConfig_t *config = flightPlanConfig();
+    const waypoint_t *altChange = NULL;
+    for (uint8_t i = index; i < config->waypointCount; i++) {
+        const waypoint_t *wp = &config->waypoints[i];
+        if (wp->type == WAYPOINT_TYPE_ALT_CHANGE) {
+            altChange = wp;
+        } else if (wp->type < WAYPOINT_TYPE_ALT_CHANGE) {
+            if (wp->type != WAYPOINT_TYPE_TAKEOFF) {
+                return false;
+            }
+            *altCm = altChange ? altChange->altitude : wp->altitude;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool flightPlanNavResumeMission(void)
@@ -2637,7 +2668,7 @@ bool flightPlanNavResumeMission(void)
 
 void flightPlanNavLeaveGuided(void)
 {
-    flightPlanNavCancelGuided();
+    dropPendingGuidedPlan();
     if (fp.active && fp.isGuidedPlan) {
         restartMissionAt((fp.missionIndex < flightPlanConfig()->waypointCount) ? fp.missionIndex : 0);
     }
@@ -2655,7 +2686,7 @@ bool flightPlanNavIsMissionPaused(void)
 
 bool flightPlanNavIsFlyingMission(void)
 {
-    return missionRunning();
+    return missionRunning() || fp.missionStartPending;
 }
 
 void flightPlanNavSetSpeedOverride(uint16_t speedCmS)
@@ -2676,7 +2707,11 @@ void flightPlanNavSetSpeedOverride(uint16_t speedCmS)
 bool flightPlanNavIsTakingOff(void)
 {
     if (!fp.active) {
-        return fp.guidedPending && fp.injected[0].type == WAYPOINT_TYPE_TAKEOFF;
+        if (fp.guidedPending) {
+            return fp.injected[0].type == WAYPOINT_TYPE_TAKEOFF;
+        }
+        int32_t takeoffAltCm;
+        return fp.missionStartPending && flightPlanNavMissionTakeoffAltitude(fp.missionIndex, &takeoffAltCm);
     }
     const waypoint_t *wp = currentWaypoint();
     return wp && wp->type == WAYPOINT_TYPE_TAKEOFF && (fp.state == FP_NAV_TARGETING || fp.state == FP_NAV_IDLE);
@@ -2689,6 +2724,7 @@ void flightPlanNavResetFlight(void)
     }
     resetMission();
     fp.speedOverrideCmS = 0;
+    fp.missionStartPending = false;
     flightPlanNavCancelGuided();
 }
 
@@ -2979,7 +3015,7 @@ uint16_t flightPlanNavGetEtaSeconds(void)
 
 bool flightPlanNavSetCurrentIndex(uint8_t index)
 {
-    if (index >= flightPlanConfig()->waypointCount) {
+    if (index >= flightPlanConfig()->waypointCount || fp.missionStartPending) {
         return false;
     }
     if (flightPlanNavIsGuided()) {

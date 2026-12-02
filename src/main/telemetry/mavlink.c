@@ -950,13 +950,14 @@ static uint8_t handleNavLand(const mavlinkCommand_t *cmd)
 #if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
 #define TAKEOFF_MIN_CLIMB_CM 100
 
-static uint8_t takeoffReadiness(void)
+static uint8_t takeoffReadiness(int32_t targetAltCm)
 {
     if (!ARMING_FLAG(ARMED) || !sensors(SENSOR_ACC) || !STATE(GPS_FIX) || !STATE(GPS_FIX_HOME) || !isAltitudeAvailable()
         || !posHoldReady()) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
-    if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotConfig()->hoverThrottle == 0) {
+    if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotConfig()->hoverThrottle == 0
+        || targetAltCm < gpsSol.llh.altCm + TAKEOFF_MIN_CLIMB_CM) {
         return MAV_RESULT_DENIED;
     }
     return MAV_RESULT_ACCEPTED;
@@ -978,12 +979,9 @@ static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
         hold.altitude = cmd->altCm;
         return flyGuided(&hold, 0.0f, cmd->senderSysid);
     }
-    const uint8_t ready = takeoffReadiness();
+    const uint8_t ready = takeoffReadiness(cmd->altCm);
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
-    }
-    if (cmd->altCm < gpsSol.llh.altCm + TAKEOFF_MIN_CLIMB_CM) {
-        return MAV_RESULT_DENIED;
     }
     waypoint_t plan[] = { guidedWaypoint(NULL, WAYPOINT_TYPE_TAKEOFF), guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD) };
     plan[0].altitude = cmd->altCm;
@@ -993,6 +991,20 @@ static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
         setThrottleRaised();
     }
     return result;
+}
+
+static uint8_t missionStartReadiness(uint8_t firstItem, bool *groundStart)
+{
+    int32_t takeoffAltCm;
+    *groundStart = !wasThrottleRaised() && flightPlanNavMissionTakeoffAltitude(firstItem, &takeoffAltCm);
+    return *groundStart ? takeoffReadiness(takeoffAltCm) : guidedReadiness();
+}
+#else
+static uint8_t missionStartReadiness(uint8_t firstItem, bool *groundStart)
+{
+    UNUSED(firstItem);
+    *groundStart = false;
+    return guidedReadiness();
 }
 #endif
 
@@ -1051,7 +1063,8 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     if (!cmdParamToUint32(firstItemF, UINT16_MAX, &firstItem)) {
         return MAV_RESULT_DENIED;
     }
-    const uint8_t ready = guidedReadiness();
+    bool groundStart;
+    const uint8_t ready = missionStartReadiness(firstItem, &groundStart);
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
@@ -1067,6 +1080,9 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     }
     rcModeClearExternalOverrides();
     rcModeSetExternalOverride(BOXAUTOPILOT, true);
+    if (groundStart) {
+        setThrottleRaised();
+    }
     return MAV_RESULT_ACCEPTED;
 }
 
