@@ -696,6 +696,12 @@ sensor_gyro_init_unittest_SRC := $(filter-out $(USER_DIR)/drivers/accgyro/accgyr
 sensor_gyro_init_unittest_DEFINES := \
 		GYRO_COUNT=2
 
+sitl_attitude_unittest_SRC := \
+		$(TEST_DIR)/sitl_attitude_unittest_c.c
+
+sitl_attitude_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
