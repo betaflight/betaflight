@@ -80,13 +80,15 @@
 
 #include "dyad.h"
 #include "udplink.h"
+#include "sitl_attitude.h"
 #include "sitl_gyro.h"
 #include "sitl_rate.h"
 
-// ENABLE_GAZEBO_BRIDGE is a boolean selector for the gyro yaw sign (passed to
-// sitlGyroBodyFromSim below). target.h defaults it to 1; configs set 0 for the
-// legacy bridges. Require it to be explicitly 0 or 1 so an accidental non-boolean
-// value (which would quietly read as "Gazebo") fails the build instead (see #15294).
+// ENABLE_GAZEBO_BRIDGE selects the Gazebo-specific packet handling below
+// (pressure derived from altitude, attitude quaternion conjugation). target.h
+// defaults it to 1; configs set 0 for the legacy bridges. Require it to be
+// explicitly 0 or 1 so an accidental non-boolean value (which would quietly read
+// as "Gazebo") fails the build instead.
 STATIC_ASSERT((ENABLE_GAZEBO_BRIDGE) == 0 || (ENABLE_GAZEBO_BRIDGE) == 1,
               ENABLE_GAZEBO_BRIDGE_must_be_0_or_1);
 
@@ -293,18 +295,18 @@ static void updateState(const fdm_packet* pkt)
     }
 
     int16_t x,y,z;
-    x = constrain(-pkt->imu_linear_acceleration_xyz[0] * ACC_SCALE, -32767, 32767);
-    y = constrain(-pkt->imu_linear_acceleration_xyz[1] * ACC_SCALE, -32767, 32767);
-    z = constrain(-pkt->imu_linear_acceleration_xyz[2] * ACC_SCALE, -32767, 32767);
+    // See sitlAccBodyFromSim() for the frame conversion.
+    double accX, accY, accZ;
+    sitlAccBodyFromSim(pkt->imu_linear_acceleration_xyz, ENABLE_GAZEBO_BRIDGE, &accX, &accY, &accZ);
+    x = constrain(accX * ACC_SCALE, -32767, 32767);
+    y = constrain(accY * ACC_SCALE, -32767, 32767);
+    z = constrain(accZ * ACC_SCALE, -32767, 32767);
     virtualAccSet(virtualAccDev, x, y, z);
 
-    // Map simulator IMU angular velocity onto Betaflight gyro axes. The yaw (Z)
-    // polarity is bridge-specific (see sitlGyroBodyFromSim() for the FRD/legacy
-    // rationale); ENABLE_GAZEBO_BRIDGE selects it. Keeping the mapping in one
-    // helper prevents the bridge split from being silently dropped by edits to
-    // this function, which is what caused regression #15294.
+    // Map simulator IMU angular velocity (FRD sensor frame) onto Betaflight gyro
+    // axes; see sitlGyroBodyFromSim() for the frame conversion.
     double gyroRoll, gyroPitch, gyroYaw;
-    sitlGyroBodyFromSim(pkt->imu_angular_velocity_rpy, ENABLE_GAZEBO_BRIDGE, &gyroRoll, &gyroPitch, &gyroYaw);
+    sitlGyroBodyFromSim(pkt->imu_angular_velocity_rpy, &gyroRoll, &gyroPitch, &gyroYaw);
     x = constrain(gyroRoll  * GYRO_SCALE * RAD2DEG, -32767, 32767);
     y = constrain(gyroPitch * GYRO_SCALE * RAD2DEG, -32767, 32767);
     z = constrain(gyroYaw   * GYRO_SCALE * RAD2DEG, -32767, 32767);
@@ -323,22 +325,15 @@ static void updateState(const fdm_packet* pkt)
     // Consumed by the direct-attitude path and by the virtual mag feed, which
     // must use the same rotation or mag fusion fights the fed attitude.
 #if ENABLE_GAZEBO_BRIDGE
-    // The Gazebo BetaflightPlugin sends the quaternion conjugated by Rx(π)
-    // (q_plugin = Rx(π) * M * Rx(π), with M the FLU-body to ENU-world
-    // attitude). Undo the conjugation (negate qy/qz), then rotate the world
-    // frame by Rz(π/2) (ENU -> NWU): q = Rz(π/2) * Rx(π) * q_plugin * Rx(π).
-    // FLU body equals Betaflight's internal NWU body, so the result is the
-    // proper body-to-world rotation - the Euler display and every rMat
-    // vector consumer (position estimator, mag fusion) agree at any heading.
-    const float pktQw = pkt->imu_orientation_quat[0];
-    const float pktQx = pkt->imu_orientation_quat[1];
-    const float pktQy = -pkt->imu_orientation_quat[2];
-    const float pktQz = -pkt->imu_orientation_quat[3];
-    static const float k = 0.70710678f; // cos(π/4) = sin(π/4) = √2/2
-    const float attQw = k * (pktQw - pktQz);
-    const float attQx = k * (pktQx - pktQy);
-    const float attQy = k * (pktQy + pktQx);
-    const float attQz = k * (pktQz + pktQw);
+    // See sitlGazeboAttitudeQuat() for the frame conversion. The Euler display
+    // and every rMat vector consumer (position estimator, mag fusion) then agree
+    // at any heading.
+    float att[4];
+    sitlGazeboAttitudeQuat(pkt->imu_orientation_quat, att);
+    const float attQw = att[0];
+    const float attQx = att[1];
+    const float attQy = att[2];
+    const float attQz = att[3];
 #else
     // Legacy bridges send the body-to-world quaternion directly
     const float attQw = pkt->imu_orientation_quat[0];
