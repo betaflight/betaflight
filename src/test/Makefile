@@ -1299,7 +1299,6 @@ TESTS_TARGET_SPECIFIC = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),
 TESTS = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),,$(test)))
 TESTS += $(addprefix accgyro_spi_lsm6dsv16x_unittest.,16x 32x 320x)
 TESTS += $(addprefix um32_uart_bidir_unittest.,nopulldown no_board_bias no_board_bias_nopulldown)
-TESTS_ALL = $(TESTS)
 
 # All Google Test headers.  Usually you shouldn't change this
 # definition.
@@ -1312,14 +1311,13 @@ include $(MAKE_SCRIPT_DIR)/build_verbosity.mk
 
 # House-keeping build targets.
 
-## test        : Build and run the non target specific Unit Tests (default goal)
-test: check-pg-ids $(TESTS:%=test_%)
+## test        : Build and run all Unit Tests, the PG ID check and the CH32 regression tests (default goal)
+test: check-pg-ids test-ch32 $(TESTS:%=test_%)
 
-## test-all : Build and run all Unit Tests
-test-all: $(TESTS_ALL:%=test_%)
-
-## test-representative : Build and run a representative subset of the Unit Tests (i.e. run every expanded test only for the first target)
-test-representative: $(TESTS_REPRESENTATIVE:%=test_%)
+## test-all    : Alias of 'test'
+## test-representative : Alias of 'test'
+.PHONY: test-all test-representative
+test-all test-representative: test
 
 ## junittest   : Build and run the Unit Tests, producing Junit XML result files."
 junittest: EXEC_OPTS = "--gtest_output=xml:$<_results.xml"
@@ -1499,15 +1497,7 @@ test_$1: $(OBJECT_DIR)/$1/$(basename $1)
 endef
 
 
-ifeq ($(MAKECMDGOALS),test-all)
-    $(eval $(foreach test,$(TESTS_ALL),$(call test-specific-stuff,$(test))))
-else
-    ifeq ($(MAKECMDGOALS),test-representative)
-        $(eval $(foreach test,$(TESTS_REPRESENTATIVE),$(call test-specific-stuff,$(test))))
-    else
-        $(eval $(foreach test,$(TESTS),$(call test-specific-stuff,$(test))))
-    endif
-endif
+$(eval $(foreach test,$(TESTS),$(call test-specific-stuff,$(test))))
 
-$(foreach test,$(TESTS_ALL),$(if $($(basename $(test))_SRC),,$(error \
+$(foreach test,$(TESTS),$(if $($(basename $(test))_SRC),,$(error \
 	Test 'unit/$(basename $(test)).cc' has no '$(basename $(test))_SRC' variable defined)))
