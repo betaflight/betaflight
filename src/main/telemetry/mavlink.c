@@ -994,6 +994,19 @@ static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
     }
     return result;
 }
+
+static uint8_t missionStartReadiness(uint8_t firstItem, bool *groundStart)
+{
+    *groundStart = !wasThrottleRaised() && flightPlanNavMissionTakesOffAt(firstItem);
+    return *groundStart ? takeoffReadiness() : guidedReadiness();
+}
+#else
+static uint8_t missionStartReadiness(uint8_t firstItem, bool *groundStart)
+{
+    UNUSED(firstItem);
+    *groundStart = false;
+    return guidedReadiness();
+}
 #endif
 
 static uint8_t handleReposition(const mavlinkCommand_t *cmd)
@@ -1036,7 +1049,8 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     if (!cmdParamToUint32(firstItemF, UINT8_MAX, &firstItem)) {
         return MAV_RESULT_DENIED;
     }
-    const uint8_t ready = guidedReadiness();
+    bool groundStart;
+    const uint8_t ready = missionStartReadiness(firstItem, &groundStart);
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
@@ -1051,6 +1065,9 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     }
     rcModeClearExternalOverrides();
     rcModeSetExternalOverride(BOXAUTOPILOT, true);
+    if (groundStart) {
+        setThrottleRaised();
+    }
     return MAV_RESULT_ACCEPTED;
 }
 

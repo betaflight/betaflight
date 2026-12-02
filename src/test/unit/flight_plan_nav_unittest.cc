@@ -1551,6 +1551,18 @@ TEST_F(FlightPlanNavTest, StartMissionRestartsAtIndexFromGuided)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 70.0f, 0.1f);
 }
 
+TEST_F(FlightPlanNavTest, MissionTakesOffAtLooksPastModifiersToTheNextPositionalWaypoint)
+{
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE);
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(30, 40, 16000, WAYPOINT_TYPE_FLYOVER);
+
+    EXPECT_TRUE(flightPlanNavMissionTakesOffAt(0));
+    EXPECT_TRUE(flightPlanNavMissionTakesOffAt(1));
+    EXPECT_FALSE(flightPlanNavMissionTakesOffAt(2));
+    EXPECT_FALSE(flightPlanNavMissionTakesOffAt(3));
+}
+
 TEST_F(FlightPlanNavTest, StartMissionWhileIdleChoosesFirstLeg)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
@@ -1635,6 +1647,43 @@ TEST_F(FlightPlanNavTest, TakingOffUntilTheTakeoffWaypointIsReached)
     triggerReached();
     EXPECT_FALSE(flightPlanNavIsTakingOff());
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+}
+
+TEST_F(FlightPlanNavTest, AMissionStartedWhileIdleIsTakingOffUntilItsTakeoffIsReached)
+{
+    addWaypoint(0, 0, 12000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(10, 20, 12000, WAYPOINT_TYPE_FLYOVER);
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    EXPECT_TRUE(flightPlanNavIsTakingOff());
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavIsTakingOff());
+
+    triggerReached();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+}
+
+TEST_F(FlightPlanNavTest, AMissionStartedWhileIdleWithoutATakeoffIsNotTakingOff)
+{
+    addWaypoint(10, 20, 12000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(0, 0, 12000, WAYPOINT_TYPE_TAKEOFF);
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+}
+
+TEST_F(FlightPlanNavTest, AGuidedPlanOrADisarmDropsAPendingMissionStart)
+{
+    addWaypoint(0, 0, 12000, WAYPOINT_TYPE_TAKEOFF);
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    const waypoint_t hold = makeWaypoint(0, 0, 12000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    flightPlanNavCancelGuided();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    flightPlanNavResetFlight();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
 }
 
 TEST_F(FlightPlanNavTest, TakingOffWhileWaitingForTheGpsOrigin)

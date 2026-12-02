@@ -127,6 +127,8 @@ static inline bool flightPlanNavIsTakingOff(void) { return false; }
 // mission that a guided plan took over. Both re-dispatch while active.
 // StartMission drops a staged or flying rescue.
 bool flightPlanNavStartMission(uint8_t index);
+// True when the first positional waypoint of the stored mission at or after index is TAKEOFF.
+bool flightPlanNavMissionTakesOffAt(uint8_t index);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);
 bool flightPlanNavIsMissionPaused(void);
