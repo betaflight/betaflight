@@ -1387,6 +1387,26 @@ TEST_F(FlightPlanNavTest, FlyingMissionOnlyWhileTheStoredMissionIsFlown)
     EXPECT_FALSE(flightPlanNavIsFlyingMission());
 }
 
+TEST_F(FlightPlanNavTest, AMissionStartWaitingToEngageHoldsTheMissionAndItsCursor)
+{
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_FALSE(flightPlanNavSetCurrentIndex(1));
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 0);
+
+    flightPlanNavEngage();
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+
+    flightPlanNavDisengage();
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    flightPlanNavCancelGuided();
+    EXPECT_FALSE(flightPlanNavIsFlyingMission());
+    EXPECT_TRUE(flightPlanNavSetCurrentIndex(1));
+}
+
 TEST_F(FlightPlanNavTest, PausedMissionClearedInGuidedDoesNotResume)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
@@ -1551,6 +1571,37 @@ TEST_F(FlightPlanNavTest, StartMissionRestartsAtIndexFromGuided)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 70.0f, 0.1f);
 }
 
+TEST_F(FlightPlanNavTest, MissionTakeoffAltitudeLooksPastModifiersToTheNextPositionalWaypoint)
+{
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE);
+    addWaypoint(0, 0, 18000, WAYPOINT_TYPE_ALT_CHANGE);
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(30, 40, 16000, WAYPOINT_TYPE_FLYOVER);
+
+    int32_t altCm = 0;
+    EXPECT_TRUE(flightPlanNavMissionTakeoffAltitude(0, &altCm));
+    EXPECT_EQ(altCm, 18000);
+    EXPECT_TRUE(flightPlanNavMissionTakeoffAltitude(2, &altCm));
+    EXPECT_EQ(altCm, 15000);
+    EXPECT_FALSE(flightPlanNavMissionTakeoffAltitude(3, &altCm));
+    EXPECT_FALSE(flightPlanNavMissionTakeoffAltitude(4, &altCm));
+}
+
+TEST_F(FlightPlanNavTest, CancellingGuidedDropsAPendingMissionStartButKeepsItsIndex)
+{
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE);
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(30, 40, 16000, WAYPOINT_TYPE_FLYOVER);
+
+    ASSERT_TRUE(flightPlanNavStartMission(1));
+    flightPlanNavLeaveGuided();
+    EXPECT_TRUE(flightPlanNavIsTakingOff());
+
+    flightPlanNavCancelGuided();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 1);
+}
+
 TEST_F(FlightPlanNavTest, StartMissionWhileIdleChoosesFirstLeg)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
@@ -1635,6 +1686,43 @@ TEST_F(FlightPlanNavTest, TakingOffUntilTheTakeoffWaypointIsReached)
     triggerReached();
     EXPECT_FALSE(flightPlanNavIsTakingOff());
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+}
+
+TEST_F(FlightPlanNavTest, AMissionStartedWhileIdleIsTakingOffUntilItsTakeoffIsReached)
+{
+    addWaypoint(0, 0, 12000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(10, 20, 12000, WAYPOINT_TYPE_FLYOVER);
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    EXPECT_TRUE(flightPlanNavIsTakingOff());
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavIsTakingOff());
+
+    triggerReached();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+}
+
+TEST_F(FlightPlanNavTest, AMissionStartedWhileIdleWithoutATakeoffIsNotTakingOff)
+{
+    addWaypoint(10, 20, 12000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(0, 0, 12000, WAYPOINT_TYPE_TAKEOFF);
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+}
+
+TEST_F(FlightPlanNavTest, AGuidedPlanOrADisarmDropsAPendingMissionStart)
+{
+    addWaypoint(0, 0, 12000, WAYPOINT_TYPE_TAKEOFF);
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    const waypoint_t hold = makeWaypoint(0, 0, 12000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    flightPlanNavCancelGuided();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    flightPlanNavResetFlight();
+    EXPECT_FALSE(flightPlanNavIsTakingOff());
 }
 
 TEST_F(FlightPlanNavTest, TakingOffWhileWaitingForTheGpsOrigin)
