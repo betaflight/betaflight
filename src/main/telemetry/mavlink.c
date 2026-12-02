@@ -1063,16 +1063,20 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     if (!cmdParamToUint32(firstItemF, UINT16_MAX, &firstItem)) {
         return MAV_RESULT_DENIED;
     }
+    // Map the item seq first: the takeoff check and the start use the same waypoint.
+    uint8_t firstIndex;
+    if (!missionItemToWaypointIndex(firstItem, &firstIndex)) {
+        return MAV_RESULT_DENIED;
+    }
     bool groundStart;
-    const uint8_t ready = missionStartReadiness(firstItem, &groundStart);
+    const uint8_t ready = missionStartReadiness(firstIndex, &groundStart);
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
     if (!gcsMayTakeOver(senderSysid)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
-    uint8_t firstIndex;
-    if (!missionItemToWaypointIndex(firstItem, &firstIndex) || !flightPlanNavStartMission(firstIndex)) {
+    if (!flightPlanNavStartMission(firstIndex)) {
         return MAV_RESULT_DENIED;
     }
     if (failsafeIsActive()) {
