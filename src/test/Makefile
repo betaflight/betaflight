@@ -1312,11 +1312,11 @@ include $(MAKE_SCRIPT_DIR)/build_verbosity.mk
 
 # House-keeping build targets.
 
-## test        : Build and run the non target specific Unit Tests (default goal)
-test: check-pg-ids $(TESTS:%=test_%)
+## test        : Build and run the Unit Tests, the PG id check and the CH32 regression tests (default goal)
+test: check-pg-ids test-ch32 $(TESTS:%=test_%)
 
-## test-all : Build and run all Unit Tests
-test-all: $(TESTS_ALL:%=test_%)
+## test-all : Same as test
+test-all: test
 
 ## test-representative : Build and run a representative subset of the Unit Tests (i.e. run every expanded test only for the first target)
 test-representative: $(TESTS_REPRESENTATIVE:%=test_%)
