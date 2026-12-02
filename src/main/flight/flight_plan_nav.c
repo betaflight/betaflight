@@ -2573,12 +2573,18 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
     return true;
 }
 
-void flightPlanNavCancelGuided(void)
+static void dropPendingGuidedPlan(void)
 {
     if (fp.guidedPending) {
         fp.guidedPending = false;
         fp.injectedCount = 0;
     }
+}
+
+void flightPlanNavCancelGuided(void)
+{
+    dropPendingGuidedPlan();
+    fp.missionStartPending = false;
 }
 
 bool flightPlanNavIsGuided(void)
@@ -2632,12 +2638,20 @@ bool flightPlanNavStartMission(uint8_t index)
     return true;
 }
 
-bool flightPlanNavMissionTakesOffAt(uint8_t index)
+bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
 {
     const flightPlanConfig_t *config = flightPlanConfig();
+    const waypoint_t *altChange = NULL;
     for (uint8_t i = index; i < config->waypointCount; i++) {
-        if (config->waypoints[i].type < WAYPOINT_TYPE_ALT_CHANGE) {
-            return config->waypoints[i].type == WAYPOINT_TYPE_TAKEOFF;
+        const waypoint_t *wp = &config->waypoints[i];
+        if (wp->type == WAYPOINT_TYPE_ALT_CHANGE) {
+            altChange = wp;
+        } else if (wp->type < WAYPOINT_TYPE_ALT_CHANGE) {
+            if (wp->type != WAYPOINT_TYPE_TAKEOFF) {
+                return false;
+            }
+            *altCm = altChange ? altChange->altitude : wp->altitude;
+            return true;
         }
     }
     return false;
@@ -2654,7 +2668,7 @@ bool flightPlanNavResumeMission(void)
 
 void flightPlanNavLeaveGuided(void)
 {
-    flightPlanNavCancelGuided();
+    dropPendingGuidedPlan();
     if (fp.active && fp.isGuidedPlan) {
         restartMissionAt((fp.missionIndex < flightPlanConfig()->waypointCount) ? fp.missionIndex : 0);
     }
@@ -2696,7 +2710,8 @@ bool flightPlanNavIsTakingOff(void)
         if (fp.guidedPending) {
             return fp.injected[0].type == WAYPOINT_TYPE_TAKEOFF;
         }
-        return fp.missionStartPending && flightPlanNavMissionTakesOffAt(fp.missionIndex);
+        int32_t takeoffAltCm;
+        return fp.missionStartPending && flightPlanNavMissionTakeoffAltitude(fp.missionIndex, &takeoffAltCm);
     }
     const waypoint_t *wp = currentWaypoint();
     return wp && wp->type == WAYPOINT_TYPE_TAKEOFF && (fp.state == FP_NAV_TARGETING || fp.state == FP_NAV_IDLE);

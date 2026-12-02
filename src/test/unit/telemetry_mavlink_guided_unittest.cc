@@ -71,7 +71,12 @@ extern "C" {
         return startResult;
     }
     static bool missionTakesOff;
-    bool flightPlanNavMissionTakesOffAt(uint8_t) { return missionTakesOff; }
+    static int32_t missionTakeoffAltCm;
+    bool flightPlanNavMissionTakeoffAltitude(uint8_t, int32_t *altCm)
+    {
+        *altCm = missionTakeoffAltCm;
+        return missionTakesOff;
+    }
     void flightPlanNavSetSpeedOverride(uint16_t speedCmS) { speedOverrideCmS = speedCmS; }
     uint16_t flightPlanNavGuidedOrbitPeriodDs(uint16_t, float) { return 200; }
     bool isAltitudeAvailable(void) { return altitudeAvailable; }
@@ -118,6 +123,7 @@ protected:
         startIndex = -1;
         startResult = true;
         missionTakesOff = false;
+        missionTakeoffAltCm = HERE_ALT_CM + 1000;
         speedOverrideCmS = -1;
         altitudeAvailable = true;
         altitudeControl = true;
@@ -364,6 +370,18 @@ TEST_F(MavlinkGuidedTest, AGroundMissionStartNeedsTheTakeoffChecks)
 
     EXPECT_EQ(startIndex, -1);
     EXPECT_EQ(overrideMask, 0u);
+    EXPECT_FALSE(throttleRaised);
+}
+
+TEST_F(MavlinkGuidedTest, AGroundMissionStartNeedsATakeoffThatClimbs)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+    missionTakeoffAltCm = HERE_ALT_CM + 50;
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
     EXPECT_FALSE(throttleRaised);
 }
 

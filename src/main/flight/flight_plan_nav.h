@@ -128,7 +128,8 @@ static inline bool flightPlanNavIsTakingOff(void) { return false; }
 // StartMission drops a staged or flying rescue.
 bool flightPlanNavStartMission(uint8_t index);
 // True when the first positional waypoint of the stored mission at or after index is TAKEOFF.
-bool flightPlanNavMissionTakesOffAt(uint8_t index);
+// altCm gets the altitude it climbs to, after any ALT_CHANGE before it.
+bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);
 bool flightPlanNavIsMissionPaused(void);
