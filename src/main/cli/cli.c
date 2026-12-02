@@ -3572,10 +3572,11 @@ RAM_CODE static void cliVtx(const char *cmdName, char *cmdline)
 
 #ifdef USE_VTX_TABLE
 
-static char *formatVtxTableBandFrequency(const bool isFactory, const uint16_t *frequency, int channels)
+STATIC_UNIT_TESTED char *formatVtxTableBandFrequency(const bool isFactory, const uint16_t *frequency, int channels)
 {
-    static char freqbuf[5 * VTX_TABLE_MAX_CHANNELS + 8 + 1];
-    char freqtmp[5 + 1];
+    // A uint16_t frequency needs five digits, a leading space and a terminator.
+    static char freqbuf[6 * VTX_TABLE_MAX_CHANNELS + 8 + 1];
+    char freqtmp[6 + 1];
     freqbuf[0] = 0;
     strcat(freqbuf, isFactory ? " FACTORY" : " CUSTOM ");
     for (int channel = 0; channel < channels; channel++) {
@@ -3613,11 +3614,11 @@ static const char *printVtxTableBand(dumpFlags_t dumpMask, int band, const vtxTa
     return headingStr;
 }
 
-static char *formatVtxTablePowerValues(const uint16_t *levels, int count)
+STATIC_UNIT_TESTED char *formatVtxTablePowerValues(const uint16_t *levels, int count)
 {
-    // (max 4 digit + 1 space) per level
-    static char pwrbuf[5 * VTX_TABLE_MAX_POWER_LEVELS + 1];
-    char pwrtmp[5 + 1];
+    // (max 5 digits + 1 space) per uint16_t level
+    static char pwrbuf[6 * VTX_TABLE_MAX_POWER_LEVELS + 1];
+    char pwrtmp[6 + 1];
     pwrbuf[0] = 0;
     for (int pwrindex = 0; pwrindex < count; pwrindex++) {
         tfp_sprintf(pwrtmp, " %d", levels[pwrindex]);

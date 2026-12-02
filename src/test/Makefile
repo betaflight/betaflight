@@ -281,6 +281,8 @@ blackbox_encoding_unittest_SRC :=  \
 
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
+		$(USER_DIR)/drivers/vtx_table.c \
+		$(USER_DIR)/pg/vtx_table.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/streambuf.c \
@@ -297,6 +299,7 @@ cli_unittest_SRC := \
 
 cli_unittest_DEFINES := \
 		USE_OSD= \
+		USE_VTX_TABLE= \
 		USE_CLI= \
 		USE_MSP_CLI_COMMAND= \
 		SystemCoreClock=1000000
