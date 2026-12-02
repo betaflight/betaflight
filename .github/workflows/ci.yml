@@ -90,6 +90,9 @@ jobs:
       - name: Run CH32 regression tests
         run: make -C src/test test-ch32
 
+      - name: Build SITL with the OSD
+        run: make EXTRA_FLAGS=-Werror OPTIONS=ENABLE_SITL_OSD=1 SITL
+
   result:
     name: Complete
     needs: [sdk-pipeline, test]

@@ -402,6 +402,10 @@ static timeDelta_t taskNextStateTime;
 
 FAST_CODE void schedulerSetNextStateTime(timeDelta_t nextStateTime)
 {
+    // As for the measured times: one OS stall must not starve a state machine task
+    if ((TASK_EXEC_TIME_CLAMP_US != 0) && (nextStateTime > TASK_EXEC_TIME_CLAMP_US)) {
+        nextStateTime = TASK_EXEC_TIME_CLAMP_US;
+    }
     taskNextStateTime = nextStateTime;
 }
 
