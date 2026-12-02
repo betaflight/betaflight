@@ -139,9 +139,8 @@ const char * const lookupTableMagHardware[MAG_HARDWARE_COUNT] = {
     [MAG_IST8310] = "IST8310",
     [MAG_MMC560X] = "MMC560X",
     [MAG_QMC5883P] = "QMC5883P",
-#if ENABLE_DRONECAN
+    // always listed: the Configurator takes a name's position in the list as its value
     [MAG_DRONECAN] = "DRONECAN",
-#endif
     [MAG_BMM350] = "BMM350",
     [MAG_AK9916] = "AK9916",
 };
