@@ -2686,7 +2686,7 @@ bool flightPlanNavIsMissionPaused(void)
 
 bool flightPlanNavIsFlyingMission(void)
 {
-    return missionRunning();
+    return missionRunning() || fp.missionStartPending;
 }
 
 void flightPlanNavSetSpeedOverride(uint16_t speedCmS)
@@ -3015,7 +3015,7 @@ uint16_t flightPlanNavGetEtaSeconds(void)
 
 bool flightPlanNavSetCurrentIndex(uint8_t index)
 {
-    if (index >= flightPlanConfig()->waypointCount) {
+    if (index >= flightPlanConfig()->waypointCount || fp.missionStartPending) {
         return false;
     }
     if (flightPlanNavIsGuided()) {

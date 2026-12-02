@@ -1387,6 +1387,26 @@ TEST_F(FlightPlanNavTest, FlyingMissionOnlyWhileTheStoredMissionIsFlown)
     EXPECT_FALSE(flightPlanNavIsFlyingMission());
 }
 
+TEST_F(FlightPlanNavTest, AMissionStartWaitingToEngageHoldsTheMissionAndItsCursor)
+{
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_TAKEOFF);
+    addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_FALSE(flightPlanNavSetCurrentIndex(1));
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 0);
+
+    flightPlanNavEngage();
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+
+    flightPlanNavDisengage();
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    flightPlanNavCancelGuided();
+    EXPECT_FALSE(flightPlanNavIsFlyingMission());
+    EXPECT_TRUE(flightPlanNavSetCurrentIndex(1));
+}
+
 TEST_F(FlightPlanNavTest, PausedMissionClearedInGuidedDoesNotResume)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);

@@ -133,6 +133,7 @@ bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);
 bool flightPlanNavIsMissionPaused(void);
+// True while the stored mission is flown or a mission start waits to engage.
 bool flightPlanNavIsFlyingMission(void);
 
 // Cruise speed for every non-rescue leg (0 = each leg's own speed), capped to
