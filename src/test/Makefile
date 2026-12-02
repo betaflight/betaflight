@@ -721,6 +721,12 @@ settings_value_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/pg/pg.c
 
+sitl_attitude_unittest_SRC := \
+		$(TEST_DIR)/sitl_attitude_unittest_c.c
+
+sitl_attitude_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
