@@ -305,6 +305,22 @@ TEST_F(MavlinkGuidedTest, RepositionWithoutAPositionHoldsHere)
     expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM);
 }
 
+TEST_F(MavlinkGuidedTest, AZeroPositionMeansHere)
+{
+    EXPECT_EQ(command(MAV_CMD_NAV_LAND, 0, 0, 0, 0, 0, 0, 0), MAV_RESULT_ACCEPTED);
+    expectGuided(WAYPOINT_TYPE_LAND, HERE_LAT, HERE_LON, HERE_ALT_CM);
+
+    guidedPlan.clear();
+    sent.clear();
+    commandInt(MAV_CMD_DO_REPOSITION, -1, 0, 0, NAN, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM);
+
+    guidedPlan.clear();
+    EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, -1, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, 0.0001f, 0, 60.0f), MAV_RESULT_ACCEPTED);
+    expectGuided(WAYPOINT_TYPE_HOLD, 1000, 0, 6000);
+}
+
 TEST_F(MavlinkGuidedTest, PauseHoldsHereAndContinueResumesTheMission)
 {
     EXPECT_EQ(command(MAV_CMD_DO_PAUSE_CONTINUE, 0), MAV_RESULT_ACCEPTED);
