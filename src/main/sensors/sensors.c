@@ -180,9 +180,8 @@ const char * const lookupTablePitotHardware[PITOT_HARDWARE_COUNT] = {
     [PITOT_DEFAULT] = "AUTO",
     [PITOT_NONE] = "NONE",
     [PITOT_MS4525] = "MS4525",
-#if ENABLE_DRONECAN
+    // always listed: the Configurator takes a name's position in the list as its value
     [PITOT_DRONECAN] = "DRONECAN",
-#endif
 #if ENABLE_VIRTUAL_PITOT
     [PITOT_VIRTUAL] = "VIRTUAL",
 #endif
