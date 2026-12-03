@@ -287,12 +287,19 @@ protected:
     // The decoders skip the samples they expect ahead of the frame, from the
     // margins of the frames seen before the last margin check. A line with no
     // edge takes one sample off the skip, so this takes it back to zero.
+    // A line with no edge does not run the margin check, so one that is due
+    // (at time zero, when the test runs alone) would set the skip from the
+    // next frame. A frame with a margin of one runs any due check and leaves
+    // the skip at zero.
     void clearPreambleSkip(void)
     {
         memset(buffer, 0xff, sizeof(buffer));
         for (int i = 0; i < 256; i++) {
             decode(0);
         }
+        memset(buffer, 0, sizeof(buffer));
+        writeFrame(buffer, sampleCount, 0, telemetryWord(0), 1, false);
+        EXPECT_EQ(0u, decode(0));
     }
 
     // Time only moves forward, as micros() does
