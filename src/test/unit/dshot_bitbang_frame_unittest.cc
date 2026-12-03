@@ -254,3 +254,53 @@ TEST(DshotBitbangFrameUnittest, TimedOutCaptureAndStalledFrameAreBothSettled)
     EXPECT_FALSE(idle.telemetryAborted);
     EXPECT_FALSE(idle.reinitRequired);
 }
+
+// What bbCheckLastFrame() does to a port in output direction: a frame whose
+// completion did not come within the limit is given up.
+static void checkLastFrame(bbFrameState_t *frame, timeUs_t nowUs, timeUs_t sentUs, timeDelta_t timeoutUs)
+{
+    if (bbOutputFrameStalled(frame->outputPending, nowUs, sentUs, timeoutUs)) {
+        bbGiveUpFrame(frame);
+    }
+}
+
+TEST(DshotBitbangFrameUnittest, GivenUpFrameIsNotDecodedAgain)
+{
+    bbFrameState_t port = stalledOutput();
+
+    bbGiveUpFrame(&port);
+
+    EXPECT_FALSE(port.outputPending);
+    EXPECT_TRUE(port.reinitRequired);
+    // Its buffer holds the capture before it, already decoded
+    EXPECT_TRUE(port.telemetryAborted);
+}
+
+TEST(DshotBitbangFrameUnittest, StalledPortGivenUpDuringADeferralIsNotDecodedAgain)
+{
+    // Port A captures a late reply; port B's frame never completes
+    bbFrameState_t a = stalledOutput();
+    bbFrameState_t b = stalledOutput();
+    bbFrameState_t *frames[] = { &a, &b };
+    const timeDelta_t timeoutUs = bbOutputFrameTimeoutUs(frameSlots, slotRateHz(600));
+    const timeUs_t sentUs = 10000;
+    const uint32_t completionCycles = 5000000;
+
+    ASSERT_TRUE(isrOutputComplete(&a, completionCycles));
+
+    // A's young capture defers the update
+    ASSERT_TRUE(bbSettleStalledPorts(frames, 2, completionCycles + 216, captureTimeoutCycles));
+
+    // bbUpdateComplete() still runs bbCheckLastFrame(), which gives up B
+    checkLastFrame(&b, sentUs + 110, sentUs, timeoutUs);
+    EXPECT_FALSE(b.outputPending);
+    EXPECT_TRUE(b.reinitRequired);
+
+    // A's capture completes, so the line is free and the next update goes out
+    bbCaptureCompleted(&a);
+    EXPECT_FALSE(a.telemetryPending || a.outputPending || b.telemetryPending || b.outputPending);
+
+    // It decodes A's capture but not B's old one
+    EXPECT_FALSE(a.telemetryAborted);
+    EXPECT_TRUE(b.telemetryAborted);
+}

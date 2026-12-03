@@ -99,6 +99,17 @@ static inline void bbCaptureCompleted(bbFrameState_t *frame)
     frame->telemetryPending = false;
 }
 
+// Give up an output frame whose completion did not come in time, with the ISR
+// held off. Its completion, if it comes, then starts no capture, and the next
+// frame reloads the stream. Its input buffer holds the capture before it,
+// already decoded, so it is marked aborted and not decoded again.
+static inline void bbGiveUpFrame(bbFrameState_t *frame)
+{
+    frame->outputPending = false;
+    frame->reinitRequired = true;
+    frame->telemetryAborted = true;
+}
+
 // bbDeferFrame(), when the line is still busy after the frame plus the capture
 // backstop, with the ISR held off. Returns true to defer the update: a capture
 // younger than its window may be receiving the ESC's reply, and stopping it
@@ -119,9 +130,7 @@ static inline bool bbSettleStalledPorts(bbFrameState_t *const frames[], int coun
     for (int i = 0; i < count; i++) {
         bbFrameState_t *frame = frames[i];
         if (frame->outputPending) {
-            frame->outputPending = false;
-            frame->reinitRequired = true;
-            frame->telemetryAborted = true;
+            bbGiveUpFrame(frame);
         }
         if (frame->telemetryPending) {
             frame->telemetryAborted = true;

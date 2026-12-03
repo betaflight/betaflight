@@ -651,7 +651,9 @@ static bool bbDecodeTelemetry(void)
 #endif
         for (int motorIndex = 0; motorIndex < MAX_SUPPORTED_MOTORS && motorIndex < dshotMotorCount; motorIndex++) {
             if (bbMotors[motorIndex].bbPort->telemetryAborted) {
-                // Aborted reception; already counted in debug[2] by bbUpdateComplete().
+                // Aborted reception, or a frame given up as stalled, whose buffer
+                // holds a partial or already decoded capture; counted in debug[2]
+                // by bbCheckLastFrame().
                 // Don't bump debug[1] (missing-edge) - an abort is not a missing edge.
                 continue;
             }
@@ -762,8 +764,7 @@ static NOINLINE void bbCheckLastFrame(void)
             ATOMIC_BLOCK(NVIC_PRIO_MAX) {
                 if (bbPort->direction == DSHOT_BITBANG_DIRECTION_OUTPUT
                     && bbOutputFrameStalled(bbPort->outputPending, nowUs, lastSendUs, bbOutputTimeoutUs)) {
-                    bbPort->outputPending = false;
-                    bbPort->reinitRequired = true;
+                    bbGiveUpFrame(&bbPort->frame);
                 }
             }
         }
