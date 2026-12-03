@@ -350,8 +350,9 @@ FAST_CODE void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
             bbDMA_Cmd(bbPort, DISABLE);
         } else {
             if (!bbPort->outputPending) {
-                // Raised by bbUpdateComplete() stopping a stalled frame: nothing
-                // went out, so there is no reply to capture.
+                // A frame given up as stalled, by bbDeferFrame() or
+                // bbCheckLastFrame(), completing late or stopped by
+                // bbUpdateComplete(): there is no reply to capture.
                 dbgPinLo(0);
                 return;
             }
@@ -577,13 +578,26 @@ static NOINLINE bool bbDeferFrame(void)
     }
 
     // Still busy after the frame plus the capture backstop: the stream has
-    // stalled. Leave it for bbUpdateComplete() to recover, and mark timed out
-    // captures so they are not decoded; bbCheckLastFrame() counts them in
-    // debug[2]. The buffers may hold a partial frame, so skip them rather than
-    // decode a bad-but-valid GCR frame.
-    for (int i = 0; i < usedMotorPorts; i++) {
-        if (bbPorts[i].telemetryPending) {
-            bbPorts[i].telemetryAborted = true;
+    // stalled. Settle every port now, with the ISR held off, so that no capture
+    // starts after this decision. A capture still pending is marked aborted. An
+    // output frame whose completion has not come is long past
+    // bbOutputTimeoutUs, so give it up as bbCheckLastFrame() would: a
+    // completion that arrives later then starts no capture, and
+    // bbUpdateComplete() reloads the stream. bbCheckLastFrame() counts both in
+    // debug[2]. The input buffers hold a partial capture, or one already
+    // decoded, so both are marked aborted rather than decode a bad-but-valid
+    // GCR frame.
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        for (int i = 0; i < usedMotorPorts; i++) {
+            bbPort_t *bbPort = &bbPorts[i];
+            if (bbPort->outputPending) {
+                bbPort->outputPending = false;
+                bbPort->reinitRequired = true;
+                bbPort->telemetryAborted = true;
+            }
+            if (bbPort->telemetryPending) {
+                bbPort->telemetryAborted = true;
+            }
         }
     }
 #endif
