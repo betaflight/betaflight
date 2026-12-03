@@ -166,6 +166,7 @@ TEST_F(FpvCamAngleTest, FactorsRecomputeWhenAngleChanges)
 class RcSmoothingTest : public ::testing::Test {
 protected:
     static const int PID_LOOPS_PER_PACKET = 50;
+    static const int PID_LOOPS_TO_SETTLE_AT_MIN_CUTOFF = 400;
     static constexpr float AUTO_FACTOR = 1.5f / (1.0f + 30 / 10.0f);
 
     static timeUs_t nowUs;
@@ -212,6 +213,9 @@ timeUs_t RcSmoothingTest::nowUs = 0;
 TEST_F(RcSmoothingTest, ThrottlePassesBeforeRateLock)
 {
     receivePacket(6667);
+    for (int i = 0; i < PID_LOOPS_TO_SETTLE_AT_MIN_CUTOFF; i++) {
+        processRcCommand();
+    }
 
     EXPECT_GT(getRcSmoothingData()->setpointCutoffFrequency, 0.0f);
     EXPECT_GT(rcCommand[THROTTLE], 0.5f);
