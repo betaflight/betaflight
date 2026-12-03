@@ -911,7 +911,7 @@ static uint8_t handleSetHome(const mavlinkCommand_t *cmd)
     if (cmd->positionResult != MAV_RESULT_ACCEPTED) {
         return cmd->positionResult;
     }
-    if (!cmd->hasLatLon || !cmd->hasAlt || (cmd->lat1e7 == 0 && cmd->lon1e7 == 0)) {
+    if (!cmd->hasLatLon || !cmd->hasAlt) {
         return MAV_RESULT_DENIED;
     }
     GPS_home_llh.lat = cmd->lat1e7;
@@ -1217,6 +1217,10 @@ static void decodeCommandAlt(mavlinkCommand_t *cmd, uint8_t frame, float altM)
 
 static void setCommandLatLon(mavlinkCommand_t *cmd, int32_t lat1e7, int32_t lon1e7)
 {
+    // Clients that leave the position fields at zero mean no position, not 0,0
+    if (lat1e7 == 0 && lon1e7 == 0) {
+        return;
+    }
     if (lat1e7 < -900000000 || lat1e7 > 900000000 || lon1e7 < -1800000000 || lon1e7 > 1800000000) {
         cmd->positionResult = MAV_RESULT_DENIED;
         return;

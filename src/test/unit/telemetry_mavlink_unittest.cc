@@ -1241,6 +1241,14 @@ TEST_F(MavlinkTelemetryTest, SetHomeRejectsMissingCoordinates)
     commandLong(MAV_CMD_DO_SET_HOME, 0, 0, 0, 0, NAN, NAN, NAN);
     EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
     EXPECT_FALSE(STATE(GPS_FIX_HOME));
+
+    sent.clear();
+    commandLong(MAV_CMD_DO_SET_HOME, 0, 0, 0, 0, 0, 0, 120.5f);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
+    sent.clear();
+    commandInt(MAV_CMD_DO_SET_HOME, 0, 0, 0, 120.5f);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
+    EXPECT_FALSE(STATE(GPS_FIX_HOME));
 }
 
 TEST_F(MavlinkTelemetryTest, SetHomeRejectsRelativeFrameSoResendsCannotShiftHome)
