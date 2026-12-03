@@ -98,6 +98,15 @@ extern "C" {
 #define HERE_LON 1512500001
 #define HERE_ALT_CM 4250
 
+static void resetFlightPlanMocks(void)
+{
+    navActive = false;
+    navState = FP_NAV_IDLE;
+    navGuided = false;
+    navTakingOff = false;
+    navGuidedLanding = false;
+}
+
 static int32_t deg1e7(float deg)
 {
     return lround((double)deg * 1e7);
@@ -108,11 +117,6 @@ protected:
     void SetUp() override
     {
         MavlinkTelemetryTest::SetUp();
-        navActive = false;
-        navState = FP_NAV_IDLE;
-        navGuided = false;
-        navTakingOff = false;
-        navGuidedLanding = false;
         guidedPlan.clear();
         guidedRadiusM = NAN;
         guidedAccepted = true;
@@ -179,7 +183,7 @@ TEST_F(MavlinkGuidedTest, GuidedModeHoldsWhereTheCraftIs)
 {
     setMode(MODE_GUIDED);
     EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
-    expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM);
+    ASSERT_NO_FATAL_FAILURE(expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM));
     EXPECT_EQ(guidedPlan[0].duration, UINT16_MAX);
     EXPECT_EQ(guidedPlan[0].pattern, WAYPOINT_PATTERN_NONE);
 }
@@ -303,6 +307,25 @@ TEST_F(MavlinkGuidedTest, RepositionWithoutAPositionHoldsHere)
     commandInt(MAV_CMD_DO_REPOSITION, -1, INT32_MAX, INT32_MAX, NAN, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE);
     EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM);
+}
+
+TEST_F(MavlinkGuidedTest, AnInfinitePositionIsDeniedNotHere)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, -1, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, INFINITY, 151.3f, 60.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, -1, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, -33.6f, -INFINITY, 60.0f), MAV_RESULT_DENIED);
+    EXPECT_TRUE(guidedPlan.empty());
+}
+
+TEST_F(MavlinkGuidedTest, ABadPositionStaysDeniedWithoutAHome)
+{
+    sent.clear();
+    commandInt(MAV_CMD_DO_REPOSITION, -1, 900000001, 1513000000, 20.0f, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
+
+    sent.clear();
+    commandInt(MAV_CMD_DO_REPOSITION, -1, -336000000, 1513000000, 20.0f, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_TRUE(guidedPlan.empty());
 }
 
 TEST_F(MavlinkGuidedTest, AZeroPositionMeansHere)
@@ -483,17 +506,27 @@ TEST_F(MavlinkGuidedTest, ChangeSpeedSetsTheOverride)
     EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 4.0f), MAV_RESULT_TEMPORARILY_REJECTED);
 }
 
+TEST_F(MavlinkGuidedTest, ChangeSpeedTakesOnlyHorizontalSpeeds)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_CLIMB_SPEED, 4.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_DESCENT_SPEED, 4.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(speedOverrideCmS, -1);
+
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_AIRSPEED, 4.0f), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(speedOverrideCmS, 400);
+}
+
 TEST_F(MavlinkGuidedTest, OrbitFliesAGuidedOrbit)
 {
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 25.0f, 3.0f, 0, 4.0f * M_PIf, -33.6f, 151.3f, 60.0f), MAV_RESULT_ACCEPTED);
-    expectGuided(WAYPOINT_TYPE_HOLD, deg1e7(-33.6f), deg1e7(151.3f), 6000);
+    ASSERT_NO_FATAL_FAILURE(expectGuided(WAYPOINT_TYPE_HOLD, deg1e7(-33.6f), deg1e7(151.3f), 6000));
     EXPECT_EQ(guidedPlan[0].pattern, WAYPOINT_PATTERN_ORBIT);
     EXPECT_EQ(guidedPlan[0].speed, 300);
     EXPECT_EQ(guidedPlan[0].duration, 400);
     EXPECT_FLOAT_EQ(guidedRadiusM, 25.0f);
 
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, -25.0f, NAN, 0, NAN), MAV_RESULT_ACCEPTED);
-    expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM);
+    ASSERT_NO_FATAL_FAILURE(expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM));
     EXPECT_EQ(guidedPlan[0].speed, 0);
     EXPECT_EQ(guidedPlan[0].duration, UINT16_MAX);
     EXPECT_FLOAT_EQ(guidedRadiusM, -25.0f);
@@ -571,7 +604,7 @@ TEST_F(MavlinkGuidedTest, TakeoffWaitsUntilTheCraftCanFlyItself)
 TEST_F(MavlinkGuidedTest, TakeoffInTheAirGoesToTheHeightAndHolds)
 {
     EXPECT_EQ(command(MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, NAN, NAN, (HERE_ALT_CM + 500) / 100.0f), MAV_RESULT_ACCEPTED);
-    expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM + 500);
+    ASSERT_NO_FATAL_FAILURE(expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM + 500));
     EXPECT_EQ(guidedPlan[0].duration, UINT16_MAX);
 }
 

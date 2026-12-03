@@ -110,7 +110,8 @@ bool flightPlanNavIsInjectedPlanActive(void);
 // staged or flying rescue. LeaveGuided cancels a staged guided plan and hands an
 // active one back to the stored mission where it was left.
 bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, float orbitRadiusM);
-// False while a rescue has no heading yet: position control cannot fly another plan.
+// False while a rescue has no heading yet, as position control cannot fly another plan, or while
+// the rescue switch holds the altitude-only descent.
 bool flightPlanNavMayReplacePlan(void);
 void flightPlanNavCancelGuided(void);
 void flightPlanNavLeaveGuided(void);
@@ -135,6 +136,8 @@ uint8_t flightPlanNavGetMissionIndex(void);
 bool flightPlanNavIsMissionPaused(void);
 // True while the stored mission is flown or a mission start waits to engage.
 bool flightPlanNavIsFlyingMission(void);
+// True while the executor holds where it finished the stored mission, until that mission changes.
+bool flightPlanNavIsMissionComplete(void);
 
 // Cruise speed for every non-rescue leg (0 = each leg's own speed), capped to
 // the autopilot max velocity. Applies to the leg being flown.
@@ -143,7 +146,7 @@ void flightPlanNavSetSpeedOverride(uint16_t speedCmS);
 // Disarm: the next flight starts the mission at its first waypoint at its own speeds.
 void flightPlanNavResetFlight(void);
 
-// A new mission starts at its first waypoint.
+// A new mission starts at its first waypoint, and a guided plan can no longer resume the old one.
 void flightPlanNavMissionChanged(void);
 
 #if ENABLE_RESCUE_PLAN

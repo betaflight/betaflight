@@ -556,6 +556,7 @@ static uint8_t handleRequestMessage(float param1, float param2)
         return MAV_RESULT_DENIED;
     }
 
+    mavlinkTxDropped = false;
     uint8_t result;
     switch (messageId) {
     case MAVLINK_MSG_ID_AUTOPILOT_VERSION:
@@ -608,6 +609,9 @@ static uint8_t handleRequestMessage(float param1, float param2)
         result = mavlinkSendStreamMessage(messageId) ? MAV_RESULT_ACCEPTED : MAV_RESULT_UNSUPPORTED;
         break;
     }
+    if (result == MAV_RESULT_ACCEPTED && mavlinkTxDropped) {
+        result = MAV_RESULT_TEMPORARILY_REJECTED;
+    }
     return result;
 }
 
@@ -617,7 +621,7 @@ static uint8_t handleSetMessageInterval(float param1, float param2)
     uint32_t msgId;
     bool success = false;
 
-    if (!cmdParamToUint32(param1, UINT32_MAX, &msgId)) {
+    if (!cmdParamToUint32(param1, UINT32_MAX, &msgId) || !floatIsFinite(param2)) {
         return MAV_RESULT_DENIED;
     }
 
@@ -1070,13 +1074,14 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     return MAV_RESULT_ACCEPTED;
 }
 
-static uint8_t handleChangeSpeed(float speedMps)
+static uint8_t handleChangeSpeed(float speedTypeF, float speedMps)
 {
+    uint32_t speedType;
+    if (!cmdParamToUint32(speedTypeF, SPEED_TYPE_GROUNDSPEED, &speedType) || !floatIsFinite(speedMps) || speedMps == 0.0f) {
+        return MAV_RESULT_DENIED;
+    }
     if (!ARMING_FLAG(ARMED)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
-    }
-    if (!floatIsFinite(speedMps) || speedMps == 0.0f) {
-        return MAV_RESULT_DENIED;
     }
     if (speedMps <= -1.5f) {
         flightPlanNavSetSpeedOverride(0);
@@ -1185,7 +1190,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_MISSION_START:
         return handleMissionStart(param[0], cmd->senderSysid);
     case MAV_CMD_DO_CHANGE_SPEED:
-        return handleChangeSpeed(param[1]);
+        return handleChangeSpeed(param[0], param[1]);
     case MAV_CMD_DO_ORBIT:
         return handleOrbit(cmd);
 #endif
@@ -1205,7 +1210,9 @@ static void decodeCommandAlt(mavlinkCommand_t *cmd, uint8_t frame, float altM)
         cmd->hasAlt = true;
         break;
     case MAVLINK_FRAME_ALT_NO_HOME:
-        cmd->positionResult = MAV_RESULT_TEMPORARILY_REJECTED;
+        if (cmd->positionResult == MAV_RESULT_ACCEPTED) {
+            cmd->positionResult = MAV_RESULT_TEMPORARILY_REJECTED;
+        }
         break;
     case MAVLINK_FRAME_ALT_INVALID:
     case MAVLINK_FRAME_ALT_UNSUPPORTED:
@@ -1283,8 +1290,8 @@ static void handleCommandLong(const mavlink_message_t *msg)
         .senderSysid = msg->sysid,
     };
     // COMMAND_LONG carries a position in degrees and metres AMSL; COMMAND_INT keeps full precision
-    if (floatIsFinite(in.param5) && floatIsFinite(in.param6)) {
-        if (fabsf(in.param5) > 90.0f || fabsf(in.param6) > 180.0f) {
+    if (!floatIsNan(in.param5) && !floatIsNan(in.param6)) {
+        if (!floatIsFinite(in.param5) || !floatIsFinite(in.param6) || fabsf(in.param5) > 90.0f || fabsf(in.param6) > 180.0f) {
             cmd.positionResult = MAV_RESULT_DENIED;
         } else {
             setCommandLatLon(&cmd, (int32_t)lround((double)in.param5 * 1e7), (int32_t)lround((double)in.param6 * 1e7));
@@ -1403,7 +1410,9 @@ static void mavlinkProcessQueueMessages(void)
 {
     uint8_t rxBudget = MAVLINK_RX_QUEUE_SIZE;
     while (rxBudget-- && mavlinkGetNextQueueMessage(&mavRxMsg)) {
-        mavlinkDispatch(&mavRxMsg);
+        if (!mavlinkPortOwned) {
+            mavlinkDispatch(&mavRxMsg);
+        }
     }
 }
 #endif

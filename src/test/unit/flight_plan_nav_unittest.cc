@@ -899,6 +899,35 @@ TEST_F(FlightPlanNavPatternTest, GuidedOrbitPeriodIsForTheRadiusAndSpeedItFlies)
     EXPECT_EQ(flightPlanNavGuidedOrbitPeriodDs(300, 6.0f), (uint16_t)lrintf(10.0f * 2.0f * M_PIf / (1.0f / 6.0f)));
 }
 
+TEST_F(FlightPlanNavPatternTest, SpeedChangeTakesEffectOnAFlyingOrbit)
+{
+    const int32_t lonUnitsFor10m = (int32_t)((10.0f / 111319.49f) * 1.0e7f);
+    const int32_t latUnitsFor20m = (int32_t)((20.0f / 111319.49f) * 1.0e7f);
+    waypoint_t orbit = makeWaypoint(latUnitsFor20m, lonUnitsFor10m, 15000, WAYPOINT_TYPE_HOLD, 300, UINT16_MAX);
+    orbit.pattern = WAYPOINT_PATTERN_ORBIT;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&orbit, 1, -6.0f));
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+    g_stubEstimate.position.x = (kCentreE + 6.0f) * 100.0f;
+    g_stubEstimate.position.y = kCentreN * 100.0f;
+    triggerReached();
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(g_setTargetCalls, 2);
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 3.0f, 0.01f);
+
+    flightPlanNavSetSpeedOverride(100);
+    EXPECT_EQ(g_setTargetCalls, 3);
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 1.0f, 0.01f);
+    EXPECT_EQ(g_lastTarget.completionSpeedMps, 0.0f);
+    EXPECT_NEAR(distanceFromCentre(), 6.0f, 0.05f);
+
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    const float azimuth = atan2f(g_lastTarget.targetEfM.y - kCentreN, g_lastTarget.targetEfM.x - kCentreE);
+    EXPECT_NEAR(azimuth, 1.0f / 6.0f, 0.02f);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_HOLDING);
+}
+
 TEST_F(FlightPlanNavPatternTest, GuidedOrbitTurnsTheWayItsRadiusSays)
 {
     const int32_t lonUnitsFor10m = (int32_t)((10.0f / 111319.49f) * 1.0e7f);
@@ -1254,11 +1283,19 @@ TEST_F(FlightPlanNavTest, NewMissionAfterCompletionResetsTheCursor)
     arriveAtWaypoint();
     arriveAtWaypoint();
     ASSERT_EQ(flightPlanNavGetState(), FP_NAV_COMPLETE);
+    EXPECT_TRUE(flightPlanNavIsMissionComplete());
 
     flightPlanConfigMutable()->waypointCount = 1;
     flightPlanNavMissionChanged();
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_COMPLETE);
+    EXPECT_FALSE(flightPlanNavIsMissionComplete());
+
+    flightPlanNavDisengage();
+    flightPlanNavEngage();
+    arriveAtWaypoint();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_COMPLETE);
+    EXPECT_TRUE(flightPlanNavIsMissionComplete());
 }
 
 TEST_F(FlightPlanNavTest, DisarmAndNewMissionRestartAtFirstWaypoint)
@@ -1420,6 +1457,24 @@ TEST_F(FlightPlanNavTest, PausedMissionClearedInGuidedDoesNotResume)
 
     EXPECT_FALSE(flightPlanNavResumeMission());
     EXPECT_TRUE(flightPlanNavIsGuided());
+}
+
+TEST_F(FlightPlanNavTest, PausedMissionReplacedInGuidedDoesNotResume)
+{
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(30, 40, 16000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(50, 60, 17000, WAYPOINT_TYPE_FLYOVER);
+    flightPlanNavEngage();
+    arriveAtWaypoint();
+    arriveAtWaypoint();
+
+    const waypoint_t hold = makeWaypoint(0, 0, 12000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    flightPlanNavMissionChanged();
+
+    EXPECT_FALSE(flightPlanNavResumeMission());
+    EXPECT_TRUE(flightPlanNavIsGuided());
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 0);
 }
 
 TEST_F(FlightPlanNavTest, GuidedPlanStagedWhileIdleIsFlownOnEngage)
