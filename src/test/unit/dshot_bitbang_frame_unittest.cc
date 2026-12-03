@@ -123,3 +123,134 @@ TEST(DshotBitbangFrameUnittest, CaptureAgeIsRightAcrossCycleCounterWrap)
     EXPECT_FALSE(bbCaptureTimedOut(startCycles + 10 * 216, startCycles, captureTimeoutCycles));
     EXPECT_TRUE(bbCaptureTimedOut(startCycles + 125 * 216, startCycles, captureTimeoutCycles));
 }
+
+// Interrupt timing on the stall path. Each test plays a port's frame state
+// through the helpers that bbDMAIrqHandler() and bbDeferFrame() call, in the
+// order the interrupt can land relative to the stall check.
+
+// What bbDMAIrqHandler() does at an output frame's transfer complete: the
+// capture starts only for a frame still pending. Returns whether it started.
+static bool isrOutputComplete(bbFrameState_t *frame, uint32_t nowCycles)
+{
+    if (!bbOutputCompletionStartsCapture(frame)) {
+        return false;
+    }
+    // bbSwitchToInput() runs here
+    bbCaptureStarted(frame, nowCycles);
+    return true;
+}
+
+static bbFrameState_t stalledOutput(void)
+{
+    bbFrameState_t frame = {};
+    frame.outputPending = true;
+    return frame;
+}
+
+TEST(DshotBitbangFrameUnittest, LateCompletionJustBeforeTheStallCheckDefers)
+{
+    bbFrameState_t port = stalledOutput();
+    bbFrameState_t *frames[] = { &port };
+    const uint32_t completionCycles = 5000000;
+
+    // The output completion comes late, one microsecond before the check
+    ASSERT_TRUE(isrOutputComplete(&port, completionCycles));
+
+    // The capture is young: defer, and leave the port as an input, unmarked
+    EXPECT_TRUE(bbSettleStalledPorts(frames, 1, completionCycles + 216, captureTimeoutCycles));
+    EXPECT_TRUE(port.telemetryPending);
+    EXPECT_FALSE(port.telemetryAborted);
+    EXPECT_FALSE(port.reinitRequired);
+    EXPECT_FALSE(port.outputPending);
+}
+
+TEST(DshotBitbangFrameUnittest, DeferredCaptureThatCompletesIsDecoded)
+{
+    bbFrameState_t port = stalledOutput();
+    bbFrameState_t *frames[] = { &port };
+    const uint32_t completionCycles = 5000000;
+
+    ASSERT_TRUE(isrOutputComplete(&port, completionCycles));
+    ASSERT_TRUE(bbSettleStalledPorts(frames, 1, completionCycles + 216, captureTimeoutCycles));
+
+    // The ESC's reply arrives and the capture completes before the next update
+    bbCaptureCompleted(&port);
+
+    // The line is free, so the next update goes out and decodes this capture
+    EXPECT_FALSE(port.telemetryPending);
+    EXPECT_FALSE(port.outputPending);
+    EXPECT_FALSE(port.telemetryAborted);
+}
+
+TEST(DshotBitbangFrameUnittest, DeferredCaptureThatNeverCompletesIsAbortedOnceTimedOut)
+{
+    bbFrameState_t port = stalledOutput();
+    bbFrameState_t *frames[] = { &port };
+    const uint32_t completionCycles = 5000000;
+
+    ASSERT_TRUE(isrOutputComplete(&port, completionCycles));
+    // Still inside its window at the next 8 kHz loop's check
+    EXPECT_TRUE(bbSettleStalledPorts(frames, 1, completionCycles + 60 * 216, captureTimeoutCycles));
+
+    // Past its window on the loop after: settled and not decoded
+    EXPECT_FALSE(bbSettleStalledPorts(frames, 1, completionCycles + 185 * 216, captureTimeoutCycles));
+    EXPECT_TRUE(port.telemetryAborted);
+}
+
+TEST(DshotBitbangFrameUnittest, CompletionAfterTheSettleStartsNoCapture)
+{
+    bbFrameState_t port = stalledOutput();
+    bbFrameState_t *frames[] = { &port };
+    const uint32_t checkCycles = 5000000;
+
+    // No capture is running, so the stalled frame is given up
+    EXPECT_FALSE(bbSettleStalledPorts(frames, 1, checkCycles, captureTimeoutCycles));
+    EXPECT_FALSE(port.outputPending);
+    EXPECT_TRUE(port.reinitRequired);
+    EXPECT_TRUE(port.telemetryAborted);
+
+    // Its completion comes after all, or is raised by stopping the stream:
+    // no capture starts, so bbUpdateComplete() can reload the stream
+    EXPECT_FALSE(isrOutputComplete(&port, checkCycles + 216));
+    EXPECT_FALSE(port.telemetryPending);
+}
+
+TEST(DshotBitbangFrameUnittest, YoungCaptureOnOnePortDefersAllPorts)
+{
+    bbFrameState_t capturing = stalledOutput();
+    bbFrameState_t stalled = stalledOutput();
+    bbFrameState_t *frames[] = { &capturing, &stalled };
+    const uint32_t completionCycles = 5000000;
+
+    ASSERT_TRUE(isrOutputComplete(&capturing, completionCycles));
+
+    // The update is deferred as a whole: the other port is left as it was,
+    // to be settled when no capture is young
+    EXPECT_TRUE(bbSettleStalledPorts(frames, 2, completionCycles + 216, captureTimeoutCycles));
+    EXPECT_TRUE(stalled.outputPending);
+    EXPECT_FALSE(stalled.reinitRequired);
+    EXPECT_FALSE(stalled.telemetryAborted);
+}
+
+TEST(DshotBitbangFrameUnittest, TimedOutCaptureAndStalledFrameAreBothSettled)
+{
+    bbFrameState_t capturing = stalledOutput();
+    bbFrameState_t stalled = stalledOutput();
+    bbFrameState_t idle = {};
+    bbFrameState_t *frames[] = { &capturing, &stalled, &idle };
+    const uint32_t completionCycles = 5000000;
+
+    ASSERT_TRUE(isrOutputComplete(&capturing, completionCycles));
+
+    EXPECT_FALSE(bbSettleStalledPorts(frames, 3, completionCycles + 200 * 216, captureTimeoutCycles));
+    // The timed out capture is not decoded
+    EXPECT_TRUE(capturing.telemetryAborted);
+    EXPECT_FALSE(capturing.reinitRequired);
+    // The frame that never completed is given up and reloaded
+    EXPECT_FALSE(stalled.outputPending);
+    EXPECT_TRUE(stalled.reinitRequired);
+    EXPECT_TRUE(stalled.telemetryAborted);
+    // A port with nothing pending is left alone
+    EXPECT_FALSE(idle.telemetryAborted);
+    EXPECT_FALSE(idle.reinitRequired);
+}

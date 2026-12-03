@@ -27,6 +27,7 @@
 #include "drivers/timer.h"
 #include "drivers/motor_types.h"
 #include "drivers/dshot.h"
+#include "drivers/dshot_bitbang_frame.h"
 #include "pg/motor.h"
 
 #if !defined(X32M7)
@@ -245,34 +246,47 @@ typedef struct bbPort_s {
     uint16_t *portInputBuffer;
     uint32_t portInputCount;
     bool inputActive;
-    volatile bool telemetryPending;
-    // CPU cycle counter when the DMA ISR started the capture; set before
-    // telemetryPending. bbDeferFrame() does not stop a capture younger than
-    // its window.
-    volatile uint32_t inputStartCycles;
-    bool telemetryAborted;
 #if defined(UM324xF)
     volatile bool telemetryReady;
 #endif
 
-    // Misc
+    // Frame state, shared by the DMA ISR and the PID task. Named as `frame` for
+    // the helpers in drivers/dshot_bitbang_frame.h, and unnamed so the drivers
+    // write bbPort->outputPending; the two structs have the same members in the
+    // same order, so both names reach the same storage.
+    //
+    // outputPending: an output frame is running and its completion is still to
+    // come. Set by bbUpdateComplete() before it enables the stream, cleared by
+    // the DMA ISR when the frame completes and by bbUpdateComplete() when it
+    // gives the frame up. The ISR acts on an output completion only while this
+    // is set, so the completion raised by stopping a stalled stream starts no
+    // capture.
+    //
+    // reinitRequired: set by bbDMAServiceFlags() when a DMA transfer error left
+    // the stream's registers unusable; cleared by bbUpdateComplete() once
+    // bbSwitchToOutput() has reloaded them. Written from the DMA ISR;
+    // read/cleared from the PID task.
+    //
+    // inputStartCycles: CPU cycle counter when the DMA ISR started the capture;
+    // set before telemetryPending. bbDeferFrame() does not stop a capture
+    // younger than its window.
+    union {
+        bbFrameState_t frame;
+        struct {
+            volatile bool outputPending;
+            volatile bool telemetryPending;
+            volatile bool reinitRequired;
+            bool telemetryAborted;
+            volatile uint32_t inputStartCycles;
+        };
+    };
 
-    // An output frame is running and its completion is still to come. Set by
-    // bbUpdateComplete() before it enables the stream, cleared by the DMA ISR
-    // when the frame completes and by bbUpdateComplete() when it gives the frame
-    // up. The ISR acts on an output completion only while this is set, so the
-    // completion raised by stopping a stalled stream starts no capture.
-    volatile bool outputPending;
+    // Misc
 
     // debug[2] has counted this port's failed frame. Cleared when the next frame
     // starts, so a port still recovering, or held back by the DShot command
     // gating, is counted once rather than on every update.
     bool failureCounted;
-
-    // Set by bbDMAServiceFlags() when a DMA transfer error left the stream's
-    // registers unusable; cleared by bbUpdateComplete() once bbSwitchToOutput()
-    // has reloaded them. Written from the DMA ISR; read/cleared from the PID task.
-    volatile bool reinitRequired;
 
 #ifdef DEBUG_COUNT_INTERRUPT
     uint32_t outputIrq;
