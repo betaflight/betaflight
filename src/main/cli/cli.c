@@ -2404,8 +2404,8 @@ static void printServo(dumpFlags_t dumpMask, const servoParam_t *servoParams, co
     for (uint32_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
         const char *format = "smix reverse %d %d r";
         const servoParam_t *servoConf = &servoParams[i];
-        const servoParam_t *servoConfDefault = &defaultServoParams[i];
         if (defaultServoParams) {
+            const servoParam_t *servoConfDefault = &defaultServoParams[i];
             bool equalsDefault = servoConf->reversedSources == servoConfDefault->reversedSources;
             for (uint32_t channel = 0; channel < INPUT_SOURCE_COUNT; channel++) {
                 equalsDefault = ~(servoConf->reversedSources ^ servoConfDefault->reversedSources) & (1 << channel);
