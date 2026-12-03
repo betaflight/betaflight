@@ -45,6 +45,7 @@
 #include "pwm_output_dshot_shared.h"
 #include "drivers/dshot_bitbang_decode.h"
 #include "drivers/dshot_bitbang_frame.h"
+#include "drivers/system.h"
 #include "drivers/time.h"
 #include "drivers/timer.h"
 #include "platform/timer.h"
@@ -365,6 +366,7 @@ FAST_CODE void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
             // Switch to input
 
             bbSwitchToInput(bbPort);
+            bbPort->inputStartCycles = getCycleCounter();
             bbPort->telemetryPending = true;
 
             bbTIM_DMACmd(bbPort->timhw->tim, bbPort->dmaSource, ENABLE);
@@ -427,6 +429,7 @@ static void bbFindPacerTimer(void)
 }
 
 static timeDelta_t bbTelemetryTimeoutUs;
+static uint32_t bbTelemetryTimeoutCycles;
 static timeDelta_t bbOutputTimeoutUs;
 
 static void bbTimebaseSetup(bbPort_t *bbPort, motorProtocolTypes_e dshotProtocolType)
@@ -446,6 +449,7 @@ static void bbTimebaseSetup(bbPort_t *bbPort, motorProtocolTypes_e dshotProtocol
     // Called per port group, so the last group wins; harmless only because all
     // groups share one protocol. Make this and dshotFrameUs per port if that ends.
     bbTelemetryTimeoutUs = (timeDelta_t)(DSHOT_BB_PORT_IP_BUF_LENGTH * 1000000 / inputFreq) * 5 / 4;
+    bbTelemetryTimeoutCycles = clockMicrosToCycles(bbTelemetryTimeoutUs);
     bbOutputTimeoutUs = bbOutputFrameTimeoutUs(MOTOR_DSHOT_BUF_LENGTH, outputFreq);
 }
 
@@ -578,27 +582,51 @@ static NOINLINE bool bbDeferFrame(void)
     }
 
     // Still busy after the frame plus the capture backstop: the stream has
-    // stalled. Settle every port now, with the ISR held off, so that no capture
-    // starts after this decision. A capture still pending is marked aborted. An
-    // output frame whose completion has not come is long past
-    // bbOutputTimeoutUs, so give it up as bbCheckLastFrame() would: a
-    // completion that arrives later then starts no capture, and
-    // bbUpdateComplete() reloads the stream. bbCheckLastFrame() counts both in
-    // debug[2]. The input buffers hold a partial capture, or one already
+    // stalled. Decide with the ISR held off, so that no capture starts after
+    // the decision.
+    //
+    // A late output completion may have started a capture just now. The ESC
+    // replies to that frame, so stopping the capture would drive the line
+    // against it, as above. While any capture is younger than its window,
+    // defer again: it completes, or times out, within a loop or two.
+    //
+    // Otherwise settle every port. A capture still pending has timed out and
+    // is marked aborted. An output frame whose completion has not come is
+    // long past bbOutputTimeoutUs, so give it up as bbCheckLastFrame() would:
+    // a completion that arrives later then starts no capture, and
+    // bbUpdateComplete() reloads the stream. bbCheckLastFrame() counts both
+    // in debug[2]. The input buffers hold a partial capture, or one already
     // decoded, so both are marked aborted rather than decode a bad-but-valid
     // GCR frame.
+    bool captureRunning = false;
     ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        const uint32_t nowCycles = getCycleCounter();
         for (int i = 0; i < usedMotorPorts; i++) {
-            bbPort_t *bbPort = &bbPorts[i];
-            if (bbPort->outputPending) {
-                bbPort->outputPending = false;
-                bbPort->reinitRequired = true;
-                bbPort->telemetryAborted = true;
-            }
-            if (bbPort->telemetryPending) {
-                bbPort->telemetryAborted = true;
+            const bbPort_t *bbPort = &bbPorts[i];
+            if (bbPort->telemetryPending
+                && !bbCaptureTimedOut(nowCycles, bbPort->inputStartCycles, bbTelemetryTimeoutCycles)) {
+                captureRunning = true;
             }
         }
+
+        if (!captureRunning) {
+            for (int i = 0; i < usedMotorPorts; i++) {
+                bbPort_t *bbPort = &bbPorts[i];
+                if (bbPort->outputPending) {
+                    bbPort->outputPending = false;
+                    bbPort->reinitRequired = true;
+                    bbPort->telemetryAborted = true;
+                }
+                if (bbPort->telemetryPending) {
+                    bbPort->telemetryAborted = true;
+                }
+            }
+        }
+    }
+
+    if (captureRunning) {
+        DEBUG_SET(DEBUG_DSHOT_TELEMETRY_COUNTS, 5, debug[5] + 1);  //!< Deferred Frame Count
+        return true;
     }
 #endif
 

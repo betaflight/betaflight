@@ -42,3 +42,13 @@ static inline bool bbOutputFrameStalled(bool outputPending, timeUs_t nowUs, time
 {
     return outputPending && cmpTimeUs(nowUs, sentUs) > timeoutUs;
 }
+
+// A telemetry capture that started at `startCycles` (CPU cycle counter) and
+// is still running. Until it is past its window plus margin, `timeoutCycles`,
+// the ESC may be replying, and stopping it would drive the line push-pull
+// against the ESC (#15533). Unsigned subtraction keeps the age right across
+// the counter's wrap.
+static inline bool bbCaptureTimedOut(uint32_t nowCycles, uint32_t startCycles, uint32_t timeoutCycles)
+{
+    return (uint32_t)(nowCycles - startCycles) > timeoutCycles;
+}

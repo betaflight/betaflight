@@ -90,3 +90,36 @@ TEST(DshotBitbangFrameUnittest, StallIsDetectedAcrossMicrosWrap)
     EXPECT_FALSE(bbOutputFrameStalled(true, sentUs + 30, sentUs, timeoutUs));
     EXPECT_TRUE(bbOutputFrameStalled(true, sentUs + 125, sentUs, timeoutUs));
 }
+
+// The capture window at DShot600 with its 25% margin, ~78 us, in cycles of a
+// 216 MHz F7
+static const uint32_t captureTimeoutCycles = 78 * 216;
+
+TEST(DshotBitbangFrameUnittest, CaptureThatJustStartedIsNotTimedOut)
+{
+    // A late output completion started it a moment ago: the ESC's reply is
+    // still to come, so it must not be stopped
+    const uint32_t startCycles = 1000000;
+
+    EXPECT_FALSE(bbCaptureTimedOut(startCycles, startCycles, captureTimeoutCycles));
+    EXPECT_FALSE(bbCaptureTimedOut(startCycles + 10 * 216, startCycles, captureTimeoutCycles));
+    EXPECT_FALSE(bbCaptureTimedOut(startCycles + captureTimeoutCycles, startCycles, captureTimeoutCycles));
+}
+
+TEST(DshotBitbangFrameUnittest, CapturePastItsWindowIsTimedOut)
+{
+    const uint32_t startCycles = 1000000;
+
+    EXPECT_TRUE(bbCaptureTimedOut(startCycles + captureTimeoutCycles + 1, startCycles, captureTimeoutCycles));
+    // One 8 kHz loop later
+    EXPECT_TRUE(bbCaptureTimedOut(startCycles + 125 * 216, startCycles, captureTimeoutCycles));
+}
+
+TEST(DshotBitbangFrameUnittest, CaptureAgeIsRightAcrossCycleCounterWrap)
+{
+    // The cycle counter wraps every ~20 s at 216 MHz
+    const uint32_t startCycles = UINT32_MAX - 100;
+
+    EXPECT_FALSE(bbCaptureTimedOut(startCycles + 10 * 216, startCycles, captureTimeoutCycles));
+    EXPECT_TRUE(bbCaptureTimedOut(startCycles + 125 * 216, startCycles, captureTimeoutCycles));
+}
