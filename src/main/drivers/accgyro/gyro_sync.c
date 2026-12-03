@@ -82,10 +82,14 @@ uint16_t gyroSetSampleRate(gyroDev_t *gyro)
             accSampleRateHz = 1125;
             break;
         case LSM6DSO_SPI:
-        case ASM330LHH_SPI:
             gyro->gyroRateKHz = GYRO_RATE_6664_Hz;
             gyroSampleRateHz = 6664;   // Yes, this is correct per the datasheet. Will effectively round to 150us and 6.67KHz.
             accSampleRateHz = 833;
+            break;
+        case ASM330LHH_SPI:
+            gyro->gyroRateKHz = GYRO_RATE_6664_Hz;
+            gyroSampleRateHz = 6664;
+            accSampleRateHz = 1667;
             break;
         case ICM_45686_SPI:
         case ICM_45605_SPI:

@@ -29,6 +29,7 @@
 #include "accgyro_spi_asm330lhh.h"
 
 #include "sensors/gyro.h"
+#include "drivers/system.h"
 #include "drivers/time.h"
 
 /* See datasheet
@@ -42,6 +43,9 @@
 
 // 10 MHz max SPI frequency
 #define ASM330LHH_MAX_SPI_CLK_HZ 10000000
+
+// AN5296 specifies a 50 us wait for software reset completion
+#define ASM330LHH_RESET_TIMEOUT_US 50
 
 // Need to see at least this many interrupts during initialisation to confirm EXTI connectivity
 #define GYRO_EXTI_DETECT_THRESHOLD 1000
@@ -478,11 +482,30 @@ static void asm330lhhGyroInit(gyroDev_t *gyro)
 
     spiSetClkDivisor(dev, spiCalculateDivider(ASM330LHH_MAX_SPI_CLK_HZ));
 
+    // Power down both sensors before the software reset
+    spiWriteReg(dev, ASM330LHH_CTRL1_XL,
+                ASM330LHH_ENCODE_BITS(ASM330LHH_CTRL1_XL_ODR_XL_POWERDOWN,
+                                      ASM330LHH_CTRL1_XL_ODR_XL_MASK,
+                                      ASM330LHH_CTRL1_XL_ODR_XL_SHIFT));
+    spiWriteReg(dev, ASM330LHH_CTRL2_G,
+                ASM330LHH_ENCODE_BITS(ASM330LHH_CTRL2_G_ODR_G_POWERDOWN,
+                                      ASM330LHH_CTRL2_G_ODR_G_MASK,
+                                      ASM330LHH_CTRL2_G_ODR_G_SHIFT));
+
     // Perform a software reset
     spiWriteReg(dev, ASM330LHH_CTRL3_C, ASM330LHH_CTRL3_C_SW_RESET);
 
     // Wait for the device to be ready
-    while (spiReadRegMsk(dev, ASM330LHH_CTRL3_C) & ASM330LHH_CTRL3_C_SW_RESET) {}
+    for (unsigned elapsedUs = 0; ; elapsedUs++) {
+        if (!(spiReadRegMsk(dev, ASM330LHH_CTRL3_C) & ASM330LHH_CTRL3_C_SW_RESET)) {
+            break;
+        }
+        if (elapsedUs >= ASM330LHH_RESET_TIMEOUT_US) {
+            failureMode(FAILURE_GYRO_INIT_FAILED);
+            return;
+        }
+        delayMicroseconds(1);
+    }
 
     // Autoincrement register address when doing block SPI reads and update continuously
     spiWriteReg(dev, ASM330LHH_CTRL3_C, ASM330LHH_CTRL3_C_IF_INC | ASM330LHH_CTRL3_C_BDU);
