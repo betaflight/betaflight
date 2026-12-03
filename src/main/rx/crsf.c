@@ -233,7 +233,10 @@ static void handleCrsfLinkStatisticsFrame(const crsfLinkStatistics_t* statsPtr, 
     lastLinkStatisticsFrameUs = currentTimeUs;
     int16_t rssiDbm = -1 * (stats.active_antenna ? stats.uplink_RSSI_2 : stats.uplink_RSSI_1);
     if (rssiSource == RSSI_SOURCE_RX_PROTOCOL_CRSF) {
-        const uint16_t rssiPercentScaled = scaleRangeCrsfRssi(rssiDbm);
+        // uplink_RSSI is a byte of -dBm (0..255); clamp to the scale's input range
+        // so a reading weaker than CRSF_RSSI_MIN maps to 0 instead of a negative
+        // float, whose conversion to uint16_t is undefined.
+        const uint16_t rssiPercentScaled = scaleRangeCrsfRssi(constrain(rssiDbm, CRSF_RSSI_MIN, CRSF_RSSI_MAX));
         setRssi(rssiPercentScaled, RSSI_SOURCE_RX_PROTOCOL_CRSF);
     }
 #ifdef USE_RX_RSSI_DBM
@@ -279,7 +282,8 @@ static void handleCrsfLinkStatisticsTxFrame(const crsfLinkStatisticsTx_t* statsP
     const crsfLinkStatisticsTx_t stats = *statsPtr;
     lastLinkStatisticsFrameUs = currentTimeUs;
     if (rssiSource == RSSI_SOURCE_RX_PROTOCOL_CRSF) {
-        const uint16_t rssiPercentScaled = scaleRangeCrsfRssiV3(stats.uplink_RSSI_percentage);
+        // a percentage above 100 would scale past RSSI_MAX_VALUE
+        const uint16_t rssiPercentScaled = scaleRangeCrsfRssiV3(MIN(stats.uplink_RSSI_percentage, 100));
         setRssi(rssiPercentScaled, RSSI_SOURCE_RX_PROTOCOL_CRSF);
     }
 #ifdef USE_RX_RSSI_DBM
