@@ -408,6 +408,20 @@ flight_mixer_wing_unittest_DEFINES := \
 gps_conversion_unittest_SRC := \
 		$(USER_DIR)/common/gps_conversion.c
 
+gps_nmea_unittest_SRC := \
+		$(USER_DIR)/io/gps.c \
+		$(USER_DIR)/common/gps_conversion.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/gps.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+gps_nmea_unittest_DEFINES := \
+		USE_GPS= \
+		USE_GPS_NMEA=
+
 
 dronecan_gnss_unittest_SRC := \
 		$(TEST_DIR)/dronecan_gnss_libcanard.c
@@ -682,10 +696,22 @@ sensor_gyro_init_unittest_SRC := $(filter-out $(USER_DIR)/drivers/accgyro/accgyr
 sensor_gyro_init_unittest_DEFINES := \
 		GYRO_COUNT=2
 
+sitl_attitude_unittest_SRC := \
+		$(TEST_DIR)/sitl_attitude_unittest_c.c
+
+sitl_attitude_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
 sitl_gyro_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
+sitl_rate_unittest_SRC := \
+		$(TEST_DIR)/sitl_rate_unittest_c.c
+
+sitl_rate_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
 telemetry_crsf_unittest_SRC := \
@@ -745,6 +771,7 @@ telemetry_ibus_unittest_SRC := \
 
 telemetry_mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/pg/autopilot.c
 
@@ -758,6 +785,7 @@ telemetry_mavlink_mission_unittest_DEFINES := \
 
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/pg/autopilot.c
 
@@ -849,6 +877,7 @@ pid_unittest_SRC :=  \
 
 pid_unittest_DEFINES := \
 		USE_ITERM_RELAX= \
+		USE_WING= \
 		USE_RC_SMOOTHING_FILTER= \
 		USE_LAUNCH_CONTROL= \
 		USE_FEEDFORWARD= \
@@ -1024,6 +1053,7 @@ osd_nav_map_unittest_DEFINES := \
 
 mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/autopilot.c \
 		$(USER_DIR)/pg/flight_plan.c
 

@@ -28,9 +28,9 @@
 #define FC_CALVER_BASE_YEAR 2000
 
 // The year the release is made
-#define FC_VERSION_YEAR             2026
+#define FC_VERSION_YEAR             2027
 // The month the release is made
-#define FC_VERSION_MONTH            12
+#define FC_VERSION_MONTH            6
 // Set by the Makefile from a YYYY.MM.N release tag on HEAD that matches the year and month above
 #ifndef FC_VERSION_PATCH_LEVEL
 #define FC_VERSION_PATCH_LEVEL      0
