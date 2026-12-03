@@ -727,6 +727,24 @@ TEST(CLIUnittest, TestCliMmixRejectsOutOfRangeWeights)
     EXPECT_FLOAT_EQ(10.0f, customMotorMixer(0)->throttle);
     EXPECT_FLOAT_EQ(-10.0f, customMotorMixer(0)->roll);
 }
+// processCharacter() strips a comment by terminating the line in place, so the
+// comment text stays in the buffer after the NUL. checkCommand() stepped one past
+// that NUL for a command with no arguments and handed the comment to the command
+// as its arguments: 'rxfail #0 h' set channel 0 to hold, 'defaults #nosave' read
+// "nosave". A comment must never act as an argument.
+TEST(CLIUnittest, TestCliCommentIsNotParsedAsArguments)
+{
+    char buf[64];
+    rxFailsafeChannelConfigsMutable(0)->mode = RX_FAILSAFE_MODE_AUTO;
+
+    cliExecuteCommand("rxfail #0 h", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+
+    // The comment's text reached the mode parser, where strchr() matched the
+    // terminator and indexed past the mode table.
+    cliExecuteCommand("rxfail #0    ", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+}
 #endif
 
 // Verifies cliSetSettingByName sets an array value and round-trips via get.

@@ -1265,7 +1265,8 @@ RAM_CODE static void cliRxFailsafe(const char *cmdName, char *cmdline)
 
             ptr = nextArg(ptr);
             if (ptr) {
-                const char *p = strchr(rxFailsafeModeCharacters, *(ptr));
+                // strchr() also matches the terminator, which would index past the table
+                const char *p = *ptr ? strchr(rxFailsafeModeCharacters, *ptr) : NULL;
                 if (p) {
                     const uint8_t requestedMode = p - rxFailsafeModeCharacters;
                     mode = rxFailsafeModesTable[type][requestedMode];
@@ -4419,9 +4420,13 @@ RAM_CODE static void cliMap(const char *cmdName, char *cmdline)
 
 static char *checkCommand(char *cmdline, const char *command)
 {
-    if (!strncasecmp(cmdline, command, strlen(command))   // command names match
-        && (isspace((unsigned)cmdline[strlen(command)]) || cmdline[strlen(command)] == 0)) {
-        return skipSpace(cmdline + strlen(command) + 1);
+    const size_t len = strlen(command);
+    if (!strncasecmp(cmdline, command, len)   // command names match
+        && (isspace((unsigned)cmdline[len]) || cmdline[len] == 0)) {
+        // Skip the separator, but never step past the terminator: a stripped
+        // comment is cut off in place, so its text is still in the buffer after
+        // it and would be parsed as arguments ('defaults #nosave').
+        return skipSpace(cmdline + len + (cmdline[len] ? 1 : 0));
     } else {
         return 0;
     }
