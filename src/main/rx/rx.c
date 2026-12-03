@@ -198,8 +198,9 @@ static bool nullProcessFrame(const rxRuntimeState_t *rxRuntimeState)
 static volatile uint16_t udpChannelData[MAX_SUPPORTED_RC_CHANNEL_COUNT];
 static volatile uint8_t udpChannelCount = 0;
 static volatile bool udpFrameReceived = false;
-static volatile int16_t udpRssiPercent = -1;
-static volatile int16_t udpLinkQualityPercent = -1;
+// written by the SITL RC thread, read by the RX task
+static int16_t udpRssiPercent = -1;
+static int16_t udpLinkQualityPercent = -1;
 
 #define UDP_LINK_STATUS_TIMEOUT_US 500000
 
@@ -228,7 +229,7 @@ static void updateUdpLinkStatus(bool frameReceived)
     }
     lastFrameUs = nowUs;
 
-    const int16_t rssiPercent = udpRssiPercent;
+    const int16_t rssiPercent = __atomic_load_n(&udpRssiPercent, __ATOMIC_RELAXED);
     if (rssiPercent >= 0) {
         if (rssiSource == RSSI_SOURCE_NONE) {
             rssiSource = RSSI_SOURCE_RX_PROTOCOL;
@@ -237,7 +238,7 @@ static void updateUdpLinkStatus(bool frameReceived)
         setRssi((rssiPercent * RSSI_MAX_VALUE + 99) / 100, RSSI_SOURCE_RX_PROTOCOL);
     }
 #ifdef USE_RX_LINK_QUALITY_INFO
-    const int16_t linkQualityPercent = udpLinkQualityPercent;
+    const int16_t linkQualityPercent = __atomic_load_n(&udpLinkQualityPercent, __ATOMIC_RELAXED);
     if (linkQualityPercent >= 0) {
         if (linkQualitySource == LQ_SOURCE_NONE) {
             linkQualitySource = LQ_SOURCE_RX_PROTOCOL_UDP;
@@ -277,8 +278,8 @@ void rxUpdateUdpChannels(const uint16_t *channels, uint8_t channelCount)
 
 void rxUpdateUdpLinkStatus(int16_t rssiPercent, int16_t linkQualityPercent)
 {
-    udpRssiPercent = MIN(rssiPercent, 100);
-    udpLinkQualityPercent = MIN(linkQualityPercent, 100);
+    __atomic_store_n(&udpRssiPercent, MIN(rssiPercent, 100), __ATOMIC_RELAXED);
+    __atomic_store_n(&udpLinkQualityPercent, MIN(linkQualityPercent, 100), __ATOMIC_RELAXED);
 }
 #endif
 

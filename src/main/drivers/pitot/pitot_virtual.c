@@ -30,21 +30,22 @@
 
 #include "drivers/pitot/pitot_virtual.h"
 
-static volatile float virtualDiffPressurePa;
-static volatile float virtualTemperatureK = VIRTUAL_PITOT_TEMPERATURE_K;
+// written by the SITL FDM thread, read by the pitot task
+static float virtualDiffPressurePa;
+static float virtualTemperatureK = VIRTUAL_PITOT_TEMPERATURE_K;
 
 void virtualPitotSet(float diffPressurePa, float temperatureK)
 {
-    virtualDiffPressurePa = diffPressurePa;
-    virtualTemperatureK = temperatureK;
+    __atomic_store(&virtualDiffPressurePa, &diffPressurePa, __ATOMIC_RELAXED);
+    __atomic_store(&virtualTemperatureK, &temperatureK, __ATOMIC_RELAXED);
 }
 
 static bool virtualPitotRead(pitotDev_t *pitot, float *diffPressurePa, float *temperatureK)
 {
     UNUSED(pitot);
 
-    *diffPressurePa = virtualDiffPressurePa;
-    *temperatureK = virtualTemperatureK;
+    __atomic_load(&virtualDiffPressurePa, diffPressurePa, __ATOMIC_RELAXED);
+    __atomic_load(&virtualTemperatureK, temperatureK, __ATOMIC_RELAXED);
     return true;
 }
 

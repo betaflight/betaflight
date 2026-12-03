@@ -105,7 +105,8 @@ static rc_packet rcPkt;
 static servo_packet pwmPkt;
 static servo_packet_raw pwmRawPkt;
 
-static volatile uint16_t adcSamples[ADC_SOURCE_COUNT];
+// written by the FDM thread, read by the battery tasks
+static uint16_t adcSamples[ADC_SOURCE_COUNT];
 
 void adcInit(const struct adcConfig_s *config)
 {
@@ -114,7 +115,7 @@ void adcInit(const struct adcConfig_s *config)
 
 uint16_t adcGetValue(adcSource_e source)
 {
-    return (source > ADC_NONE && source < ADC_SOURCE_COUNT) ? adcSamples[source] : 0;
+    return (source > ADC_NONE && source < ADC_SOURCE_COUNT) ? __atomic_load_n(&adcSamples[source], __ATOMIC_RELAXED) : 0;
 }
 
 static bool rc_received = false;
@@ -341,10 +342,10 @@ static void updateState(const fdm_packet* pkt)
 #endif
     const voltageSensorADCConfig_t *vbat = voltageSensorADCConfig(VOLTAGE_SENSOR_ADC_VBAT);
     const uint16_t vrefMv = getVrefMv();
-    adcSamples[ADC_BATTERY] = sitlAdcVoltageSample(pkt->battery_voltage, vbat->vbatscale, vbat->vbatresdivval,
-                                                   vbat->vbatresdivmultiplier, vrefMv);
-    adcSamples[ADC_CURRENT] = sitlAdcCurrentSample(pkt->battery_current, currentSensorADCConfig()->scale,
-                                                   currentSensorADCConfig()->offset, vrefMv);
+    __atomic_store_n(&adcSamples[ADC_BATTERY], sitlAdcVoltageSample(pkt->battery_voltage, vbat->vbatscale,
+                     vbat->vbatresdivval, vbat->vbatresdivmultiplier, vrefMv), __ATOMIC_RELAXED);
+    __atomic_store_n(&adcSamples[ADC_CURRENT], sitlAdcCurrentSample(pkt->battery_current,
+                     currentSensorADCConfig()->scale, currentSensorADCConfig()->offset, vrefMv), __ATOMIC_RELAXED);
     // A pressure that is not a number would stay in the pitot filter
     virtualPitotSet(sitlPitotPressure(pkt->pitot_pressure), VIRTUAL_PITOT_TEMPERATURE_K);
     // Reconstruct the body-to-world (NWU) attitude quaternion from the packet.
