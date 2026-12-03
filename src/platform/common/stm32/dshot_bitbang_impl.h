@@ -246,6 +246,10 @@ typedef struct bbPort_s {
     uint32_t portInputCount;
     bool inputActive;
     volatile bool telemetryPending;
+    // CPU cycle counter when the DMA ISR started the capture; set before
+    // telemetryPending. bbDeferFrame() does not stop a capture younger than
+    // its window.
+    volatile uint32_t inputStartCycles;
     bool telemetryAborted;
 #if defined(UM324xF)
     volatile bool telemetryReady;
