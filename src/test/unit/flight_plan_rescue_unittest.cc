@@ -2026,6 +2026,26 @@ TEST_F(FlightPlanRescueTest, RescueDescentReleaseClears)
     EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
 }
 
+TEST_F(FlightPlanRescueTest, RescueDescentRefusesAGuidedPlanOrMissionStart)
+{
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+
+    flightPlanNavRescueDescent(true, g_stubMicros);
+    EXPECT_FALSE(flightPlanNavMayReplacePlan());
+    EXPECT_FALSE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    EXPECT_FALSE(flightPlanNavStartMission(0));
+    EXPECT_FALSE(flightPlanNavIsGuided());
+    EXPECT_FALSE(flightPlanNavIsFlyingMission());
+
+    flightPlanNavRescueDescent(false, g_stubMicros);
+    EXPECT_TRUE(flightPlanNavMayReplacePlan());
+    EXPECT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+}
+
 // --- No staging ---
 
 TEST_F(FlightPlanRescueTest, EngageWithoutStagedRunsPgMission)

@@ -282,6 +282,7 @@ static struct {
     bool isGuidedPlan;          // the active injected plan is guided
     bool guidedPausedMission;   // and it took over a mission that can resume
     bool missionStartPending;   // the mission was started while idle and runs at the next engage
+    bool missionComplete;       // the stored mission ran to its end and has not changed since
     float guidedOrbitRadiusM;   // 0: the configured hold radius; positive orbits clockwise
 
 #if ENABLE_RESCUE_PLAN
@@ -629,6 +630,7 @@ static void completePlan(void)
 {
     if (fp.injectedCount == 0) {
         resetMission();
+        fp.missionComplete = true;
     }
     fp.state = FP_NAV_COMPLETE;
 #ifdef USE_WING
@@ -2041,6 +2043,12 @@ static void issuePatternCommand(float radiusM)
     positionNavSetVerticalProfile(fp.legVertRateMps, startAltM);
 }
 
+static void setPatternCruise(float cruiseMps, float radiusM)
+{
+    fp.patternCruiseMps = cruiseMps;
+    fp.patternSpeedMps = MIN(cruiseMps, radiusM * FP_PATTERN_MAX_RATE_RADS);
+}
+
 static void startHoldPattern(const waypoint_t *wp)
 {
     const positionNavCommand_t *cmd = positionNavGetActiveCommand();
@@ -2049,8 +2057,7 @@ static void startHoldPattern(const waypoint_t *wp)
     fp.patternType = wp->pattern;
     fp.patternClockwise = fp.isGuidedPlan && fp.guidedOrbitRadiusM > 0.0f;
     fp.patternCentreM = cmd->targetPosEfM;
-    fp.patternCruiseMps = cmd->cruiseSpeedMps;
-    fp.patternSpeedMps = MIN(cmd->cruiseSpeedMps, radiusM * FP_PATTERN_MAX_RATE_RADS);
+    setPatternCruise(cmd->cruiseSpeedMps, radiusM);
 
     if (wp->pattern == WAYPOINT_PATTERN_FIGURE8) {
         // The curve passes through the centre, which is where the vehicle is
@@ -2371,6 +2378,7 @@ void flightPlanNavInit(void)
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
     fp.missionStartPending = false;
+    fp.missionComplete = false;
     fp.guidedOrbitRadiusM = 0.0f;
     fp.patternPending = false;
     fp.patternActive = false;
@@ -2512,11 +2520,17 @@ static void leaveRescuePlan(void)
 
 bool flightPlanNavMayReplacePlan(void)
 {
-#if ENABLE_RESCUE_PLAN && !defined(USE_WING)
-    return !(fp.active && fp.isRescuePlan && headingUnknown());
-#else
-    return true;
+#if ENABLE_RESCUE_PLAN
+    if (fp.rescueDescentActive) {
+        return false;
+    }
+#ifndef USE_WING
+    if (fp.active && fp.isRescuePlan && headingUnknown()) {
+        return false;
+    }
 #endif
+#endif
+    return true;
 }
 
 static void loadInjectedPlan(const waypoint_t *waypoints, uint8_t count)
@@ -2689,11 +2703,27 @@ bool flightPlanNavIsFlyingMission(void)
     return missionRunning() || fp.missionStartPending;
 }
 
+bool flightPlanNavIsMissionComplete(void)
+{
+    return fp.active && fp.injectedCount == 0 && fp.state == FP_NAV_COMPLETE && fp.missionComplete;
+}
+
 void flightPlanNavSetSpeedOverride(uint16_t speedCmS)
 {
     const uint16_t minCmS = (uint16_t)(FP_MIN_CRUISE_MPS * 100.0f);
     fp.speedOverrideCmS = (speedCmS > 0) ? constrain(speedCmS, minCmS, MAX(autopilotConfig()->maxVelocity, minCmS)) : 0;
-    if (!fp.active || fp.state != FP_NAV_TARGETING || rescuePlanFlying()) {
+    if (!fp.active || rescuePlanFlying()) {
+        return;
+    }
+#ifndef USE_WING
+    if (fp.state == FP_NAV_HOLDING && fp.patternActive) {
+        const float radiusM = holdPatternRadiusM();
+        setPatternCruise(legCruiseMpsFor(currentWaypoint()), radiusM);
+        issuePatternCommand(radiusM);
+        return;
+    }
+#endif
+    if (fp.state != FP_NAV_TARGETING) {
         return;
     }
     // A carrot leg takes the new speed on its next update; a point leg holds the speed it was given
@@ -2731,6 +2761,8 @@ void flightPlanNavResetFlight(void)
 void flightPlanNavMissionChanged(void)
 {
     resetMission();
+    fp.guidedPausedMission = false;
+    fp.missionComplete = false;
     if (fp.injectedCount == 0) {
         fp.currentIndex = 0;
     }

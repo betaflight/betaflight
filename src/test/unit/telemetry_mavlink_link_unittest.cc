@@ -38,6 +38,17 @@ extern "C" {
             missionSavedBetweenAckAndReset = true;
         }
     }
+    static std::deque<mavlink_message_t> rxQueue;
+    bool mavlinkGetNextQueueMessage(mavlink_message_t *msg)
+    {
+        if (rxQueue.empty()) {
+            return false;
+        }
+        *msg = rxQueue.front();
+        rxQueue.pop_front();
+        return true;
+    }
+    void mavlinkRxHandleManualControl(const mavlink_message_t *) {}
 }
 
 class MavlinkLinkUpTest : public MavlinkTelemetryTest {
@@ -46,6 +57,14 @@ protected:
     {
         rxPortShared = false;
         telemetrySharedPort = nullptr;
+        rxQueue.clear();
+    }
+
+    void queueOnReceiverPort(uint16_t command, float p1)
+    {
+        mavlink_message_t msg;
+        mavlink_msg_command_long_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS, FC_COMP, command, 0, p1, 0, 0, 0, 0, 0, 0);
+        rxQueue.push_back(msg);
     }
 
     void linkUp()
@@ -125,4 +144,27 @@ TEST_F(MavlinkLinkUpTest, PendingMissionIsSavedBeforeReboot)
     EXPECT_EQ(ackResultFor(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(systemResetCalls, 1);
     EXPECT_TRUE(missionSavedBetweenAckAndReset);
+}
+
+TEST_F(MavlinkLinkUpTest, TheReceiverQueueIsAnsweredWhenTelemetrySharesThePort)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_AUTOPILOT_VERSION);
+    tick(1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_COMMAND_ACK), 1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_AUTOPILOT_VERSION), 1);
+}
+
+TEST_F(MavlinkLinkUpTest, TheReceiverQueueIsDiscardedWhenTelemetryHasItsOwnPort)
+{
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_REQUEST_MESSAGE, MAVLINK_MSG_ID_AUTOPILOT_VERSION);
+    tick(1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_COMMAND_ACK), 0);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_AUTOPILOT_VERSION), 0);
+    EXPECT_TRUE(rxQueue.empty());
 }
