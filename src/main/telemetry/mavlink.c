@@ -1290,7 +1290,7 @@ static void handleCommandLong(const mavlink_message_t *msg)
         .senderSysid = msg->sysid,
     };
     // COMMAND_LONG carries a position in degrees and metres AMSL; COMMAND_INT keeps full precision
-    if (!floatIsNan(in.param5) && !floatIsNan(in.param6)) {
+    if (!floatIsNan(in.param5) || !floatIsNan(in.param6)) {
         if (!floatIsFinite(in.param5) || !floatIsFinite(in.param6) || fabsf(in.param5) > 90.0f || fabsf(in.param6) > 180.0f) {
             cmd.positionResult = MAV_RESULT_DENIED;
         } else {
