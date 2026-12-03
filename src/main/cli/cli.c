@@ -2062,6 +2062,10 @@ static void printMotorMix(dumpFlags_t dumpMask, const motorMixer_t *customMotorM
 }
 #endif // USE_QUAD_MIXER_ONLY
 
+// Largest accepted |weight| for 'mmix'. Real mixes stay within about +/-2;
+// this leaves room for unusual frames while rejecting nonsense.
+#define MOTOR_MIX_WEIGHT_MAX 10
+
 RAM_CODE static void cliMotorMix(const char *cmdName, char *cmdline)
 {
 #ifdef USE_QUAD_MIXER_ONLY
@@ -2100,30 +2104,35 @@ RAM_CODE static void cliMotorMix(const char *cmdName, char *cmdline)
         ptr = cmdline;
         uint32_t i = atoi(ptr); // get motor number
         if (i < MAX_SUPPORTED_MOTORS) {
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->throttle = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->roll = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->pitch = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->yaw = fastA2F(ptr);
+            // Parse and check all four weights before writing any, so a bad
+            // value leaves the motor's mix unchanged. Non-finite or huge weights
+            // would feed the mixer and are undefined to print (ftoa).
+            float weights[4];
+            for (int axis = 0; axis < 4; axis++) {
+                ptr = nextArg(ptr);
+                if (!ptr) {
+                    break;
+                }
+                weights[axis] = fastA2F(ptr);
                 check++;
             }
             if (check != 4) {
                 cliShowInvalidArgumentCountError(cmdName);
             } else {
-                printMotorMix(DUMP_MASTER, customMotorMixer(0), NULL, NULL);
+                bool inRange = true;
+                for (int axis = 0; axis < 4; axis++) {
+                    inRange = inRange && isfinite(weights[axis]) && fabsf(weights[axis]) <= MOTOR_MIX_WEIGHT_MAX;
+                }
+                if (!inRange) {
+                    cliShowArgumentRangeError(cmdName, "WEIGHT", -MOTOR_MIX_WEIGHT_MAX, MOTOR_MIX_WEIGHT_MAX);
+                } else {
+                    motorMixer_t *mix = customMotorMixerMutable(i);
+                    mix->throttle = weights[0];
+                    mix->roll = weights[1];
+                    mix->pitch = weights[2];
+                    mix->yaw = weights[3];
+                    printMotorMix(DUMP_MASTER, customMotorMixer(0), NULL, NULL);
+                }
             }
         } else {
             cliShowArgumentRangeError(cmdName, "INDEX", 0, MAX_SUPPORTED_MOTORS - 1);

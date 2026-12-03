@@ -698,6 +698,35 @@ TEST(CLIUnittest, TestCliAdjrangeRejectsNegativeIndex)
     memset(adjustmentRangesMutable(29), 0, sizeof(adjustmentRange_t));
     EXPECT_FALSE(cliMode);
 }
+
+// mmix stored any value fastA2F produced, including infinity and 1e30, which
+// would feed the mixer and made printing the mix undefined behaviour (ftoa
+// converts value * 1000 to int32_t). Weights must be finite and within +/-10,
+// and a rejected command must leave the motor's mix unchanged.
+TEST(CLIUnittest, TestCliMmixRejectsOutOfRangeWeights)
+{
+    char buf[64];
+    cliExecuteCommand("mmix 0 1.0 -1.0 1.0 -1.0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle);
+
+    const char *const bad[] = {
+        "mmix 0 1e30 0 0 0",
+        "mmix 0 0 -10.5 0 0",
+        "mmix 0 0 0 0 55555555555555555555555555555555555555555555555555.0",
+    };
+    for (const char *cmd : bad) {
+        cliOutputReset();
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "WEIGHT NOT BETWEEN")) << cmd;
+        EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->roll) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->yaw) << cmd;
+    }
+
+    cliExecuteCommand("mmix 0 10 -10 0.5 0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(10.0f, customMotorMixer(0)->throttle);
+    EXPECT_FLOAT_EQ(-10.0f, customMotorMixer(0)->roll);
+}
 #endif
 
 // Verifies cliSetSettingByName sets an array value and round-trips via get.
