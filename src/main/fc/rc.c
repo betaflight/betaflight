@@ -60,6 +60,7 @@
 
 #define RX_INTERVAL_MIN_US     800 // 0.800ms to fit 1kHz without an issue often 1khz rc comes in at 880us or so
 #define RX_INTERVAL_MAX_US   65500 // 65.5ms or 15.26hz
+#define RX_INTERVAL_MEDIAN_COUNT 7
 
 typedef float (applyRatesFn)(const int axis, float rcCommandf, const float rcCommandfAbs);
 // note that rcCommand[] is an external float
@@ -79,6 +80,7 @@ static float smoothedRxRateHz = 100.0f;
 
 static bool isRxDataNew = false;
 static bool isRxRateValid = false;
+static bool areSmoothingCutoffsPending = true;
 static bool yawFromAutopilot = false;
 
 enum {
@@ -554,6 +556,24 @@ static FAST_CODE_NOINLINE void calculateFeedforward(const pidRuntime_t *pid, fli
 }
 #endif // USE_FEEDFORWARD
 
+// Links that skip a packet slot for telemetry (ELRS 1:4 gives 6.7, 6.7, 13.3ms) never produce
+// three consecutive similar intervals, so the rate is taken from the median of recent intervals.
+static float medianRxRateHz(void)
+{
+    static int32_t intervalsUs[RX_INTERVAL_MEDIAN_COUNT];
+    static unsigned index;
+
+    if (intervalsUs[index] == 0) {
+        for (unsigned i = 0; i < RX_INTERVAL_MEDIAN_COUNT; i++) {
+            intervalsUs[i] = currentRxIntervalUs;
+        }
+    }
+    intervalsUs[index] = currentRxIntervalUs;
+    index = (index + 1) % RX_INTERVAL_MEDIAN_COUNT;
+
+    return 1e6f / quickMedianFilter7(intervalsUs);
+}
+
 bool shouldUpdateSmoothing(void)
 {
     static int validCount = 0;
@@ -562,7 +582,8 @@ bool shouldUpdateSmoothing(void)
     static int8_t prevOutlierSign = 0;               // -1 for negative, +1 for positive
 
     if (isRxReceivingSignal() && isRxRateValid) {
-        float deltaRateHz = currentRxRateHz - smoothedRxRateHz;
+        const float rxRateHz = medianRxRateHz();
+        const float deltaRateHz = rxRateHz - smoothedRxRateHz;
         bool isOutlier = fabsf(deltaRateHz) > (smoothedRxRateHz * 0.2f);
 
         if (isOutlier) {
@@ -583,7 +604,7 @@ bool shouldUpdateSmoothing(void)
             validCount = 0;
         } else {
             // First-order smoothing toward new value for non-outliers
-            smoothedRxRateHz += smoothingFactor * (currentRxRateHz - smoothedRxRateHz);
+            smoothedRxRateHz += smoothingFactor * deltaRateHz;
             validCount++;
             outlierCount = 0;
         }
@@ -598,7 +619,7 @@ bool shouldUpdateSmoothing(void)
         }
         if (outlierCount >= 3) {
             // Link rate likely changed — snap smoothing accumulator to current value
-            smoothedRxRateHz = currentRxRateHz;
+            smoothedRxRateHz = rxRateHz;
             outlierCount = 0;
         }
     } else {
@@ -615,7 +636,8 @@ FAST_CODE void processRcCommand(void)
 {
     bool updateSmoothing = false;
     if (isRxDataNew) {
-        updateSmoothing = shouldUpdateSmoothing();
+        updateSmoothing = shouldUpdateSmoothing() || areSmoothingCutoffsPending;
+        areSmoothingCutoffsPending = false;
 
         if (updateSmoothing) {
 #ifdef USE_FEEDFORWARD
@@ -875,6 +897,8 @@ void initRcProcessing(void)
     rcSmoothingData.setpointCutoffFrequency = rcSmoothingData.setpointCutoffSetting; //initialise to user's cutoff setting, but if 0, will be replaced with auto values from rcSmoothingSetFilterCutoffs()
     rcSmoothingData.throttleCutoffFrequency = rcSmoothingData.throttleCutoffSetting;
 #endif
+
+    areSmoothingCutoffsPending = true;
 
 #ifdef USE_FEEDFORWARD
     updateFeedforwardFilters(&pidRuntime);
