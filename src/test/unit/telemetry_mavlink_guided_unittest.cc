@@ -70,10 +70,30 @@ extern "C" {
         startIndex = index;
         return startResult;
     }
+
+    // The mission protocol, as far as the commands reach it. Mission items here: a
+    // DO_CHANGE_SPEED item leads each waypoint, so waypoint index = item seq / 2.
+    void mavMissionInit(void) {}
+    bool mavMissionHandleMessage(const mavlink_message_t *) { return false; }
+    void mavMissionUpdate(timeMs_t) {}
+    void mavMissionSendCurrent(void) {}
+    void mavMissionSaveIfDisarmed(void) {}
+    static unsigned missionItemCount = 20;
+    uint16_t mavMissionItemCount(void) { return missionItemCount; }
+    bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
+    {
+        if (seq >= missionItemCount) {
+            return false;
+        }
+        *index = seq / 2;
+        return true;
+    }
     static bool missionTakesOff;
     static int32_t missionTakeoffAltCm;
-    bool flightPlanNavMissionTakeoffAltitude(uint8_t, int32_t *altCm)
+    static int takeoffCheckIndex;
+    bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
     {
+        takeoffCheckIndex = index;
         *altCm = missionTakeoffAltCm;
         return missionTakesOff;
     }
@@ -127,6 +147,8 @@ protected:
         startIndex = -1;
         startResult = true;
         missionTakesOff = false;
+        takeoffCheckIndex = -1;
+        missionItemCount = 20;
         missionTakeoffAltCm = HERE_ALT_CM + 1000;
         speedOverrideCmS = -1;
         altitudeAvailable = true;
@@ -372,9 +394,44 @@ TEST_F(MavlinkGuidedTest, MissionStartStartsAtTheFirstItem)
     EXPECT_EQ(overrideMask, 0u);
 
     startResult = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 2);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+}
+
+// The first item is a mission item seq: speed items are not stored waypoints.
+TEST_F(MavlinkGuidedTest, MissionStartMapsTheFirstItemToItsWaypoint)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 7), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 3);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
+
+    // A seq is not limited to the range of a waypoint index
+    missionItemCount = 400;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 150);
+    missionItemCount = 20;
+}
+
+// The mission is flown to its end: the last item is the mission's last, or 0
+// for the whole mission.
+TEST_F(MavlinkGuidedTest, MissionStartRunsToTheLastItem)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 19), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 2);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 2);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 10), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, -1), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
 }
 
 TEST_F(MavlinkGuidedTest, AMissionThatTakesOffStartsFromTheGround)
@@ -439,6 +496,40 @@ TEST_F(MavlinkGuidedTest, AGroundMissionStartThatFailsLeavesTheThrottleLatch)
     EXPECT_EQ(overrideMask, 0u);
 }
 
+// The takeoff check and the start use the same waypoint: the first item is a
+// mission item seq, and a speed item leads the TAKEOFF.
+TEST_F(MavlinkGuidedTest, AGroundMissionStartChecksTheTakeoffOfTheMappedWaypoint)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(takeoffCheckIndex, 1);
+    EXPECT_EQ(startIndex, 1);
+    EXPECT_TRUE(throttleRaised);
+
+    // A seq above 255 is mapped, not truncated
+    throttleRaised = false;
+    missionItemCount = 400;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(takeoffCheckIndex, 150);
+    EXPECT_EQ(startIndex, 150);
+}
+
+// A seq that is not in the mission is denied before the takeoff check.
+TEST_F(MavlinkGuidedTest, AGroundMissionStartOfAnUnknownItemIsDenied)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(takeoffCheckIndex, -1);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_FALSE(throttleRaised);
+}
+
 TEST_F(MavlinkGuidedTest, GuidedCommandFromTheGcsEndsAFailsafe)
 {
     failsafeActive = true;
@@ -474,7 +565,7 @@ TEST_F(MavlinkGuidedTest, MissionStartFromTheGcsEndsAFailsafe)
     EXPECT_EQ(startIndex, -1);
 
     failsafeRecoverable = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 1);
     EXPECT_EQ(recoveryRequests, 1);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);

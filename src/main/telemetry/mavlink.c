@@ -1051,21 +1051,56 @@ static uint8_t handlePauseContinue(float continueF, uint32_t senderSysid)
     return flyGuided(&here, 0.0f, senderSysid);
 }
 
-static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
+// Mission items include DO_CHANGE_SPEED items that are not stored as waypoints.
+static bool missionItemToWaypointIndex(uint16_t seq, uint8_t *index)
+{
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    return mavMissionItemToWaypointIndex(seq, index);
+#else
+    // Without the mission protocol there are no speed items.
+    if (seq > UINT8_MAX) {
+        return false;
+    }
+    *index = seq;
+    return true;
+#endif
+}
+
+static uint16_t missionItemTotal(void)
+{
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    return mavMissionItemCount();
+#else
+    return flightPlanConfig()->waypointCount;
+#endif
+}
+
+static uint8_t handleMissionStart(float firstItemF, float lastItemF, uint32_t senderSysid)
 {
     uint32_t firstItem;
-    if (!cmdParamToUint32(firstItemF, UINT8_MAX, &firstItem)) {
+    uint32_t lastItem;
+    if (!cmdParamToUint32(firstItemF, UINT16_MAX, &firstItem) || !cmdParamToUint32(lastItemF, UINT16_MAX, &lastItem)) {
+        return MAV_RESULT_DENIED;
+    }
+    // The mission is flown to its end: the last item must be the mission's
+    // last, or 0, which ground stations send for the whole mission.
+    if (lastItem != 0 && lastItem + 1 != missionItemTotal()) {
+        return MAV_RESULT_DENIED;
+    }
+    // Map the item seq first: the takeoff check and the start use the same waypoint.
+    uint8_t firstIndex;
+    if (!missionItemToWaypointIndex(firstItem, &firstIndex)) {
         return MAV_RESULT_DENIED;
     }
     bool groundStart;
-    const uint8_t ready = missionStartReadiness(firstItem, &groundStart);
+    const uint8_t ready = missionStartReadiness(firstIndex, &groundStart);
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
     if (!gcsMayTakeOver(senderSysid)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
-    if (!flightPlanNavStartMission(firstItem)) {
+    if (!flightPlanNavStartMission(firstIndex)) {
         return MAV_RESULT_DENIED;
     }
     if (failsafeIsActive()) {
@@ -1193,7 +1228,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_DO_PAUSE_CONTINUE:
         return handlePauseContinue(param[0], cmd->senderSysid);
     case MAV_CMD_MISSION_START:
-        return handleMissionStart(param[0], cmd->senderSysid);
+        return handleMissionStart(param[0], param[1], cmd->senderSysid);
     case MAV_CMD_DO_CHANGE_SPEED:
         return handleChangeSpeed(param[0], param[1]);
     case MAV_CMD_DO_ORBIT:

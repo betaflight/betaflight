@@ -38,6 +38,7 @@ extern "C" {
     #include "config/config.h"
     #include "fc/rc_adjustments.h"
     #include "fc/runtime_config.h"
+    #include "flight/flight_plan_nav.h"
     #include "flight/mixer.h"
     #include "flight/pid.h"
     #include "flight/servos.h"
@@ -50,6 +51,7 @@ extern "C" {
     #include "msp/msp_box.h"
     #include "osd/osd.h"
     #include "pg/pg.h"
+    #include "pg/flight_plan.h"
     #include "pg/gps_rescue.h"
     #include "pg/pg_ids.h"
     #include "pg/beeper.h"
@@ -244,6 +246,19 @@ int32_t schedLoopStartCycles;
 int32_t taskGuardCycles;
 
 uint32_t micros(void) {return 0;}
+
+// flight plan executor, as far as the 'waypoint' command reaches it
+static bool navFlyingMission;
+static int navMissionChangedCalls;
+bool flightPlanNavIsFlyingMission(void) { return navFlyingMission; }
+void flightPlanNavMissionChanged(void) { navMissionChangedCalls++; }
+bool flightPlanNavIsActive(void) { return false; }
+flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_IDLE; }
+uint8_t flightPlanNavGetCurrentIndex(void) { return 0; }
+flightPlanAbortReason_e flightPlanNavGetAbortReason(void) { return FP_ABORT_NONE; }
+float flightPlanNavGetDistanceToWaypointM(void) { return -1.0f; }
+int32_t flightPlanNavGetBearingToWaypointDeciDeg(void) { return -1; }
+uint16_t flightPlanNavGetEtaSeconds(void) { return 0; }
 
 // serial_feature_map is referenced by printSerial(); the CLI unit tests do not
 // exercise it, so stubs are sufficient.
@@ -636,6 +651,80 @@ TEST(CLIUnittest, TestCliExecuteCommandRefusesWhenArmed)
     EXPECT_EQ(CLI_COMMAND_REFUSED, cliExecuteCommand("save", buf, sizeof(buf)));
     EXPECT_EQ(CLI_COMMAND_REFUSED, cliExecuteCommand("defaults nosave", buf, sizeof(buf)));
     armingFlags &= ~ARMED;
+    EXPECT_FALSE(cliMode);
+}
+
+// The CLI and the MAVLink mission protocol share the stored mission: an edit through either
+// restarts the mission, and neither may change it under the executor while it is flown.
+TEST(CLIUnittest, TestCliWaypointEditsNotifyNavigation)
+{
+    char buf[64];
+    memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+    navFlyingMission = false;
+    navMissionChangedCalls = 0;
+
+    cliExecuteCommand("waypoint insert 0 1.0 2.0 1000 500 FLYOVER 0 NONE", buf, sizeof(buf));
+    EXPECT_EQ(1, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(1, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint insert 1 1.5 2.5 1000 0 FLYBY 0 NONE", buf, sizeof(buf));
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(2, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint update 1 1.5 2.5 1200 300 FLYBY 0 NONE", buf, sizeof(buf));
+    EXPECT_EQ(1200, flightPlanConfig()->waypoints[1].altitude);
+    EXPECT_EQ(3, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint remove 0", buf, sizeof(buf));
+    EXPECT_EQ(1, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(4, navMissionChangedCalls);
+
+    // Reading the mission is not a change
+    cliExecuteCommand("waypoint list", buf, sizeof(buf));
+    EXPECT_EQ(4, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint clear", buf, sizeof(buf));
+    EXPECT_EQ(0, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(5, navMissionChangedCalls);
+
+    // A rejected edit changes nothing
+    cliExecuteCommand("waypoint remove 0", buf, sizeof(buf));
+    EXPECT_EQ(5, navMissionChangedCalls);
+    EXPECT_FALSE(cliMode);
+}
+
+TEST(CLIUnittest, TestCliWaypointRefusesEditsWhileTheMissionIsFlown)
+{
+    char buf[64];
+    memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+    cliExecuteCommand("waypoint insert 0 1.0 2.0 1000 500 FLYOVER 0 NONE", buf, sizeof(buf));
+    cliExecuteCommand("waypoint insert 1 1.5 2.5 1000 0 FLYBY 0 NONE", buf, sizeof(buf));
+    const flightPlanConfig_t before = *flightPlanConfig();
+
+    navFlyingMission = true;
+    navMissionChangedCalls = 0;
+
+    static const char * const edits[] = {
+        "waypoint clear",
+        "waypoint remove 0",
+        "waypoint insert 0 3.0 4.0 1000 0 FLYOVER 0 NONE",
+        "waypoint update 0 3.0 4.0 1000 0 FLYOVER 0 NONE",
+    };
+    for (const char *edit : edits) {
+        cliOutputReset();
+        cliExecuteCommand(edit, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "MISSION IS BEING FLOWN")) << edit;
+    }
+    EXPECT_EQ(0, memcmp(&before, flightPlanConfig(), sizeof(before)));
+    EXPECT_EQ(0, navMissionChangedCalls);
+
+    // Reading it is still allowed
+    cliOutputReset();
+    cliExecuteCommand("waypoint list", buf, sizeof(buf));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "MISSION IS BEING FLOWN"));
+
+    navFlyingMission = false;
+    memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
     EXPECT_FALSE(cliMode);
 }
 
