@@ -1238,9 +1238,14 @@ TEST_F(MavlinkMissionSpeedTest, AYawRateIsNoMissionItem)
     EXPECT_EQ(items[3].command, MAV_CMD_DO_CHANGE_SPEED);
     EXPECT_EQ(items[4].x, 400);
 
+    // A start at the item after the yaw rate starts at the yaw rate, which modifies its leg
     uint8_t index;
     ASSERT_TRUE(mavMissionItemToWaypointIndex(2, &index));
-    EXPECT_EQ(index, 2);
+    EXPECT_EQ(index, 1);
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(1, &index));     // its speed item
+    EXPECT_EQ(index, 1);
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(0, &index));
+    EXPECT_EQ(index, 0);
     ASSERT_TRUE(mavMissionItemToWaypointIndex(4, &index));
     EXPECT_EQ(index, 3);
 
@@ -1252,6 +1257,23 @@ TEST_F(MavlinkMissionSpeedTest, AYawRateIsNoMissionItem)
     EXPECT_EQ(current().total, 5);
     s_navIndex = 3;
     EXPECT_EQ(current().seq, 4);
+}
+
+// A default MISSION_START (item 0) applies a leading yaw rate before the takeoff
+TEST_F(MavlinkMissionSpeedTest, AStartAtTheFirstItemIncludesALeadingYawRate)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 3;
+    plan->waypoints[0] = withSpeed(makeWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE), 45);
+    plan->waypoints[1] = makeWaypoint(100, 100, 2000, WAYPOINT_TYPE_TAKEOFF);
+    plan->waypoints[2] = makeWaypoint(200, 200, 2000, WAYPOINT_TYPE_FLYOVER);
+
+    uint8_t index;
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(0, &index));
+    EXPECT_EQ(index, 0);
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(1, &index));
+    EXPECT_EQ(index, 2);
+    EXPECT_FALSE(mavMissionItemToWaypointIndex(2, &index));
 }
 
 TEST_F(MavlinkMissionSpeedTest, UploadRejectsSetYawSpeed)

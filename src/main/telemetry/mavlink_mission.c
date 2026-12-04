@@ -398,11 +398,20 @@ uint16_t mavMissionItemCount(void)
     return missionItemCount(flightPlanConfig());
 }
 
+// Where the executor starts for item seq (MISSION_START, SET_CURRENT): at the
+// waypoint of the item, or at the YAW_RATE waypoints just before it, which have
+// no item of their own and modify the leg it starts.
 bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
 {
     const flightPlanConfig_t *plan = flightPlanConfig();
     bool isSpeedItem;
-    return missionItemAt(plan, seq, index, &isSpeedItem) && *index < plan->waypointCount;
+    if (!missionItemAt(plan, seq, index, &isSpeedItem) || *index >= plan->waypointCount) {
+        return false;
+    }
+    while (*index > 0 && !waypointIsMissionItem(&plan->waypoints[*index - 1])) {
+        (*index)--;
+    }
+    return true;
 }
 
 // Keeps the numbering of the upload just stored, unless it is the canonical one.
