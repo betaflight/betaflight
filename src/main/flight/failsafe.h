@@ -105,9 +105,6 @@ typedef struct failsafeState_s {
 #if ENABLE_RESCUE_PLAN
     uint32_t autopilotEngageDeadline;       // grace window for core.c to engage a staged rescue mission
 #endif
-#if defined(USE_ALTITUDE_HOLD) && !defined(USE_WING)
-    float landingLowestAltitudeCm;          // lowest point an altitude hold landing has come down to
-#endif
 } failsafeState_t;
 
 void failsafeInit(void);

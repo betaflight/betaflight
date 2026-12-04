@@ -1269,8 +1269,8 @@ bool crashRecoveryModeActive(void) { return false; }
 
 bool testAltHoldActive = false;
 bool isAltHoldActive(void) { return testAltHoldActive; }
-float testAltitudeCm = 0.0f;
-float getAltitudeCmControl(void) { return testAltitudeCm; }
+float testVerticalVelocityCmS = 0.0f;
+float getAltitudeDerivativeControl(void) { return testVerticalVelocityCmS; }
 void pinioBoxTaskControl(void) {}
 
 bool usbCableIsInserted(void)
@@ -1302,15 +1302,17 @@ TEST_F(FlightFailsafeGcsTest, GcsLossMissionFallsBackWhenItAbortsWhileRcIsUp)
 
 extern "C" {
     extern bool testAltHoldActive;
-    extern float testAltitudeCm;
+    extern float testVerticalVelocityCmS;
 }
 
 class FlightFailsafeAltHoldLandingTest : public FlightFailsafeGcsTest {
 protected:
     void SetUp() override {
         FlightFailsafeGcsTest::SetUp();
+        landingTimeMs = failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+        autopilotConfigMutable()->landingDescentRate = 10;
         testAltHoldActive = true;
-        testAltitudeCm = 1000.0f;
+        testVerticalVelocityCmS = -10.0f;
         testGcsLost = true;
         tickLinkUp(10);
         ASSERT_EQ(FAILSAFE_LANDING, failsafePhase());
@@ -1318,18 +1320,17 @@ protected:
 
     void TearDown() override {
         testAltHoldActive = false;
-        testAltitudeCm = 0.0f;
+        testVerticalVelocityCmS = 0.0f;
         FlightFailsafeGcsTest::TearDown();
     }
 
-    const uint32_t landingTimeMs = failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+    uint32_t landingTimeMs = 0;
 };
 
 TEST_F(FlightFailsafeAltHoldLandingTest, KeepsLandingPastTheLandingTimeWhileItComesDown)
 {
     for (int i = 0; i < 6; i++) {
         tickLinkUp(landingTimeMs / 2);
-        testAltitudeCm -= 60.0f;
     }
     tickLinkUp(1);
     EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
@@ -1338,9 +1339,8 @@ TEST_F(FlightFailsafeAltHoldLandingTest, KeepsLandingPastTheLandingTimeWhileItCo
 
 TEST_F(FlightFailsafeAltHoldLandingTest, DisarmsWhenItStopsComingDownForTheLandingTime)
 {
-    tickLinkUp(landingTimeMs / 2);
-    testAltitudeCm -= 60.0f;
-    tickLinkUp(1);
+    tickLinkUp(landingTimeMs);
+    testVerticalVelocityCmS = 0.0f;
     tickLinkUp(landingTimeMs);
     EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
 
@@ -1349,12 +1349,11 @@ TEST_F(FlightFailsafeAltHoldLandingTest, DisarmsWhenItStopsComingDownForTheLandi
     EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
 }
 
-TEST_F(FlightFailsafeAltHoldLandingTest, SmallWobblesDoNotStartTheTimeAgain)
+TEST_F(FlightFailsafeAltHoldLandingTest, SlowDriftOnTheGroundDoesNotStartTheTimeAgain)
 {
-    for (int i = 0; i < 4; i++) {
-        tickLinkUp(landingTimeMs / 4);
-        testAltitudeCm += (i % 2) ? 40.0f : -40.0f;
-    }
+    testVerticalVelocityCmS = -4.0f;
+    tickLinkUp(landingTimeMs / 2);
+    tickLinkUp(landingTimeMs / 2);
     tickLinkUp(1);
     EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
 }
@@ -1363,7 +1362,6 @@ TEST_F(FlightFailsafeAltHoldLandingTest, WithoutAltHoldTheLandingTimeIsFixed)
 {
     testAltHoldActive = false;
     tickLinkUp(landingTimeMs / 2);
-    testAltitudeCm -= 200.0f;
     tickLinkUp(landingTimeMs / 2);
     tickLinkUp(1);
     EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());

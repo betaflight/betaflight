@@ -183,17 +183,11 @@ static void failsafeStartLandingTime(void)
 }
 
 #if defined(USE_ALTITUDE_HOLD) && !defined(USE_WING)
-#define FAILSAFE_LANDING_PROGRESS_CM 50.0f
-
 // an altitude hold landing can take longer than the landing time from height or at a slow
-// landing rate, so each step down starts the time again; one that stops coming down still ends
-static void failsafeKeepLandingWhileItComesDown(void)
+// landing rate, so its time only runs once it stops coming down
+static bool failsafeAltHoldIsComingDown(void)
 {
-    const float altitudeCm = getAltitudeCmControl();
-    if (altitudeCm < failsafeState.landingLowestAltitudeCm - FAILSAFE_LANDING_PROGRESS_CM) {
-        failsafeState.landingLowestAltitudeCm = altitudeCm;
-        failsafeStartLandingTime();
-    }
+    return getAltitudeDerivativeControl() < -0.5f * autopilotConfig()->landingDescentRate;
 }
 #endif
 
@@ -353,9 +347,6 @@ static void failsafeStartProcedure(failsafeProcedure_e procedure)
             ENABLE_FLIGHT_MODE(FAILSAFE_MODE);
             failsafeState.phase = FAILSAFE_LANDING;
             failsafeStartLandingTime();
-#if defined(USE_ALTITUDE_HOLD) && !defined(USE_WING)
-            failsafeState.landingLowestAltitudeCm = getAltitudeCmControl();
-#endif
             break;
 
         case FAILSAFE_PROCEDURE_DROP_IT:
@@ -574,8 +565,8 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
                     }
 #endif
 #if defined(USE_ALTITUDE_HOLD) && !defined(USE_WING)
-                    if (isAltHoldActive()) {
-                        failsafeKeepLandingWhileItComesDown();
+                    if (isAltHoldActive() && failsafeAltHoldIsComingDown()) {
+                        failsafeStartLandingTime();
                     }
 #endif
                     if (failsafeShouldHaveCausedLandingByNow() || crashRecoveryModeActive() || !armed) {
