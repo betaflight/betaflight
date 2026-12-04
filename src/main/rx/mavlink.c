@@ -72,6 +72,7 @@ typedef enum {
 typedef struct mavlinkRcInput_s {
     uint16_t channels[MAVLINK_CHANNEL_COUNT];
     volatile timeUs_t frameTimeUs;
+    volatile timeMs_t frameTimeMs;
     volatile bool newFrame;
     volatile uint32_t frameCount;
     uint32_t expiredFrameCount;
@@ -141,6 +142,7 @@ void mavlinkRxHandleMessage(const mavlink_rc_channels_override_t *msg)
     }
 
     overrideInput.frameTimeUs = micros();
+    overrideInput.frameTimeMs = millis();
     overrideInput.frameCount++;
     overrideInput.newFrame = true;
 }
@@ -196,6 +198,7 @@ void mavlinkRxHandleManualControl(const mavlink_message_t *msg)
 
     memcpy(manualInput.channels, channels, sizeof(channels));
     manualInput.frameTimeUs = micros();
+    manualInput.frameTimeMs = millis();
     manualInput.frameCount++;
     manualInput.newFrame = true;
 #else
@@ -279,7 +282,7 @@ static uint8_t mavlinkDeliverRcInput(mavlinkRcInput_t *input, rxRuntimeState_t *
     input->newFrame = false;
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
     stickSourceSeen = true;
-    stickSourceLastMs = millis();
+    stickSourceLastMs = input->frameTimeMs;
 #endif
     memcpy(mavlinkChannelData, input->channels, sizeof(mavlinkChannelData));
     rxRuntimeState->lastRcFrameTimeUs = input->frameTimeUs;

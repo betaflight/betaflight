@@ -731,6 +731,31 @@ TEST_F(MavlinkRxTest, GcsNeutralHoldsWhenAHeartbeatFollowsTheLastStickFrame)
     EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
 }
 
+TEST_F(MavlinkRxTest, GcsNeutralHoldsWhenAHeartbeatComesBeforeTheLastStickFrameIsDelivered)
+{
+    uint16_t ch[18];
+    for (int i = 0; i < 18; i++) {
+        ch[i] = 1300;
+    }
+    gcsHeartbeat();
+    armingFlags = ARMED;
+    throttleRaised = true;
+    flightModeFlags = POS_HOLD_MODE;
+    sendOverride(ch);
+    advanceUs(10000);
+    gcsHeartbeat();
+    advanceUs(10000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    advanceUs(480001);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    EXPECT_EQ(readChannel(THROTTLE), PWM_RANGE_MIN);
+
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+}
+
 TEST_F(MavlinkRxTest, GcsNeutralDoesNotHoldWhenTheHeartbeatsStopBeforeTheLastStickFrame)
 {
     uint16_t ch[18];
