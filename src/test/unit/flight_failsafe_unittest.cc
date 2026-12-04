@@ -1081,6 +1081,11 @@ flightPlanNavState_e flightPlanNavGetState(void)
 void beeperConfirmationBeeps(uint8_t beepCount) { UNUSED(beepCount); }
 
 bool crashRecoveryModeActive(void) { return false; }
+
+bool testAltHoldActive = false;
+bool isAltHoldActive(void) { return testAltHoldActive; }
+float testVerticalVelocityCmS = 0.0f;
+float getAltitudeDerivativeControl(void) { return testVerticalVelocityCmS; }
 void pinioBoxTaskControl(void) {}
 
 bool usbCableIsInserted(void)
@@ -1092,4 +1097,71 @@ bool mspSerialIsConfiguratorActive(void)
 {
     return false;
 }
+}
+
+extern "C" {
+    extern bool testAltHoldActive;
+    extern float testVerticalVelocityCmS;
+}
+
+class FlightFailsafeAltHoldLandingTest : public FlightFailsafeAutopilotTest {
+protected:
+    void SetUp() override {
+        FlightFailsafeAutopilotTest::SetUp();
+        landingTimeMs = failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+        autopilotConfigMutable()->rxLossPolicy = AP_RX_LOSS_DISABLE;
+        autopilotConfigMutable()->landingDescentRate = 10;
+        testAltHoldActive = true;
+        testVerticalVelocityCmS = -10.0f;
+        loseRxIntoStage2();
+        ASSERT_EQ(FAILSAFE_LANDING, failsafePhase());
+    }
+
+    void TearDown() override {
+        testAltHoldActive = false;
+        testVerticalVelocityCmS = 0.0f;
+        FlightFailsafeAutopilotTest::TearDown();
+    }
+
+    uint32_t landingTimeMs = 0;
+};
+
+TEST_F(FlightFailsafeAltHoldLandingTest, KeepsLandingPastTheLandingTimeWhileItComesDown)
+{
+    for (int i = 0; i < 6; i++) {
+        tickLinkStillDown(landingTimeMs / 2);
+    }
+    tickLinkStillDown(1);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(FlightFailsafeAltHoldLandingTest, DisarmsWhenItStopsComingDownForTheLandingTime)
+{
+    tickLinkStillDown(landingTimeMs);
+    testVerticalVelocityCmS = 0.0f;
+    tickLinkStillDown(landingTimeMs);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+
+    tickLinkStillDown(1);
+    EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+    EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(FlightFailsafeAltHoldLandingTest, SlowDriftOnTheGroundDoesNotStartTheTimeAgain)
+{
+    testVerticalVelocityCmS = -4.0f;
+    tickLinkStillDown(landingTimeMs / 2);
+    tickLinkStillDown(landingTimeMs / 2);
+    tickLinkStillDown(1);
+    EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+}
+
+TEST_F(FlightFailsafeAltHoldLandingTest, WithoutAltHoldTheLandingTimeIsFixed)
+{
+    testAltHoldActive = false;
+    tickLinkStillDown(landingTimeMs / 2);
+    tickLinkStillDown(landingTimeMs / 2);
+    tickLinkStillDown(1);
+    EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
 }

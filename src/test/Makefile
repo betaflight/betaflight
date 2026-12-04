@@ -339,6 +339,7 @@ flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/pg/autopilot.c
 
 flight_failsafe_unittest_DEFINES := \
+		USE_ALTITUDE_HOLD= \
 		USE_GPS_RESCUE= \
 		ENABLE_FLIGHT_PLAN=1
 
