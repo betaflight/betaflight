@@ -4332,25 +4332,16 @@ RAM_CODE static void cliRxBind(const char *cmdName, char *cmdline)
 
 static void printMap(dumpFlags_t dumpMask, const rxConfig_t *rxConfig, const rxConfig_t *defaultRxConfig, const char *headingStr)
 {
-    bool equalsDefault = true;
-    char buf[16];
-    char bufDefault[16];
-    uint32_t i;
+    char buf[RX_MAPPABLE_CHANNEL_COUNT + 1];
+    char bufDefault[RX_MAPPABLE_CHANNEL_COUNT + 1];
 
-    headingStr = cliPrintSectionHeading(dumpMask, false, headingStr);
-    for (i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
-        buf[rxConfig->rcmap[i]] = rcChannelLetters[i];
-        if (defaultRxConfig) {
-            bufDefault[defaultRxConfig->rcmap[i]] = rcChannelLetters[i];
-            equalsDefault = equalsDefault && (rxConfig->rcmap[i] == defaultRxConfig->rcmap[i]);
-        }
-    }
-    buf[i] = '\0';
+    rcmapToString(rxConfig->rcmap, buf);
+    const bool equalsDefault = !defaultRxConfig || !memcmp(rxConfig->rcmap, defaultRxConfig->rcmap, sizeof(rxConfig->rcmap));
 
     headingStr = cliPrintSectionHeading(dumpMask, !equalsDefault, headingStr);
     const char *formatMap = "map %s";
     if (defaultRxConfig) {
-        bufDefault[i] = '\0';
+        rcmapToString(defaultRxConfig->rcmap, bufDefault);
         cliDefaultPrintLinef(dumpMask, equalsDefault, formatMap, bufDefault);
     }
     cliDumpPrintLinef(dumpMask, equalsDefault, formatMap, buf);
@@ -4358,37 +4349,40 @@ static void printMap(dumpFlags_t dumpMask, const rxConfig_t *rxConfig, const rxC
 
 RAM_CODE static void cliMap(const char *cmdName, char *cmdline)
 {
-    uint32_t i;
     char buf[RX_MAPPABLE_CHANNEL_COUNT + 1];
 
-    uint32_t len = strlen(cmdline);
+    const uint32_t len = strlen(cmdline);
     if (len == RX_MAPPABLE_CHANNEL_COUNT) {
-
-        for (i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
+        // one char per radio channel: a function letter, or RCMAP_UNMAPPED_CHAR for an unused channel
+        for (uint32_t i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
             buf[i] = toupper((unsigned char)cmdline[i]);
         }
-        buf[i] = '\0';
+        buf[RX_MAPPABLE_CHANNEL_COUNT] = '\0';
 
-        for (i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
-            buf[i] = toupper((unsigned char)cmdline[i]);
-
-            if (strchr(rcChannelLetters, buf[i]) && !strchr(buf + i + 1, buf[i]))
+        for (uint32_t i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
+            if (buf[i] == RCMAP_UNMAPPED_CHAR) {
                 continue;
+            }
+            const char *letter = strchr(rcChannelLetters, buf[i]);
+            if (!letter || letter >= rcChannelLetters + RX_MAPPABLE_CHANNEL_COUNT || strchr(buf + i + 1, buf[i])) {
+                cliShowParseError(cmdName);
+                return;
+            }
+        }
 
-            cliShowParseError(cmdName);
+        rxConfig_t candidate = *rxConfig();
+        parseRcChannels(buf, &candidate);
+        if (!rcmapIsValid(candidate.rcmap)) {
+            cliPrintErrorLinef(cmdName, "THROTTLE (T) MUST BE MAPPED");
             return;
         }
-        parseRcChannels(buf, rxConfigMutable());
+        memcpy(rxConfigMutable()->rcmap, candidate.rcmap, sizeof(candidate.rcmap));
     } else if (len > 0) {
         cliShowInvalidArgumentCountError(cmdName);
         return;
     }
 
-    for (i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
-        buf[rxConfig()->rcmap[i]] = rcChannelLetters[i];
-    }
-
-    buf[i] = '\0';
+    rcmapToString(rxConfig()->rcmap, buf);
     cliPrintLinef("map %s", buf);
 }
 
