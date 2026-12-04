@@ -277,6 +277,10 @@ static uint8_t mavlinkDeliverRcInput(mavlinkRcInput_t *input, rxRuntimeState_t *
         return RX_FRAME_PENDING;
     }
     input->newFrame = false;
+#if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
+    stickSourceSeen = true;
+    stickSourceLastMs = millis();
+#endif
     memcpy(mavlinkChannelData, input->channels, sizeof(mavlinkChannelData));
     rxRuntimeState->lastRcFrameTimeUs = input->frameTimeUs;
     return RX_FRAME_COMPLETE;
@@ -306,10 +310,6 @@ static uint8_t mavlinkFrameStatus(rxRuntimeState_t *rxRuntimeState)
     const timeUs_t currentTimeUs = micros();
     const mavlinkRcSource_e source = mavlinkSelectRcSource(currentTimeUs);
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
-    if (source == MAVLINK_RC_SOURCE_OVERRIDE || source == MAVLINK_RC_SOURCE_MANUAL) {
-        stickSourceSeen = true;
-        stickSourceLastMs = millis();
-    }
     activeRcSource = source;
 #endif
     switch (source) {

@@ -705,6 +705,56 @@ TEST_F(MavlinkRxTest, GcsNeutralDoesNotHoldWhenATransmitterLinkDies)
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
 }
 
+TEST_F(MavlinkRxTest, GcsNeutralHoldsWhenAHeartbeatFollowsTheLastStickFrame)
+{
+    uint16_t ch[18];
+    for (int i = 0; i < 18; i++) {
+        ch[i] = 1300;
+    }
+    gcsHeartbeat();
+    armingFlags = ARMED;
+    throttleRaised = true;
+    flightModeFlags = POS_HOLD_MODE;
+    sendOverride(ch);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    advanceUs(100000);
+    gcsHeartbeat();
+    advanceUs(300000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+
+    advanceUs(100001);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    EXPECT_EQ(readChannel(THROTTLE), PWM_RANGE_MIN);
+
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralDoesNotHoldWhenTheHeartbeatsStopBeforeTheLastStickFrame)
+{
+    uint16_t ch[18];
+    for (int i = 0; i < 18; i++) {
+        ch[i] = 1300;
+    }
+    gcsHeartbeat();
+    armingFlags = ARMED;
+    throttleRaised = true;
+    flightModeFlags = POS_HOLD_MODE;
+    advanceUs(50000);
+    sendOverride(ch);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    advanceUs(400000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+
+    advanceUs(100001);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
 TEST_F(MavlinkRxTest, GcsNeutralHoldsStraightAfterItStarts)
 {
     gcsHeartbeat();
