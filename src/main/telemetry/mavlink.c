@@ -294,7 +294,7 @@ static void mavlinkSendSystemTime(void)
     mavlinkSerialWrite(mavBuffer, msgLength);
 }
 
-static void handleHeartbeatRx(const mavlink_message_t *msg)
+static void handleHeartbeatRx(const mavlink_message_t *msg, timeMs_t rxTimeMs)
 {
     if (msg->compid == MAV_COMP_ID_TELEMETRY_RADIO) {
         return;
@@ -312,7 +312,7 @@ static void handleHeartbeatRx(const mavlink_message_t *msg)
         gcsSysid = msg->sysid;
     }
     if (msg->sysid == gcsSysid) {
-        gcsLastSeenMs = millis();
+        gcsLastSeenMs = rxTimeMs;
     }
 }
 
@@ -1337,11 +1337,11 @@ static bool radioStatusIsFresh(timeMs_t nowMs)
     return radioStatusFresh;
 }
 
-static void mavlinkDispatch(const mavlink_message_t *msg)
+static void mavlinkDispatch(const mavlink_message_t *msg, timeMs_t rxTimeMs)
 {
     switch (msg->msgid) {
     case MAVLINK_MSG_ID_HEARTBEAT:
-        handleHeartbeatRx(msg);
+        handleHeartbeatRx(msg, rxTimeMs);
         break;
     case MAVLINK_MSG_ID_RADIO_STATUS:
         radioStatusReceived(mavlink_msg_radio_status_get_txbuf(msg));
@@ -1387,7 +1387,7 @@ static void mavlinkProcessIncoming(void)
     while (rxBudget-- && rxBytesWaiting-- > 0) {
         const uint8_t c = serialRead(mavlinkPort);
         if (mavlink_parse_char(MAVLINK_COMM_1, c, &mavRxMsg, &mavRxStatus) == MAVLINK_FRAMING_OK) {
-            mavlinkDispatch(&mavRxMsg);
+            mavlinkDispatch(&mavRxMsg, millis());
         }
     }
 
@@ -1414,9 +1414,10 @@ static void mavlinkProcessIncoming(void)
 static void mavlinkProcessQueueMessages(void)
 {
     uint8_t rxBudget = MAVLINK_RX_QUEUE_SIZE;
-    while (rxBudget-- && mavlinkGetNextQueueMessage(&mavRxMsg)) {
+    timeMs_t rxTimeMs;
+    while (rxBudget-- && mavlinkGetNextQueueMessage(&mavRxMsg, &rxTimeMs)) {
         if (!mavlinkPortOwned) {
-            mavlinkDispatch(&mavRxMsg);
+            mavlinkDispatch(&mavRxMsg, rxTimeMs);
         }
     }
 }

@@ -96,17 +96,19 @@ static void mavlinkAddMessageToQueue(void)
     const uint8_t next = (head + 1) % MAVLINK_RX_QUEUE_SIZE;
     if (next != __atomic_load_n(&mavlinkRxQueue.tail, __ATOMIC_ACQUIRE)) {
         mavlinkRxQueue.msgs[head] = mavRecvMsg;
+        mavlinkRxQueue.rxTimeMs[head] = millis();
         __atomic_store_n(&mavlinkRxQueue.head, next, __ATOMIC_RELEASE);
     }
 }
 
-bool mavlinkGetNextQueueMessage(mavlink_message_t *msg)
+bool mavlinkGetNextQueueMessage(mavlink_message_t *msg, timeMs_t *rxTimeMs)
 {
     const uint8_t tail = mavlinkRxQueue.tail;
     if (tail == __atomic_load_n(&mavlinkRxQueue.head, __ATOMIC_ACQUIRE)) {
         return false;
     }
     *msg = mavlinkRxQueue.msgs[tail];
+    *rxTimeMs = mavlinkRxQueue.rxTimeMs[tail];
     __atomic_store_n(&mavlinkRxQueue.tail, (tail + 1) % MAVLINK_RX_QUEUE_SIZE, __ATOMIC_RELEASE);
     return true;
 }

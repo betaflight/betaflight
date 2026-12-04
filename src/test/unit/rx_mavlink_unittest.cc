@@ -122,6 +122,8 @@ protected:
     rxConfig_t rxConfig;
     rxRuntimeState_t rxRuntimeState;
 
+    timeMs_t rxTimeMs = 0;
+
     void SetUp() override
     {
         memset(&rxConfig, 0, sizeof(rxConfig));
@@ -153,7 +155,7 @@ protected:
         lastTxbuf = 0;
 
         mavlink_message_t drained;
-        while (mavlinkGetNextQueueMessage(&drained)) {
+        while (mavlinkGetNextQueueMessage(&drained, &rxTimeMs)) {
         }
 
         ASSERT_TRUE(mavlinkRxInit(&rxConfig, &rxRuntimeState));
@@ -322,7 +324,7 @@ TEST_F(MavlinkRxTest, OverrideAndRadioStatusAreNotQueued)
     sendRadioStatus(200, 60, 80);
 
     mavlink_message_t msg;
-    EXPECT_FALSE(mavlinkGetNextQueueMessage(&msg));
+    EXPECT_FALSE(mavlinkGetNextQueueMessage(&msg, &rxTimeMs));
 }
 
 TEST_F(MavlinkRxTest, RadioStatusTxBufGoesToTelemetry)
@@ -354,12 +356,28 @@ TEST_F(MavlinkRxTest, OtherMessagesQueueInOrder)
     sendHeartbeat(251);
 
     mavlink_message_t msg;
-    ASSERT_TRUE(mavlinkGetNextQueueMessage(&msg));
+    ASSERT_TRUE(mavlinkGetNextQueueMessage(&msg, &rxTimeMs));
     EXPECT_EQ(msg.msgid, MAVLINK_MSG_ID_HEARTBEAT);
     EXPECT_EQ(msg.sysid, 250);
-    ASSERT_TRUE(mavlinkGetNextQueueMessage(&msg));
+    ASSERT_TRUE(mavlinkGetNextQueueMessage(&msg, &rxTimeMs));
     EXPECT_EQ(msg.sysid, 251);
-    EXPECT_FALSE(mavlinkGetNextQueueMessage(&msg));
+    EXPECT_FALSE(mavlinkGetNextQueueMessage(&msg, &rxTimeMs));
+}
+
+TEST_F(MavlinkRxTest, QueuedMessagesKeepTheirArrivalTime)
+{
+    sendHeartbeat(250);
+    const timeMs_t firstMs = millis();
+    advanceUs(50000);
+    sendHeartbeat(251);
+    const timeMs_t secondMs = millis();
+    advanceUs(100000);
+
+    mavlink_message_t msg;
+    ASSERT_TRUE(mavlinkGetNextQueueMessage(&msg, &rxTimeMs));
+    EXPECT_EQ(rxTimeMs, firstMs);
+    ASSERT_TRUE(mavlinkGetNextQueueMessage(&msg, &rxTimeMs));
+    EXPECT_EQ(rxTimeMs, secondMs);
 }
 
 TEST_F(MavlinkRxTest, FullQueueDropsNewestMessages)
@@ -370,7 +388,7 @@ TEST_F(MavlinkRxTest, FullQueueDropsNewestMessages)
 
     mavlink_message_t msg;
     int count = 0;
-    while (mavlinkGetNextQueueMessage(&msg)) {
+    while (mavlinkGetNextQueueMessage(&msg, &rxTimeMs)) {
         EXPECT_EQ(msg.sysid, 100 + count);
         count++;
     }
@@ -456,7 +474,7 @@ TEST_F(MavlinkRxTest, ManualControlIsNotQueued)
 {
     sendManual(0, 0, 0, 0);
     mavlink_message_t queued;
-    EXPECT_FALSE(mavlinkGetNextQueueMessage(&queued));
+    EXPECT_FALSE(mavlinkGetNextQueueMessage(&queued, &rxTimeMs));
 }
 
 TEST_F(MavlinkRxTest, OverrideWinsOverManualControl)
