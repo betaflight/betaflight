@@ -693,14 +693,49 @@ TEST_F(MavlinkRxTest, GcsNeutralDoesNotHoldWhenATransmitterLinkDies)
     flightModeFlags = POS_HOLD_MODE;
     sendOverride(ch);
     EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    advanceUs(250000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
 
-    advanceUs(500001);
+    advanceUs(250001);
     EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
     EXPECT_EQ(readChannel(THROTTLE), PWM_RANGE_MIN);
 
     gcsFresh = false;
     advanceUs(20000);
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralHoldsStraightAfterItStarts)
+{
+    gcsHeartbeat();
+    armingFlags = ARMED;
+    throttleRaised = true;
+    flightModeFlags = POS_HOLD_MODE;
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralHoldsAfterTheJoystickStopsAndTheGcsCarriesOn)
+{
+    gcsHeartbeat();
+    armingFlags = ARMED;
+    throttleRaised = true;
+    flightModeFlags = POS_HOLD_MODE;
+    sendManual(0, 0, 500, 0);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    advanceUs(500001);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    advanceUs(500000);
+    gcsHeartbeat();
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
 }
 
 TEST_F(MavlinkRxTest, GcsNeutralDoesNotComeBackAfterAGap)
@@ -731,6 +766,20 @@ TEST_F(MavlinkRxTest, GcsNeutralKeepsGoingThroughTheGcsFailsafe)
     gcsLossActive = false;
     advanceUs(20000);
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralKeepsGoingWhenTheGcsComesBackDuringItsFailsafe)
+{
+    flyOnGcsInPosHold();
+    gcsFresh = false;
+    gcsLossActive = true;
+    flightModeFlags = ANGLE_MODE;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    advanceUs(20000);
+    gcsHeartbeat();
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
 }
 
 TEST_F(MavlinkRxTest, GcsNeutralStopsWhenDisarmedAfterTheGcsFailsafe)

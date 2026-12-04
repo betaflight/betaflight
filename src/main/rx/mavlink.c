@@ -205,7 +205,8 @@ void mavlinkRxHandleManualControl(const mavlink_message_t *msg)
 
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
 static mavlinkRcSource_e activeRcSource;
-static timeMs_t gcsNeutralSinceMs;
+static bool stickSourceSeen;
+static timeMs_t stickSourceLastMs;
 
 static bool mavlinkGcsNeutralModeAllowed(void)
 {
@@ -216,9 +217,9 @@ static bool mavlinkGcsNeutralModeAllowed(void)
 #if ENABLE_MAVLINK_GCS_FAILSAFE
 static bool mavlinkGcsNeutralHoldsForFailsafe(void)
 {
-    // a transmitter link that dies takes the GCS heartbeats with it, before the neutral sticks take over
+    // a transmitter link that dies takes the GCS heartbeats with it, before its sticks time out
     const bool flyingOnGcs = activeRcSource == MAVLINK_RC_SOURCE_GCS_NEUTRAL
-        && cmpTimeMs(mavlinkGcsLastSeenMs(), gcsNeutralSinceMs) > 0;
+        && (!stickSourceSeen || cmpTimeMs(mavlinkGcsLastSeenMs(), stickSourceLastMs) > 0);
     return ARMING_FLAG(ARMED)
         && flyingOnGcs
         && mavlinkGcsConfig()->failsafeAction != MAVLINK_GCS_FS_ACTION_OFF
@@ -228,8 +229,8 @@ static bool mavlinkGcsNeutralHoldsForFailsafe(void)
 
 static bool mavlinkGcsNeutralAllowed(void)
 {
-    if (mavlinkGcsIsFresh(millis())) {
-        return mavlinkGcsNeutralModeAllowed();
+    if (mavlinkGcsIsFresh(millis()) && mavlinkGcsNeutralModeAllowed()) {
+        return true;
     }
 #if ENABLE_MAVLINK_GCS_FAILSAFE
     return mavlinkGcsNeutralHoldsForFailsafe();
@@ -305,8 +306,9 @@ static uint8_t mavlinkFrameStatus(rxRuntimeState_t *rxRuntimeState)
     const timeUs_t currentTimeUs = micros();
     const mavlinkRcSource_e source = mavlinkSelectRcSource(currentTimeUs);
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
-    if (source == MAVLINK_RC_SOURCE_GCS_NEUTRAL && activeRcSource != MAVLINK_RC_SOURCE_GCS_NEUTRAL) {
-        gcsNeutralSinceMs = millis();
+    if (source == MAVLINK_RC_SOURCE_OVERRIDE || source == MAVLINK_RC_SOURCE_MANUAL) {
+        stickSourceSeen = true;
+        stickSourceLastMs = millis();
     }
     activeRcSource = source;
 #endif
@@ -400,6 +402,7 @@ bool mavlinkRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
     gcsNeutralFrameTimeUs = 0;
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
     activeRcSource = MAVLINK_RC_SOURCE_NONE;
+    stickSourceSeen = false;
 #endif
     for (int i = 0; i < MAVLINK_CHANNEL_COUNT; ++i) {
         mavlinkChannelData[i] = rxConfig->midrc;
