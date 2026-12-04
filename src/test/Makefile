@@ -344,6 +344,7 @@ flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/pg/mavlink_gcs.c
 
 flight_failsafe_unittest_DEFINES := \
+		USE_ALTITUDE_HOLD= \
 		USE_GPS_RESCUE= \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_FLIGHT_PLAN=1 \
@@ -609,6 +610,7 @@ rx_mavlink_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_REMOTE_ARM=1 \
 		ENABLE_FLIGHT_PLAN=1 \
+		ENABLE_MAVLINK_GCS_FAILSAFE=1 \
 		USE_RX_LINK_QUALITY_INFO= \
 		USE_RX_RSSI_DBM= \
 		USE_RX_RSNR=
@@ -722,6 +724,12 @@ settings_value_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/pg/pg.c
+
+sitl_attitude_unittest_SRC := \
+		$(TEST_DIR)/sitl_attitude_unittest_c.c
+
+sitl_attitude_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
 
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
@@ -844,6 +852,7 @@ telemetry_mavlink_link_unittest_SRC := \
 
 telemetry_mavlink_link_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
+		USE_SERIALRX_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \

@@ -29,9 +29,10 @@ bool mavlinkRxInit(const rxConfig_t *initialRxConfig, rxRuntimeState_t *rxRuntim
 #define MAVLINK_RX_QUEUE_SIZE 16
 typedef struct mavlinkRxQueue_s {
     mavlink_message_t msgs[MAVLINK_RX_QUEUE_SIZE];
+    timeMs_t rxTimeMs[MAVLINK_RX_QUEUE_SIZE];
     volatile uint8_t head;
     volatile uint8_t tail;
 } mavlinkRxQueue_t;
-bool mavlinkGetNextQueueMessage(mavlink_message_t *msg);
+bool mavlinkGetNextQueueMessage(mavlink_message_t *msg, timeMs_t *rxTimeMs);
 void mavlinkRxHandleManualControl(const mavlink_message_t *msg);
 #endif

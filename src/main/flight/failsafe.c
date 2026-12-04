@@ -47,6 +47,7 @@
 #include "flight/gps_rescue.h"
 #include "flight/launch_wing.h"
 #include "flight/mixer.h"
+#include "flight/position.h"
 
 #include "io/beeper.h"
 
@@ -175,6 +176,20 @@ static bool failsafeShouldHaveCausedLandingByNow(void)
 {
     return (millis() > failsafeState.landingShouldBeFinishedAt);
 }
+
+static void failsafeStartLandingTime(void)
+{
+    failsafeState.landingShouldBeFinishedAt = millis() + failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+}
+
+#if defined(USE_ALTITUDE_HOLD) && !defined(USE_WING)
+// an altitude hold landing can take longer than the landing time from height or at a slow
+// landing rate, so its time only runs once it stops coming down
+static bool failsafeAltHoldIsComingDown(void)
+{
+    return getAltitudeDerivativeControl() < -0.5f * autopilotConfig()->landingDescentRate;
+}
+#endif
 
 // A mode command from the GCS hands control back, as stick input does
 void failsafeRequestRecovery(void)
@@ -331,7 +346,7 @@ static void failsafeStartProcedure(failsafeProcedure_e procedure)
             //  Enter Stage 2 with settings for landing mode
             ENABLE_FLIGHT_MODE(FAILSAFE_MODE);
             failsafeState.phase = FAILSAFE_LANDING;
-            failsafeState.landingShouldBeFinishedAt = millis() + failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+            failsafeStartLandingTime();
             break;
 
         case FAILSAFE_PROCEDURE_DROP_IT:
@@ -546,7 +561,12 @@ FAST_CODE_NOINLINE void failsafeUpdateState(void)
                     if (isAltHoldActive() && !altHoldGroundContact()) {
                         // coming down under altitude hold, a wing could be anywhere above the ground
                         // when the time is up: its time only runs on the ground
-                        failsafeState.landingShouldBeFinishedAt = millis() + failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+                        failsafeStartLandingTime();
+                    }
+#endif
+#if defined(USE_ALTITUDE_HOLD) && !defined(USE_WING)
+                    if (isAltHoldActive() && failsafeAltHoldIsComingDown()) {
+                        failsafeStartLandingTime();
                     }
 #endif
                     if (failsafeShouldHaveCausedLandingByNow() || crashRecoveryModeActive() || !armed) {

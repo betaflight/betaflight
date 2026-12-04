@@ -270,11 +270,13 @@ static bool isRepeatOfAcceptedLastItem(const mavlink_message_t *msg, const mavli
         && it->mission_type == m.missionType && it->seq + 1 == m.totalCount;
 }
 
-// The stored mission flies unless the executor is off or an injected plan (guided, rescue,
-// geofence return) has taken over; then the cursor is where the mission resumes.
+// The stored mission flies unless the executor is off, an injected plan (guided, rescue,
+// geofence return) has taken over, or the mission it finished has been replaced; then the
+// cursor is where the mission resumes.
 static bool missionFlying(void)
 {
-    return flightPlanNavIsActive() && !flightPlanNavIsInjectedPlanActive();
+    return flightPlanNavIsActive() && !flightPlanNavIsInjectedPlanActive()
+        && (flightPlanNavGetState() != FP_NAV_COMPLETE || flightPlanNavIsMissionComplete());
 }
 
 static uint8_t missionCursor(void)
@@ -554,12 +556,15 @@ static bool decodeFrameAltCm(uint8_t frame, float z, int32_t *altCmOut, uint8_t 
     }
 }
 
-// MAVLink lets these commands send a NaN yaw (param4) to keep the current heading mode.
-static bool yawMayBeNan(uint16_t command)
+// MAVLink lets these commands send a NaN param4 (yaw or loiter exit track) to keep the system default.
+static bool param4MayBeNan(uint16_t command)
 {
     switch (command) {
     case MAV_CMD_NAV_WAYPOINT:
     case MAV_CMD_NAV_LOITER_UNLIM:
+    case MAV_CMD_NAV_LOITER_TURNS:
+    case MAV_CMD_NAV_LOITER_TIME:
+    case MAV_CMD_NAV_LOITER_TO_ALT:
     case MAV_CMD_NAV_LAND:
     case MAV_CMD_NAV_VTOL_LAND:
     case MAV_CMD_NAV_LAND_LOCAL:
@@ -628,9 +633,9 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
             return false;
         }
     }
-    const bool usesCurrentYaw = yawMayBeNan(it->command) && floatIsNan(it->param4);
+    const bool param4Default = param4MayBeNan(it->command) && floatIsNan(it->param4);
     if (!floatIsFinite(it->param1) || !floatIsFinite(it->param2) || !floatIsFinite(it->param3)
-        || (!floatIsFinite(it->param4) && !usesCurrentYaw)) {
+        || (!floatIsFinite(it->param4) && !param4Default)) {
         *resultOut = MAV_MISSION_INVALID;
         return false;
     }
@@ -779,6 +784,7 @@ static void missionStoreChanged(void)
     if (ARMING_FLAG(ARMED)) {
         missionSavePending = true;
     } else {
+        missionSavePending = false;
         saveConfigAndNotify();
     }
 }

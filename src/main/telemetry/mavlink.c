@@ -294,7 +294,7 @@ static void mavlinkSendSystemTime(void)
     mavlinkSerialWrite(mavBuffer, msgLength);
 }
 
-static void handleHeartbeatRx(const mavlink_message_t *msg)
+static void handleHeartbeatRx(const mavlink_message_t *msg, timeMs_t rxTimeMs)
 {
     if (msg->compid == MAV_COMP_ID_TELEMETRY_RADIO) {
         return;
@@ -312,7 +312,7 @@ static void handleHeartbeatRx(const mavlink_message_t *msg)
         gcsSysid = msg->sysid;
     }
     if (msg->sysid == gcsSysid) {
-        gcsLastSeenMs = millis();
+        gcsLastSeenMs = rxTimeMs;
     }
 }
 
@@ -329,6 +329,11 @@ bool mavlinkGcsIsFresh(timeMs_t currentTimeMs)
 bool mavlinkGcsLostFor(timeMs_t currentTimeMs, timeMs_t periodMs)
 {
     return mavlinkGcsSeen() && currentTimeMs - gcsLastSeenMs > periodMs;
+}
+
+timeMs_t mavlinkGcsLastSeenMs(void)
+{
+    return gcsLastSeenMs;
 }
 
 bool mavlinkIsGcsSysid(uint32_t sysid)
@@ -556,6 +561,7 @@ static uint8_t handleRequestMessage(float param1, float param2)
         return MAV_RESULT_DENIED;
     }
 
+    mavlinkTxDropped = false;
     uint8_t result;
     switch (messageId) {
     case MAVLINK_MSG_ID_AUTOPILOT_VERSION:
@@ -608,6 +614,9 @@ static uint8_t handleRequestMessage(float param1, float param2)
         result = mavlinkSendStreamMessage(messageId) ? MAV_RESULT_ACCEPTED : MAV_RESULT_UNSUPPORTED;
         break;
     }
+    if (result == MAV_RESULT_ACCEPTED && mavlinkTxDropped) {
+        result = MAV_RESULT_TEMPORARILY_REJECTED;
+    }
     return result;
 }
 
@@ -617,7 +626,7 @@ static uint8_t handleSetMessageInterval(float param1, float param2)
     uint32_t msgId;
     bool success = false;
 
-    if (!cmdParamToUint32(param1, UINT32_MAX, &msgId)) {
+    if (!cmdParamToUint32(param1, UINT32_MAX, &msgId) || !floatIsFinite(param2)) {
         return MAV_RESULT_DENIED;
     }
 
@@ -911,7 +920,7 @@ static uint8_t handleSetHome(const mavlinkCommand_t *cmd)
     if (cmd->positionResult != MAV_RESULT_ACCEPTED) {
         return cmd->positionResult;
     }
-    if (!cmd->hasLatLon || !cmd->hasAlt || (cmd->lat1e7 == 0 && cmd->lon1e7 == 0)) {
+    if (!cmd->hasLatLon || !cmd->hasAlt) {
         return MAV_RESULT_DENIED;
     }
     GPS_home_llh.lat = cmd->lat1e7;
@@ -1090,13 +1099,14 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     return MAV_RESULT_ACCEPTED;
 }
 
-static uint8_t handleChangeSpeed(float speedMps)
+static uint8_t handleChangeSpeed(float speedTypeF, float speedMps)
 {
+    uint32_t speedType;
+    if (!cmdParamToUint32(speedTypeF, SPEED_TYPE_GROUNDSPEED, &speedType) || !floatIsFinite(speedMps) || speedMps == 0.0f) {
+        return MAV_RESULT_DENIED;
+    }
     if (!ARMING_FLAG(ARMED)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
-    }
-    if (!floatIsFinite(speedMps) || speedMps == 0.0f) {
-        return MAV_RESULT_DENIED;
     }
     if (speedMps <= -1.5f) {
         flightPlanNavSetSpeedOverride(0);
@@ -1205,7 +1215,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_MISSION_START:
         return handleMissionStart(param[0], cmd->senderSysid);
     case MAV_CMD_DO_CHANGE_SPEED:
-        return handleChangeSpeed(param[1]);
+        return handleChangeSpeed(param[0], param[1]);
     case MAV_CMD_DO_ORBIT:
         return handleOrbit(cmd);
 #endif
@@ -1225,7 +1235,9 @@ static void decodeCommandAlt(mavlinkCommand_t *cmd, uint8_t frame, float altM)
         cmd->hasAlt = true;
         break;
     case MAVLINK_FRAME_ALT_NO_HOME:
-        cmd->positionResult = MAV_RESULT_TEMPORARILY_REJECTED;
+        if (cmd->positionResult == MAV_RESULT_ACCEPTED) {
+            cmd->positionResult = MAV_RESULT_TEMPORARILY_REJECTED;
+        }
         break;
     case MAVLINK_FRAME_ALT_INVALID:
     case MAVLINK_FRAME_ALT_UNSUPPORTED:
@@ -1237,6 +1249,10 @@ static void decodeCommandAlt(mavlinkCommand_t *cmd, uint8_t frame, float altM)
 
 static void setCommandLatLon(mavlinkCommand_t *cmd, int32_t lat1e7, int32_t lon1e7)
 {
+    // Clients that leave the position fields at zero mean no position, not 0,0
+    if (lat1e7 == 0 && lon1e7 == 0) {
+        return;
+    }
     if (lat1e7 < -900000000 || lat1e7 > 900000000 || lon1e7 < -1800000000 || lon1e7 > 1800000000) {
         cmd->positionResult = MAV_RESULT_DENIED;
         return;
@@ -1299,8 +1315,8 @@ static void handleCommandLong(const mavlink_message_t *msg)
         .senderSysid = msg->sysid,
     };
     // COMMAND_LONG carries a position in degrees and metres AMSL; COMMAND_INT keeps full precision
-    if (floatIsFinite(in.param5) && floatIsFinite(in.param6)) {
-        if (fabsf(in.param5) > 90.0f || fabsf(in.param6) > 180.0f) {
+    if (!floatIsNan(in.param5) || !floatIsNan(in.param6)) {
+        if (!floatIsFinite(in.param5) || !floatIsFinite(in.param6) || fabsf(in.param5) > 90.0f || fabsf(in.param6) > 180.0f) {
             cmd.positionResult = MAV_RESULT_DENIED;
         } else {
             setCommandLatLon(&cmd, (int32_t)lround((double)in.param5 * 1e7), (int32_t)lround((double)in.param6 * 1e7));
@@ -1341,11 +1357,11 @@ static bool radioStatusIsFresh(timeMs_t nowMs)
     return radioStatusFresh;
 }
 
-static void mavlinkDispatch(const mavlink_message_t *msg)
+static void mavlinkDispatch(const mavlink_message_t *msg, timeMs_t rxTimeMs)
 {
     switch (msg->msgid) {
     case MAVLINK_MSG_ID_HEARTBEAT:
-        handleHeartbeatRx(msg);
+        handleHeartbeatRx(msg, rxTimeMs);
         break;
     case MAVLINK_MSG_ID_RADIO_STATUS:
         radioStatusReceived(mavlink_msg_radio_status_get_txbuf(msg));
@@ -1391,7 +1407,7 @@ static void mavlinkProcessIncoming(void)
     while (rxBudget-- && rxBytesWaiting-- > 0) {
         const uint8_t c = serialRead(mavlinkPort);
         if (mavlink_parse_char(MAVLINK_COMM_1, c, &mavRxMsg, &mavRxStatus) == MAVLINK_FRAMING_OK) {
-            mavlinkDispatch(&mavRxMsg);
+            mavlinkDispatch(&mavRxMsg, millis());
         }
     }
 
@@ -1418,8 +1434,11 @@ static void mavlinkProcessIncoming(void)
 static void mavlinkProcessQueueMessages(void)
 {
     uint8_t rxBudget = MAVLINK_RX_QUEUE_SIZE;
-    while (rxBudget-- && mavlinkGetNextQueueMessage(&mavRxMsg)) {
-        mavlinkDispatch(&mavRxMsg);
+    timeMs_t rxTimeMs;
+    while (rxBudget-- && mavlinkGetNextQueueMessage(&mavRxMsg, &rxTimeMs)) {
+        if (!mavlinkPortOwned) {
+            mavlinkDispatch(&mavRxMsg, rxTimeMs);
+        }
     }
 }
 #endif
