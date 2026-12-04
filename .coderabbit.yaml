@@ -24,5 +24,7 @@ reviews:
       enabled: false
     fix_ci:
       enabled: false
+    resolve_merge_conflict:
+      enabled: false
 chat:
   auto_reply: true
