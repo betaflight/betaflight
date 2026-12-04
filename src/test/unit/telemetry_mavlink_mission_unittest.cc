@@ -1216,6 +1216,62 @@ TEST_F(MavlinkMissionSpeedTest, UploadRejectsANonsenseSpeed)
     }
 }
 
+// MAVLink has no command for a yaw rate limit (NAV_SET_YAW_SPEED's param2 is a
+// vehicle speed): a CLI YAW_RATE stays stored but is no mission item.
+TEST_F(MavlinkMissionSpeedTest, AYawRateIsNoMissionItem)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 4;
+    plan->waypoints[0] = makeWaypoint(100, 100, 2000, WAYPOINT_TYPE_FLYOVER);
+    plan->waypoints[1] = withSpeed(makeWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE), 45);
+    plan->waypoints[2] = withSpeed(makeWaypoint(300, 300, 2000, WAYPOINT_TYPE_FLYOVER), 500);
+    plan->waypoints[3] = makeWaypoint(400, 400, 2000, WAYPOINT_TYPE_FLYOVER);
+
+    const auto items = download();
+    ASSERT_EQ(items.size(), 5u);
+    for (const auto &it : items) {
+        EXPECT_NE(it.command, MAV_CMD_NAV_SET_YAW_SPEED);
+    }
+    EXPECT_EQ(items[0].x, 100);
+    EXPECT_EQ(items[1].command, MAV_CMD_DO_CHANGE_SPEED);
+    EXPECT_EQ(items[2].x, 300);
+    EXPECT_EQ(items[3].command, MAV_CMD_DO_CHANGE_SPEED);
+    EXPECT_EQ(items[4].x, 400);
+
+    uint8_t index;
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(2, &index));
+    EXPECT_EQ(index, 2);
+    ASSERT_TRUE(mavMissionItemToWaypointIndex(4, &index));
+    EXPECT_EQ(index, 3);
+
+    // At the yaw rate, the current item is the one it leads to
+    s_navActive = true;
+    s_navState = FP_NAV_TARGETING;
+    s_navIndex = 1;
+    EXPECT_EQ(current().seq, 2);
+    EXPECT_EQ(current().total, 5);
+    s_navIndex = 3;
+    EXPECT_EQ(current().seq, 4);
+}
+
+TEST_F(MavlinkMissionSpeedTest, UploadRejectsSetYawSpeed)
+{
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    mavlink_mission_item_int_t yaw = {};
+    yaw.seq = 1;
+    yaw.frame = MAV_FRAME_MISSION;
+    yaw.command = MAV_CMD_NAV_SET_YAW_SPEED;
+    yaw.param2 = 45.0f;
+    yaw.autocontinue = 1;
+    yaw.mission_type = MAV_MISSION_TYPE_MISSION;
+    std::vector<mavlink_mission_item_int_t> items = { waypointItem(1, 1), yaw, waypointItem(2, 2) };
+    items[2].seq = 2;
+    EXPECT_EQ(upload(items).type, MAV_MISSION_UNSUPPORTED);
+    EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+}
+
 TEST_F(MavlinkMissionSpeedTest, UploadRejectsAClimbOrDescentSpeed)
 {
     storeSpeedPlan();

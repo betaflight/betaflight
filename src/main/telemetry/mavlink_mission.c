@@ -304,6 +304,24 @@ static bool waypointIsPositional(const waypoint_t *wp)
     }
 }
 
+// A YAW_RATE waypoint is no mission item: MAVLink has no command for a yaw
+// rate limit (NAV_SET_YAW_SPEED's param2 is a vehicle speed). It stays in the
+// stored plan, set by the CLI, and is left out of the MAVLink mission.
+static bool waypointIsMissionItem(const waypoint_t *wp)
+{
+    return wp->type != WAYPOINT_TYPE_YAW_RATE;
+}
+
+// Index of the first waypoint from index on that is a mission item; the
+// waypoint count when there is none.
+static unsigned nextItemWaypoint(const flightPlanConfig_t *plan, unsigned index)
+{
+    while (index < plan->waypointCount && !waypointIsMissionItem(&plan->waypoints[index])) {
+        index++;
+    }
+    return index;
+}
+
 // The numbering of the stored plan's items: the kept upload's, or else the
 // canonical one, which leads each positional waypoint whose speed differs from
 // the one in effect with a speed item. Fills in which seqs are speed items and
@@ -319,6 +337,9 @@ static uint16_t missionNumbering(const flightPlanConfig_t *plan, uint8_t *speedI
     uint16_t speedCmS = 0;
     for (unsigned i = 0; i < plan->waypointCount; i++) {
         const waypoint_t *wp = &plan->waypoints[i];
+        if (!waypointIsMissionItem(wp)) {
+            continue;
+        }
         if (waypointIsPositional(wp) && wp->speed != speedCmS) {
             speedCmS = wp->speed;
             setSpeedItemBit(speedItems, seq++, true);
@@ -328,19 +349,21 @@ static uint16_t missionNumbering(const flightPlanConfig_t *plan, uint8_t *speedI
     return seq;
 }
 
-// Seq of the item for waypoint index, after any speed items leading it. An
-// index at or past the waypoint count gives the number of items.
+// Seq of the item for waypoint index, after any speed items leading it. A
+// waypoint that is no mission item gives the item after it, and an index at or
+// past the waypoint count gives the number of items.
 static uint16_t missionItemSeq(const flightPlanConfig_t *plan, unsigned index)
 {
     uint8_t speedItems[MISSION_ITEM_BITS_BYTES];
     const uint16_t count = missionNumbering(plan, speedItems);
-    unsigned stored = 0;
+    index = nextItemWaypoint(plan, index);
+    unsigned stored = nextItemWaypoint(plan, 0);
     for (uint16_t seq = 0; seq < count; seq++) {
         if (!isSpeedItemBit(speedItems, seq)) {
             if (stored == index) {
                 return seq;
             }
-            stored++;
+            stored = nextItemWaypoint(plan, stored + 1);
         }
     }
     return count;
@@ -359,13 +382,13 @@ static bool missionItemAt(const flightPlanConfig_t *plan, uint16_t seq, uint8_t 
     if (seq >= missionNumbering(plan, speedItems)) {
         return false;
     }
-    uint8_t stored = 0;
+    unsigned stored = nextItemWaypoint(plan, 0);
     for (uint16_t itemSeq = 0; itemSeq < seq; itemSeq++) {
         if (!isSpeedItemBit(speedItems, itemSeq)) {
-            stored++;
+            stored = nextItemWaypoint(plan, stored + 1);
         }
     }
-    *index = stored;
+    *index = (uint8_t)stored;
     *isSpeedItem = isSpeedItemBit(speedItems, seq);
     return true;
 }
@@ -505,12 +528,6 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         param4 = -1.0f;
         lat = 0; lon = 0; zM = 0.0f;
         break;
-    case WAYPOINT_TYPE_YAW_RATE:
-        command = MAV_CMD_NAV_SET_YAW_SPEED;
-        param2 = (float)wp->speed;
-        param4 = 0.0f;
-        lat = 0; lon = 0; zM = 0.0f;
-        break;
     case WAYPOINT_TYPE_FLYBY:
         // A pass radius (param3) above 0 passes by the waypoint; give the
         // radius it counts as reached at.
@@ -631,13 +648,18 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
         *resultOut = MAV_MISSION_UNSUPPORTED;
         return false;
     }
+    if (it->command == MAV_CMD_NAV_SET_YAW_SPEED) {
+        // A turn angle at a vehicle speed. The CLI's YAW_RATE, a yaw rate
+        // limit, is not that, and the executor has nothing else to map it to.
+        *resultOut = MAV_MISSION_UNSUPPORTED;
+        return false;
+    }
 
     // Modifier commands carry no horizontal position; the generic lat/lon range
     // check and frame-based alt decode are skipped (with ALT_CHANGE pulling alt
-    // explicitly below). DELAY / SET_YAW_SPEED ignore all coord fields.
+    // explicitly below). DELAY ignores all coord fields.
     const bool isModifier = (it->command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT)
-                         || (it->command == MAV_CMD_NAV_DELAY)
-                         || (it->command == MAV_CMD_NAV_SET_YAW_SPEED);
+                         || (it->command == MAV_CMD_NAV_DELAY);
 
     int32_t altCm = 0;
     if (!isModifier) {
@@ -771,18 +793,6 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
         wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)ds;
         break;
     }
-    case MAV_CMD_NAV_SET_YAW_SPEED:
-        // Modifier: yaw-rate cap. Stored + round-tripped now; executor
-        // consumption is gated on yaw control during AUTOPILOT_MODE landing,
-        // which is a capability follow-up. param1 (angle to adjust) and
-        // param3 (relative flag) are intentionally ignored.
-        if (it->param2 < 0.0f) {
-            *resultOut = MAV_MISSION_INVALID_PARAM2;
-            return false;
-        }
-        wp->type = WAYPOINT_TYPE_YAW_RATE;
-        wp->speed = (it->param2 >= (float)UINT16_MAX) ? UINT16_MAX : (uint16_t)it->param2;
-        break;
     // Still rejected — no positional or modifier mapping that's safe to fit:
     //   NAV_ROI               — camera target; mapping to HOLD would fly the
     //                           vehicle to the camera point
