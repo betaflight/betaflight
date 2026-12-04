@@ -579,10 +579,16 @@ static bool param4MayBeNan(uint16_t command)
 
 // MAV_CMD_DO_CHANGE_SPEED in an upload: param2 is the ground speed for the
 // positional waypoints that follow, -1 keeps the speed in effect and -2 returns
-// to the default (the autopilot max velocity). The speed type is not checked:
-// a multirotor flies its airspeed as ground speed. Throttle is ignored.
+// to the default (the autopilot max velocity). Param1 is the speed type: an
+// airspeed is taken as ground speed (a multirotor flies one as the other); a
+// climb or descent speed is no leg speed, and is rejected as the
+// DO_CHANGE_SPEED command rejects it. Throttle is ignored.
 static bool decodeChangeSpeed(const mavlink_mission_item_int_t *it, uint16_t *speedCmS, uint8_t *resultOut)
 {
+    if (it->param1 != SPEED_TYPE_AIRSPEED && it->param1 != SPEED_TYPE_GROUNDSPEED) {
+        *resultOut = MAV_MISSION_INVALID_PARAM1;
+        return false;
+    }
     if (!floatIsFinite(it->param2)) {
         *resultOut = MAV_MISSION_INVALID_PARAM2;
         return false;
@@ -1012,8 +1018,16 @@ static void handleItemInt(const mavlink_message_t *msg)
         return;
     }
 
-    // Upload complete. Do not replace the mission while the executor flies
-    // it: it reads the waypoint table directly.
+    // Upload complete. Speed items alone are no mission: stored, they would
+    // leave no waypoints, and so neither the items nor a plan id to download.
+    // A mission is cleared with a count of 0 or MISSION_CLEAR_ALL.
+    if (m.stagedCount == 0) {
+        abortUpload(MAV_MISSION_INVALID);
+        return;
+    }
+
+    // Do not replace the mission while the executor flies it: it reads the
+    // waypoint table directly.
     if (flightPlanNavIsFlyingMission()) {
         abortUpload(MAV_MISSION_DENIED);
         return;

@@ -1204,6 +1204,40 @@ TEST_F(MavlinkMissionSpeedTest, UploadRejectsANonsenseSpeed)
     }
 }
 
+TEST_F(MavlinkMissionSpeedTest, UploadRejectsAClimbOrDescentSpeed)
+{
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    for (float type : { (float)SPEED_TYPE_CLIMB_SPEED, (float)SPEED_TYPE_DESCENT_SPEED, 1.5f,
+                        std::numeric_limits<float>::quiet_NaN() }) {
+        std::vector<mavlink_mission_item_int_t> items = { speedItem(4.0f), waypointItem(1, 1) };
+        items[0].param1 = type;
+        items[1].seq = 1;
+        EXPECT_EQ(upload(items).type, MAV_MISSION_INVALID_PARAM1) << type;
+        EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+    }
+
+    std::vector<mavlink_mission_item_int_t> items = { speedItem(4.0f), waypointItem(1, 1) };
+    items[0].param1 = SPEED_TYPE_AIRSPEED;
+    items[1].seq = 1;
+    EXPECT_EQ(upload(items).type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(flightPlanConfig()->waypoints[0].speed, 400);
+}
+
+// Speed items alone store no waypoint: the upload is rejected, not taken as a
+// clear that would download as no items.
+TEST_F(MavlinkMissionSpeedTest, UploadOfOnlySpeedItemsKeepsThePreviousMission)
+{
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    std::vector<mavlink_mission_item_int_t> items = { speedItem(5.0f), speedItem(6.0f) };
+    items[1].seq = 1;
+    EXPECT_EQ(upload(items).type, MAV_MISSION_INVALID);
+    EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+}
+
 // The count is of items; the limit is of the waypoints they store.
 TEST_F(MavlinkMissionSpeedTest, UploadLimitsTheWaypointsNotTheItems)
 {
