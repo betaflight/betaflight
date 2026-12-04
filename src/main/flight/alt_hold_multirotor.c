@@ -36,6 +36,7 @@
 #include "flight/position.h"
 #include "flight/position_estimator.h"
 #include "flight/position_nav.h"
+#include "flight/pos_hold.h"
 
 #include "rx/rx.h"
 #include "pg/autopilot.h"
@@ -148,30 +149,40 @@ static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
     }
 }
 
-// The rate of the landing alt hold is flying, if any: a flight plan landing, a commanded
-// emergency descent, or a failsafe landing.
-static float altHoldLandingRateCmS(void)
+// The landing alt hold is flying, if any: a flight plan landing, a commanded emergency
+// descent, or a failsafe landing.
+static bool altHoldLandingProfile(landingProfile_t *profile)
 {
+    float touchdownRateCmS = 0.0f;
+    float maxRateCmS = 0.0f;
     if (flightPlanNavIsLanding()) {
-        return flightPlanNavGetLandingRateCmS();
+        touchdownRateCmS = maxRateCmS = flightPlanNavGetLandingRateCmS();
+    } else if (altHold.emergencyDescentRateCmS > 0.0f) {
+        touchdownRateCmS = maxRateCmS = altHold.emergencyDescentRateCmS;
+    } else if (failsafePhase() == FAILSAFE_LANDING) {
+        touchdownRateCmS = autopilotConfig()->landingDescentRate;
+        maxRateCmS = MAX(altHold.maxClimbRate, touchdownRateCmS);
     }
-    if (altHold.emergencyDescentRateCmS > 0.0f) {
-        return altHold.emergencyDescentRateCmS;
+    profile->touchdownRateCmS = touchdownRateCmS;
+    profile->maxRateCmS = maxRateCmS;
+    return touchdownRateCmS > 0.0f;
+}
+
+static bool navLegOwnsAltitude(void)
+{
+#ifdef USE_POSITION_HOLD
+    // The leg's altitude ramp only moves while the position controller runs.
+    if (!isAutopilotInControl()) {
+        return false;
     }
-    if (failsafePhase() == FAILSAFE_LANDING) {
-        return altHold.maxClimbRate;
-    }
-    return 0.0f;
+#endif
+    return positionNavHasActiveTarget() && positionNavGetActiveCommand()->includeAltitude;
 }
 
 static void altHoldUpdate(timeUs_t taskIntervalUs)
 {
-    const float landingRateCmS = altHoldLandingRateCmS();
-    if (landingRateCmS > 0.0f) {
-        const landingProfile_t profile = {
-            .touchdownRateCmS = landingRateCmS,
-            .maxRateCmS = landingRateCmS,
-        };
+    landingProfile_t profile;
+    if (altHoldLandingProfile(&profile)) {
         autopilotLand(&profile, altHold.targetAltitudeCm, taskIntervalUs);
         altHold.targetAltitudeCm = autopilotLandingTargetAltitudeCm();
         altHold.targetVelocity = 0.0f;
@@ -189,15 +200,12 @@ static void altHoldUpdate(timeUs_t taskIntervalUs)
     // A nav leg owns the vertical channel while one is flying. It states the altitude it is
     // commanding right now (already ramped at the leg's rate), the rate that goes with it, and the
     // cap on that rate. Nothing here re-derives any of it, or asks what the leg is for.
-    if (positionNavHasActiveTarget()) {
-        const positionNavCommand_t *navCmd = positionNavGetActiveCommand();
-        if (navCmd->includeAltitude) {
-            targetAltitudeCm = positionNavGetTargetAltitudeCm();
-            targetAltitudeVelocity = positionNavGetTargetVelocityCmS().z;
-            velLimitCmS = positionNavGetVerticalRateLimitCmS();
-            // track it, so alt hold does not revert to a pre-nav target altitude when the leg ends
-            altHold.targetAltitudeCm = targetAltitudeCm;
-        }
+    if (navLegOwnsAltitude()) {
+        targetAltitudeCm = positionNavGetTargetAltitudeCm();
+        targetAltitudeVelocity = positionNavGetTargetVelocityCmS().z;
+        velLimitCmS = positionNavGetVerticalRateLimitCmS();
+        // track it, so alt hold does not revert to a pre-nav target altitude when the leg ends
+        altHold.targetAltitudeCm = targetAltitudeCm;
     }
 
     altitudeControl(targetAltitudeCm, taskIntervalUs, targetAltitudeVelocity, velLimitCmS);
