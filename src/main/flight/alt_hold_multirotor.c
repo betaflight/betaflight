@@ -149,20 +149,23 @@ static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
     }
 }
 
-// The rate of the landing alt hold is flying, if any: a flight plan landing, a commanded
-// emergency descent, or a failsafe landing.
-static float altHoldLandingRateCmS(void)
+// The landing alt hold is flying, if any: a flight plan landing, a commanded emergency
+// descent, or a failsafe landing.
+static bool altHoldLandingProfile(landingProfile_t *profile)
 {
+    float touchdownRateCmS = 0.0f;
+    float maxRateCmS = 0.0f;
     if (flightPlanNavIsLanding()) {
-        return flightPlanNavGetLandingRateCmS();
+        touchdownRateCmS = maxRateCmS = flightPlanNavGetLandingRateCmS();
+    } else if (altHold.emergencyDescentRateCmS > 0.0f) {
+        touchdownRateCmS = maxRateCmS = altHold.emergencyDescentRateCmS;
+    } else if (failsafePhase() == FAILSAFE_LANDING) {
+        touchdownRateCmS = autopilotConfig()->landingDescentRate;
+        maxRateCmS = MAX(altHold.maxClimbRate, touchdownRateCmS);
     }
-    if (altHold.emergencyDescentRateCmS > 0.0f) {
-        return altHold.emergencyDescentRateCmS;
-    }
-    if (failsafePhase() == FAILSAFE_LANDING) {
-        return altHold.maxClimbRate;
-    }
-    return 0.0f;
+    profile->touchdownRateCmS = touchdownRateCmS;
+    profile->maxRateCmS = maxRateCmS;
+    return touchdownRateCmS > 0.0f;
 }
 
 static bool navLegOwnsAltitude(void)
@@ -178,12 +181,8 @@ static bool navLegOwnsAltitude(void)
 
 static void altHoldUpdate(timeUs_t taskIntervalUs)
 {
-    const float landingRateCmS = altHoldLandingRateCmS();
-    if (landingRateCmS > 0.0f) {
-        const landingProfile_t profile = {
-            .touchdownRateCmS = landingRateCmS,
-            .maxRateCmS = landingRateCmS,
-        };
+    landingProfile_t profile;
+    if (altHoldLandingProfile(&profile)) {
         autopilotLand(&profile, altHold.targetAltitudeCm, taskIntervalUs);
         altHold.targetAltitudeCm = autopilotLandingTargetAltitudeCm();
         altHold.targetVelocity = 0.0f;
