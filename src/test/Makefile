@@ -317,6 +317,14 @@ common_filter_unittest_SRC := \
 debug_annotations_unittest_SRC := \
 		$(USER_DIR)/build/debug.c
 
+dshot_bitbang_decode_unittest_SRC := \
+		$(USER_DIR)/build/debug.c \
+		$(USER_DIR)/drivers/dshot_bitbang_decode.c
+
+dshot_bitbang_decode_unittest_DEFINES := \
+		USE_DSHOT= \
+		USE_DSHOT_TELEMETRY=
+
 dshot_bitbang_frame_unittest_SRC := \
 		$(USER_DIR)/common/time.c
 
@@ -469,6 +477,16 @@ maths_unittest_SRC := \
 		$(USER_DIR)/common/maths.c \
 		$(USER_DIR)/common/vector.c
 
+
+motor_bitbang_order_unittest_SRC := \
+		$(USER_DIR)/drivers/motor.c
+
+motor_bitbang_order_unittest_DEFINES := \
+		USE_MOTOR= \
+		USE_PWM_OUTPUT= \
+		USE_DSHOT= \
+		USE_DSHOT_BITBANG= \
+		USE_DSHOT_TELEMETRY=
 
 motor_output_unittest_SRC := \
 		$(USER_DIR)/build/atomic.c \

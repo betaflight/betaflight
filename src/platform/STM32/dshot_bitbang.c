@@ -45,6 +45,7 @@
 #include "pwm_output_dshot_shared.h"
 #include "drivers/dshot_bitbang_decode.h"
 #include "drivers/dshot_bitbang_frame.h"
+#include "drivers/system.h"
 #include "drivers/time.h"
 #include "drivers/timer.h"
 #include "platform/timer.h"
@@ -135,6 +136,10 @@ const timerHardware_t bbTimerHardware[] = {
 };
 
 static FAST_DATA_ZERO_INIT timeUs_t lastSendUs;
+
+// Set when the previous frame still owns the line, so this motor update is skipped:
+// bbWriteInt(), bbUpdateComplete() and bbDecodeTelemetry() leave buffers and stream alone.
+static FAST_DATA_ZERO_INIT bool bbFrameDeferred;
 
 static motorProtocolTypes_e motorProtocol;
 
@@ -314,7 +319,9 @@ static void bbSetupDma(bbPort_t *bbPort)
     bbDMA_ITConfig(bbPort);
 }
 
-FAST_IRQ_HANDLER void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
+// FAST_CODE and not FAST_IRQ_HANDLER, which is empty on F7: this runs twice per
+// port group on every motor update, at the end of the frame and of the capture.
+FAST_CODE void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
 {
     if (!bbDMAEventPending(descriptor)) {
         return;
@@ -336,20 +343,20 @@ FAST_IRQ_HANDLER void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
 #ifdef USE_DSHOT_TELEMETRY
     if (useDshotTelemetry) {
         if (bbPort->direction == DSHOT_BITBANG_DIRECTION_INPUT) {
-            bbPort->telemetryPending = false;
+            bbCaptureCompleted(&bbPort->frame);
 #ifdef DEBUG_COUNT_INTERRUPT
             bbPort->inputIrq++;
 #endif
             // Disable DMA as telemetry reception is complete
             bbDMA_Cmd(bbPort, DISABLE);
         } else {
-            if (!bbPort->outputPending) {
-                // Raised by bbUpdateComplete() stopping a stalled frame: nothing
-                // went out, so there is no reply to capture.
+            if (!bbOutputCompletionStartsCapture(&bbPort->frame)) {
+                // A frame given up as stalled, by bbDeferFrame() or
+                // bbCheckLastFrame(), completing late or stopped by
+                // bbUpdateComplete(): there is no reply to capture.
                 dbgPinLo(0);
                 return;
             }
-            bbPort->outputPending = false;
 
 #ifdef DEBUG_COUNT_INTERRUPT
             bbPort->outputIrq++;
@@ -358,7 +365,7 @@ FAST_IRQ_HANDLER void bbDMAIrqHandler(dmaChannelDescriptor_t *descriptor)
             // Switch to input
 
             bbSwitchToInput(bbPort);
-            bbPort->telemetryPending = true;
+            bbCaptureStarted(&bbPort->frame, getCycleCounter());
 
             bbTIM_DMACmd(bbPort->timhw->tim, bbPort->dmaSource, ENABLE);
         }
@@ -420,6 +427,7 @@ static void bbFindPacerTimer(void)
 }
 
 static timeDelta_t bbTelemetryTimeoutUs;
+static uint32_t bbTelemetryTimeoutCycles;
 static timeDelta_t bbOutputTimeoutUs;
 
 static void bbTimebaseSetup(bbPort_t *bbPort, motorProtocolTypes_e dshotProtocolType)
@@ -439,6 +447,7 @@ static void bbTimebaseSetup(bbPort_t *bbPort, motorProtocolTypes_e dshotProtocol
     // Called per port group, so the last group wins; harmless only because all
     // groups share one protocol. Make this and dshotFrameUs per port if that ends.
     bbTelemetryTimeoutUs = (timeDelta_t)(DSHOT_BB_PORT_IP_BUF_LENGTH * 1000000 / inputFreq) * 5 / 4;
+    bbTelemetryTimeoutCycles = clockMicrosToCycles(bbTelemetryTimeoutUs);
     bbOutputTimeoutUs = bbOutputFrameTimeoutUs(MOTOR_DSHOT_BUF_LENGTH, outputFreq);
 }
 
@@ -528,65 +537,113 @@ static bool bbMotorConfig(IO_t io, uint8_t motorIndex, motorProtocolTypes_e pwmP
     return true;
 }
 
-static bool bbTelemetryWait(void)
+#ifdef USE_DSHOT_TELEMETRY
+// True while the previous frame still owns the line on any port group: its
+// output frame is still being sent, or its telemetry capture is still pending.
+static bool bbLineBusy(void)
 {
+    for (int i = 0; i < usedMotorPorts; i++) {
+        const bbPort_t *bbPort = &bbPorts[i];
+        if (bbPort->outputPending || bbPort->telemetryPending) {
+            return true;
+        }
+    }
+
+    return false;
+}
+#endif
+
+// Decides for bbUpdateInit() whether this update is deferred because the
+// previous frame still owns the line. Kept out of line, and so out of ITCM:
+// on F722 the bitbang hot path shares 16 KB with the PID loop. Returns true if
+// this update is to be deferred.
+static NOINLINE bool bbDeferFrame(void)
+{
+#ifdef USE_DSHOT_TELEMETRY
+    if (!useDshotTelemetry || !bbLineBusy()) {
+        return false;
+    }
+
     // The capture must not be cut short: the window is only a few microseconds
     // longer than the ESC reply (~62 us against ~58 us at DShot600), so aborting
     // it leaves bbSwitchToOutput() driving the line push-pull against a still
     // transmitting ESC. That contention couples into the 3.3 V rail and has been
     // seen to corrupt I2C barometers on AIO boards (#15533).
     //
-    // The window is timer paced and always completes, so bbTelemetryTimeoutUs is
-    // a backstop for a stalled DMA only.
-    bool telemetryPending;
-    bool telemetryWait = false;
-    const timeUs_t startTimeUs = micros();
+    // Waiting for it instead spins in the PID task for the rest of the window,
+    // up to the whole ~62 us at DShot600: half an 8 kHz loop, spent making a loop
+    // that is already late later still. So the frame is deferred: the buffers and
+    // the stream are left alone this update and the next PID loop sends fresh
+    // values. The ESC misses one update, 125 us at 8 kHz, far below any DShot
+    // signal timeout.
+    if (cmpTimeUs(micros(), lastSendUs) <= (timeDelta_t)dshotFrameUs + bbTelemetryTimeoutUs) {
+        DEBUG_SET(DEBUG_DSHOT_TELEMETRY_COUNTS, 5, debug[5] + 1);  //!< Deferred Frame Count
+        return true;
+    }
 
-    do {
-        telemetryPending = false;
-        for (int i = 0; i < usedMotorPorts; i++) {
-            telemetryPending |= bbPorts[i].telemetryPending;
-        }
+    // Still busy after the frame plus the capture backstop: the stream has
+    // stalled. Decide with the ISR held off, so that no capture starts after
+    // the decision.
+    //
+    // A late output completion may have started a capture just now. The ESC
+    // replies to that frame, so stopping the capture would drive the line
+    // against it, as above. While any capture is younger than its window,
+    // defer again: it completes, or times out, within a loop or two.
+    //
+    // Otherwise settle every port (see bbSettleStalledPorts()). An output
+    // frame whose completion has not come is long past bbOutputTimeoutUs, so
+    // it is given up as bbCheckLastFrame() would, and bbUpdateComplete()
+    // reloads the stream. bbCheckLastFrame() counts the ports in debug[2].
+    // Their buffers are marked aborted rather than decode a bad-but-valid GCR
+    // frame.
+    bbFrameState_t *frames[MAX_SUPPORTED_MOTOR_PORTS];
+    for (int i = 0; i < usedMotorPorts; i++) {
+        frames[i] = &bbPorts[i].frame;
+    }
+    bool captureRunning = false;
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        captureRunning = bbSettleStalledPorts(frames, usedMotorPorts, getCycleCounter(), bbTelemetryTimeoutCycles);
+    }
 
-        telemetryWait |= telemetryPending;
+    if (captureRunning) {
+        DEBUG_SET(DEBUG_DSHOT_TELEMETRY_COUNTS, 5, debug[5] + 1);  //!< Deferred Frame Count
+        return true;
+    }
+#endif
 
-        if (cmpTimeUs(micros(), startTimeUs) > bbTelemetryTimeoutUs) {
-            // Leave the stream for bbUpdateComplete() to reinitialise, as it does
-            // on every cycle; stopping it here would additionally race
-            // bbDMAIrqHandler() on the pacer TIMx->DIER, which is shared with the
-            // other port group. The buffers may hold a partial frame, so skip
-            // them rather than decode a bad-but-valid GCR frame.
-            //
-            // Mark timeouts only; bbUpdateComplete() counts them in debug[2].
-            // Spinning here is normal - the capture window legitimately overlaps
-            // the next update on high loop rates - so counting every wait would
-            // leave debug[2] permanently nonzero instead of flagging a stall.
-            for (int i = 0; i < usedMotorPorts; i++) {
-                if (bbPorts[i].telemetryPending) {
-                    bbPorts[i].telemetryAborted = true;
-                }
-            }
-            break;
-        }
-    } while (telemetryPending);
-
-    return telemetryWait;
+    return false;
 }
 
-static void bbUpdateInit(void)
+static FAST_CODE void bbUpdateInit(void)
 {
+    // Decided out of line, see bbDeferFrame().
+    bbFrameDeferred = bbDeferFrame();
+    if (bbFrameDeferred) {
+        return;
+    }
+
     for (int i = 0; i < usedMotorPorts; i++) {
         bbOutputDataClear(bbPorts[i].portOutputBuffer);
     }
 }
 
+// Not FAST_CODE: the decode loop itself, decode_bb(), is in ITCM. This wrapper
+// runs a few instructions per motor and already calls into flash for the
+// telemetry statistics, so it stays in flash as it always has, which leaves
+// its ITCM share on F722 to the code that needs it.
 static bool bbDecodeTelemetry(void)
 {
 #ifdef USE_DSHOT_TELEMETRY
     if (useDshotTelemetry) {
+        if (bbFrameDeferred) {
+            // The capture is still running: nothing complete to decode yet.
+            // It is decoded after the next update that does go out.
+            return true;
+        }
 #ifdef USE_DSHOT_TELEMETRY_STATS
         const timeMs_t currentTimeMs = millis();
 #endif
+        const timeUs_t nowUs = micros();
 
 #ifdef USE_DSHOT_CACHE_MGMT
         for (int i = 0; i < usedMotorPorts; i++) {
@@ -596,7 +653,9 @@ static bool bbDecodeTelemetry(void)
 #endif
         for (int motorIndex = 0; motorIndex < MAX_SUPPORTED_MOTORS && motorIndex < dshotMotorCount; motorIndex++) {
             if (bbMotors[motorIndex].bbPort->telemetryAborted) {
-                // Aborted reception; already counted in debug[2] by bbUpdateComplete().
+                // Aborted reception, or a frame given up as stalled, whose buffer
+                // holds a partial or already decoded capture; counted in debug[2]
+                // by bbCheckLastFrame().
                 // Don't bump debug[1] (missing-edge) - an abort is not a missing edge.
                 continue;
             }
@@ -604,12 +663,12 @@ static bool bbDecodeTelemetry(void)
             uint32_t rawValue = decode_bb_bitband(
                 bbMotors[motorIndex].bbPort->portInputBuffer,
                 bbMotors[motorIndex].bbPort->portInputCount,
-                bbMotors[motorIndex].pinIndex);
+                bbMotors[motorIndex].pinIndex, nowUs);
 #else
             uint32_t rawValue = decode_bb(
                 bbMotors[motorIndex].bbPort->portInputBuffer,
                 bbMotors[motorIndex].bbPort->portInputCount,
-                bbMotors[motorIndex].pinIndex);
+                bbMotors[motorIndex].pinIndex, nowUs);
 #endif
             if (rawValue == DSHOT_TELEMETRY_NOEDGE) {
                 DEBUG_SET(DEBUG_DSHOT_TELEMETRY_COUNTS, 1, debug[1] + 1);  //!< Missing Edge Count
@@ -644,11 +703,13 @@ static bool bbDecodeTelemetry(void)
     return true;
 }
 
-static void bbWriteInt(uint8_t motorIndex, uint16_t value)
+static FAST_CODE void bbWriteInt(uint8_t motorIndex, uint16_t value)
 {
     bbMotor_t *const bbmotor = &bbMotors[motorIndex];
 
-    if (!bbmotor->configured) {
+    // Not configured, or the previous frame still owns the line: leave the buffer
+    // and the telemetry request alone.
+    if (!bbmotor->configured || bbFrameDeferred) {
         return;
     }
 
@@ -676,7 +737,7 @@ static void bbWriteInt(uint8_t motorIndex, uint16_t value)
     }
 }
 
-static void bbWrite(uint8_t motorIndex, float value)
+static FAST_CODE void bbWrite(uint8_t motorIndex, float value)
 {
     bbWriteInt(motorIndex, lrintf(value));
 }
@@ -687,9 +748,11 @@ static void bbWrite(uint8_t motorIndex, float value)
 // completed. Runs before the command gating in bbUpdateComplete(), as
 // bbDecodeTelemetry() clears telemetryAborted whether or not a frame is sent.
 // Each failure counts once, however many updates the port takes to recover.
-static void bbCheckLastFrame(void)
+static NOINLINE void bbCheckLastFrame(void)
 {
+#ifdef USE_DSHOT_TELEMETRY
     const timeUs_t nowUs = micros();
+#endif
 
     for (int i = 0; i < usedMotorPorts; i++) {
         bbPort_t *bbPort = &bbPorts[i];
@@ -705,8 +768,7 @@ static void bbCheckLastFrame(void)
             ATOMIC_BLOCK(NVIC_PRIO_MAX) {
                 if (bbPort->direction == DSHOT_BITBANG_DIRECTION_OUTPUT
                     && bbOutputFrameStalled(bbPort->outputPending, nowUs, lastSendUs, bbOutputTimeoutUs)) {
-                    bbPort->outputPending = false;
-                    bbPort->reinitRequired = true;
+                    bbGiveUpFrame(&bbPort->frame);
                 }
             }
         }
@@ -719,9 +781,15 @@ static void bbCheckLastFrame(void)
     }
 }
 
-static void bbUpdateComplete(void)
+static FAST_CODE void bbUpdateComplete(void)
 {
     bbCheckLastFrame();
+
+    // The previous frame still owns the line: nothing is sent, and the dshot
+    // command sequence does not advance this update.
+    if (bbFrameDeferred) {
+        return;
+    }
 
     // If there is a dshot command loaded up, time it correctly with motor update
 
@@ -832,7 +900,7 @@ static const motorVTable_t bbVTable = {
     .enable = bbEnableMotors,
     .disable = bbDisableMotors,
     .isMotorEnabled = bbIsMotorEnabled,
-    .telemetryWait = bbTelemetryWait,
+    .telemetryWait = NULL, // nothing waits: bbUpdateInit() defers the update instead
     .decodeTelemetry = bbDecodeTelemetry,
     .updateInit = bbUpdateInit,
     .write = bbWrite,
