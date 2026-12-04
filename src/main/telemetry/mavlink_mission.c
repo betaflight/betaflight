@@ -370,6 +370,11 @@ static bool missionItemAt(const flightPlanConfig_t *plan, uint16_t seq, uint8_t 
     return true;
 }
 
+uint16_t mavMissionItemCount(void)
+{
+    return missionItemCount(flightPlanConfig());
+}
+
 bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
 {
     const flightPlanConfig_t *plan = flightPlanConfig();
@@ -455,6 +460,9 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     float param1 = 0.0f;
     float param2 = 0.0f;
     float param3 = 0.0f;
+    // A positional item's param4 is its yaw (or loiter exit track): NaN is the
+    // vehicle's own, as the executor flies it; 0 would be north.
+    float param4 = floatNan();
     int32_t lat = wp->latitude;
     int32_t lon = wp->longitude;
     float zM = wp->altitude * 0.01f;
@@ -485,16 +493,22 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     case WAYPOINT_TYPE_ALT_CHANGE:
         command = MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT;
         param1 = (float)wp->pattern;     // climb-mode round-trip
+        param4 = 0.0f;
         lat = 0; lon = 0;                // no horizontal target
         break;
     case WAYPOINT_TYPE_DELAY:
+        // Hour, minute and second -1: a delay in seconds, not a time of day.
         command = MAV_CMD_NAV_DELAY;
         param1 = wp->duration * 0.1f;
+        param2 = -1.0f;
+        param3 = -1.0f;
+        param4 = -1.0f;
         lat = 0; lon = 0; zM = 0.0f;
         break;
     case WAYPOINT_TYPE_YAW_RATE:
         command = MAV_CMD_NAV_SET_YAW_SPEED;
         param2 = (float)wp->speed;
+        param4 = 0.0f;
         lat = 0; lon = 0; zM = 0.0f;
         break;
     case WAYPOINT_TYPE_FLYBY:
@@ -516,7 +530,7 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
 
     mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
         partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL_INT, command, current, 1,
-        param1, param2, param3, 0.0f,
+        param1, param2, param3, param4,
         lat, lon, zM,
         MAV_MISSION_TYPE_MISSION);
     mavlinkSendMessage(&txMsg);
@@ -1112,8 +1126,9 @@ void mavMissionSendCurrent(void)
     } else {
         missionState = MISSION_STATE_NOT_STARTED;
     }
+    // A total of 0 means "not supported"; no mission is UINT16_MAX.
     mavlink_msg_mission_current_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-        seq, total, missionState, missionMode, missionPlanId(), 0, 0);
+        seq, total ? total : UINT16_MAX, missionState, missionMode, missionPlanId(), 0, 0);
     mavlinkSendMessage(&txMsg);
 }
 

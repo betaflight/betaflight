@@ -19,6 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -1142,6 +1143,17 @@ TEST_F(MavlinkMissionSpeedTest, DownloadThenUploadRestoresTheMission)
     EXPECT_FLOAT_EQ(items[3].param3, 5.0f);     // FLYBY passes by
     EXPECT_EQ(items[6].command, MAV_CMD_NAV_LOITER_TURNS);
     EXPECT_FLOAT_EQ(items[6].param1, 2.0f);     // 560 ds at 280 ds a turn at 3 m/s
+    // Positional items leave the yaw to the vehicle (NaN); 0 would be north
+    EXPECT_TRUE(std::isnan(items[0].param4));
+    EXPECT_TRUE(std::isnan(items[2].param4));
+    EXPECT_TRUE(std::isnan(items[6].param4));
+    EXPECT_EQ(items[4].command, MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT);
+    EXPECT_FLOAT_EQ(items[4].param4, 0.0f);
+    // A delay in seconds: hour, minute and second are -1, "ignore"
+    EXPECT_EQ(items[7].command, MAV_CMD_NAV_DELAY);
+    EXPECT_FLOAT_EQ(items[7].param2, -1.0f);
+    EXPECT_FLOAT_EQ(items[7].param3, -1.0f);
+    EXPECT_FLOAT_EQ(items[7].param4, -1.0f);
 
     memset(plan, 0, sizeof(*plan));
     const mavlink_mission_ack_t ack = upload(items);
@@ -1469,7 +1481,7 @@ TEST_F(MavlinkMissionNumberingTest, ClearingForgetsTheNumbering)
     mavlink_message_t clear;
     mavlink_msg_mission_clear_all_pack(GCS_SYS, GCS_COMP, &clear, 1, 0, MAV_MISSION_TYPE_MISSION);
     feed(clear);
-    EXPECT_EQ(current().total, 0);
+    EXPECT_EQ(current().total, UINT16_MAX);     // no mission; 0 would be "not supported"
 
     *flightPlanConfigMutable() = stored;    // the same plan again, by CLI
     EXPECT_EQ(current().total, 5);

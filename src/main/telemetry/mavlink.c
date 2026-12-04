@@ -1066,10 +1066,25 @@ static bool missionItemToWaypointIndex(uint16_t seq, uint8_t *index)
 #endif
 }
 
-static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
+static uint16_t missionItemTotal(void)
+{
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    return mavMissionItemCount();
+#else
+    return flightPlanConfig()->waypointCount;
+#endif
+}
+
+static uint8_t handleMissionStart(float firstItemF, float lastItemF, uint32_t senderSysid)
 {
     uint32_t firstItem;
-    if (!cmdParamToUint32(firstItemF, UINT16_MAX, &firstItem)) {
+    uint32_t lastItem;
+    if (!cmdParamToUint32(firstItemF, UINT16_MAX, &firstItem) || !cmdParamToUint32(lastItemF, UINT16_MAX, &lastItem)) {
+        return MAV_RESULT_DENIED;
+    }
+    // The mission is flown to its end: the last item must be the mission's
+    // last, or 0, which ground stations send for the whole mission.
+    if (lastItem != 0 && lastItem + 1 != missionItemTotal()) {
         return MAV_RESULT_DENIED;
     }
     // Map the item seq first: the takeoff check and the start use the same waypoint.
@@ -1213,7 +1228,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_DO_PAUSE_CONTINUE:
         return handlePauseContinue(param[0], cmd->senderSysid);
     case MAV_CMD_MISSION_START:
-        return handleMissionStart(param[0], cmd->senderSysid);
+        return handleMissionStart(param[0], param[1], cmd->senderSysid);
     case MAV_CMD_DO_CHANGE_SPEED:
         return handleChangeSpeed(param[0], param[1]);
     case MAV_CMD_DO_ORBIT:

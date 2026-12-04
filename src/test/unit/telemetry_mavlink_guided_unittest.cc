@@ -79,6 +79,7 @@ extern "C" {
     void mavMissionSendCurrent(void) {}
     void mavMissionSaveIfDisarmed(void) {}
     static unsigned missionItemCount = 20;
+    uint16_t mavMissionItemCount(void) { return missionItemCount; }
     bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
     {
         if (seq >= missionItemCount) {
@@ -413,6 +414,24 @@ TEST_F(MavlinkGuidedTest, MissionStartMapsTheFirstItemToItsWaypoint)
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 150);
     missionItemCount = 20;
+}
+
+// The mission is flown to its end: the last item is the mission's last, or 0
+// for the whole mission.
+TEST_F(MavlinkGuidedTest, MissionStartRunsToTheLastItem)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 19), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 2);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 2);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 10), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, -1), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
 }
 
 TEST_F(MavlinkGuidedTest, AMissionThatTakesOffStartsFromTheGround)
