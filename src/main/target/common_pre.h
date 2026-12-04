@@ -66,6 +66,34 @@
   should be converted to use ENABLE_ flags. There is no rush to convert all existing code.
 */
 
+/*
+  Feature coverage of generic (CI) builds
+
+  Generic builds (no CLOUD_BUILD, no USE_CONFIG) exist to prove that code compiles, not to
+  ship every feature on every MCU. Flash is limited, so coverage is split by flash size:
+
+  - Targets with 1M+ flash (e.g. STM32F405, STM32H743) are the feature-coverage builds.
+    Portable feature code is compiled and tested there.
+  - Targets with 512K or less flash are platform-coverage builds. They only need the platform
+    drivers, plus the features that real boards on that MCU use. The TARGET_FLASH_SIZE > 512
+    and >= 1024 blocks below keep larger features out of them.
+
+  When adding a feature or driver to the generic set:
+
+  - Drivers go in the !defined(USE_CONFIG) section, so board configs keep choosing their own
+    hardware. Use its TARGET_FLASH_SIZE >= 1024 block unless boards with 512K MCUs need it.
+  - Features go in the TARGET_FLASH_SIZE >= 1024 block after that section unless boards with
+    512K MCUs need them. That block also applies to non-cloud board-config builds
+    (make CONFIG=...), so it grows them too.
+  - If only some MCU families need it (e.g. on-board receivers or other hardware that new boards
+    no longer use), do not test MCU or platform defines here. Have the target.h of those MCUs
+    set an ENABLE_ flag, and act on it in common_post.h, because target.h is included after
+    this file. target.h and common_post.h are also used by cloud and board-config builds, so
+    guard that common_post.h block with !defined(CLOUD_BUILD) && !defined(USE_CONFIG).
+  - Cloud builds (CLOUD_BUILD) select their own drivers and features. The generic-build blocks
+    in this file and those guarded as above do not apply to them.
+*/
+
 #define USE_PARAMETER_GROUPS
 
 // SPA06-003 shares the SPL07-003 register map; the DPS310 driver handles both.
@@ -116,19 +144,12 @@
 #define USE_BARO_BMP280
 #define USE_BARO_SPI_BMP280
 #define USE_BARO_BMP388
-#define USE_BARO_SPI_BMP388
-#define USE_BARO_SPI_BMP580
-#define USE_BARO_SPI_BMP581
 #define USE_BARO_SPI_LPS
 #define USE_BARO_QMP6988
-#define USE_BARO_SPI_QMP6988
 #define USE_BARO_DPS310
 #define USE_BARO_SPI_DPS310
-#define USE_BARO_BMP085
 #define USE_BARO_2SMBP_02B
-#define USE_BARO_SPI_2SMBP_02B
 #define USE_BARO_LPS22DF
-#define USE_BARO_SPI_LPS22DF
 #endif
 
 #if !defined(USE_GYRO) && !defined(USE_ACC)
@@ -164,6 +185,15 @@
 #define USE_ACC_MPU6050
 #define USE_GYRO_MPU6050
 #define USE_ACCGYRO_BMI160
+#define USE_ACCGYRO_BMI423
+#define USE_ACCGYRO_LSM6DSV32X
+#define USE_BARO_BMP085
+#define USE_BARO_SPI_BMP388
+#define USE_BARO_SPI_BMP580
+#define USE_BARO_SPI_BMP581
+#define USE_BARO_SPI_QMP6988
+#define USE_BARO_SPI_2SMBP_02B
+#define USE_BARO_SPI_LPS22DF
 #endif
 #endif // ACC GYRO inclusion
 
@@ -179,6 +209,7 @@
 #define USE_FLASHFS
 #define USE_FLASH_TOOLS
 #define USE_FLASH_M25P16
+#define USE_FLASH_FM25V02A  // 256-Kbit Cypress/Infineon SPI F-RAM
 #define USE_FLASH_W25N01G    // 1Gb NAND flash support
 #define USE_FLASH_W25N02K    // 2Gb NAND flash support
 #define USE_FLASH_W25M       // Stacked die support
@@ -195,15 +226,6 @@
 #define USE_MAX7456
 #endif
 
-#if !defined(USE_RX_SPI)
-#define USE_RX_SPI
-
-#define USE_RX_CC2500
-#define USE_RX_EXPRESSLRS
-#define USE_RX_SX1280
-#define USE_RX_SX127X
-#endif // !USE_RX_SPI
-
 #if TARGET_FLASH_SIZE >= 1024
 #if !defined(USE_EXST) && !defined(USE_SDCARD)
 #define USE_SDCARD
@@ -217,7 +239,7 @@
 
 #define USE_PINIO
 
-#if !defined(USE_SERIAL_RX)
+#if !defined(USE_SERIALRX)
 
 #define USE_SERIALRX
 #define USE_SERIALRX_CRSF       // Team Black Sheep Crossfire protocol
@@ -229,7 +251,7 @@
 #define USE_SERIALRX_XBUS       // JR
 #define USE_SERIALRX_SRXL2      // Spektrum SRXL2 protocol
 
-#endif // !defined(USE_SERIAL_RX)
+#endif // !defined(USE_SERIALRX)
 
 #if !defined(USE_TELEMETRY)
 #define USE_TELEMETRY
@@ -316,7 +338,10 @@
 #define USE_RANGEFINDER_TF
 #define USE_RANGEFINDER_NOOPLOOP
 #define USE_RANGEFINDER_UPT1
+#define USE_RANGEFINDER_PB04
 #define USE_OPTICALFLOW_MT
+#define USE_OPTICALFLOW_UPT1
+#define USE_OPTICALFLOW_PB04
 
 #endif // TARGET_FLASH_SIZE >= 1024
 
@@ -540,6 +565,12 @@
 #undef USE_YAW_SPIN_RECOVERY
 #undef USE_LAUNCH_CONTROL
 #undef USE_RUNAWAY_TAKEOFF
+
+// Distinct from the multirotor race-start USE_LAUNCH_CONTROL undef'd just
+// above: this is the hand/bungee launch assist for fixed wings.
+#ifndef USE_LAUNCH_WING
+#define USE_LAUNCH_WING
+#endif
 
 #endif // USE_WING
 

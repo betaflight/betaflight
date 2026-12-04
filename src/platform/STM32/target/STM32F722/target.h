@@ -24,10 +24,6 @@
 #define TARGET_BOARD_IDENTIFIER "F722"
 #endif
 
-#ifndef USBD_PRODUCT_STRING
-#define USBD_PRODUCT_STRING     "Betaflight - STM32F722"
-#endif
-
 #define USE_I2C_DEVICE_1
 #define USE_I2C_DEVICE_2
 #define USE_I2C_DEVICE_3
@@ -74,9 +70,17 @@
 
 #define USE_EXTI
 
+#define USE_PID_DENOM_CHECK
+
 #define FLASH_PAGE_SIZE ((uint32_t)0x4000) // 16K sectors
 
 // ITCM is in short supply for this target.
 // For this target, functions decorated FAST_CODE_PREF will not be put into ITCM RAM;
 // on other targets, the same function *will* go into ITCM RAM
 #define FAST_CODE_PREF
+
+// Boards with an on-board SPI receiver exist for this MCU, so generic
+// (non-config) builds include the SPI RX drivers. Disable with ENABLE_RX_SPI=0.
+#if !defined(ENABLE_RX_SPI)
+#define ENABLE_RX_SPI 1
+#endif

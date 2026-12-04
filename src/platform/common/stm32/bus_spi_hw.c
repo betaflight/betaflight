@@ -33,12 +33,40 @@
 #include "drivers/bus_spi_impl.h"
 #include "drivers/dma_reqmap.h"
 #include "platform/dma.h"
+#if SPI_TRAIT_DMA_STOP_RESULT
+#include "platform/bus_spi_hal.h"
+#endif
 #include "drivers/dshot.h"
 #include "drivers/nvic.h"
 #include "pg/bus_spi.h"
 
+#ifndef DMA_TRANSFER_ERROR_STATUS
+#define DMA_TRANSFER_ERROR_STATUS DMA_IT_TEIF
+#endif
+#ifndef DMA_TRANSFER_ERROR_CLEAR
+#define DMA_TRANSFER_ERROR_CLEAR DMA_IT_TEIF
+#endif
+
 extern spiDevice_t spiDevice[SPIDEV_COUNT];
 extern busDevice_t spiBusDevice[SPIDEV_COUNT];
+
+static inline bool spiDmaTransferError(dmaChannelDescriptor_t *descriptor)
+{
+    return DMA_GET_FLAG_STATUS(descriptor, DMA_TRANSFER_ERROR_STATUS) != 0;
+}
+
+static inline bool spiDmaStopOnCompletion(const extDevice_t *dev)
+{
+#if SPI_TRAIT_DMA_STOP_RESULT
+    if (!spiInternalTryStopDMA(dev)) {
+        spiAbortTransfer(dev);
+        return false;
+    }
+#else
+    spiInternalStopDMA(dev);
+#endif
+    return true;
+}
 
 // Interrupt handler for SPI receive DMA completion
 FAST_IRQ_HANDLER static void spiRxIrqHandler(dmaChannelDescriptor_t* descriptor)
@@ -49,6 +77,12 @@ FAST_IRQ_HANDLER static void spiRxIrqHandler(dmaChannelDescriptor_t* descriptor)
         return;
     }
 
+    // The stream disables itself on a transfer error, so no completion interrupt will follow
+    if (spiDmaTransferError(descriptor)) {
+        spiAbortTransfer(dev);
+        return;
+    }
+
     busDevice_t *bus = dev->bus;
 
     if (bus->curSegment->negateCS) {
@@ -56,11 +90,17 @@ FAST_IRQ_HANDLER static void spiRxIrqHandler(dmaChannelDescriptor_t* descriptor)
         IOHi(dev->busType_u.spi.csnPin);
     }
 
-    spiInternalStopDMA(dev);
+    if (!spiDmaStopOnCompletion(dev)) {
+        return;
+    }
 
 #ifdef __DCACHE_PRESENT
-#ifdef STM32H7
+#if defined(STM32H7) || defined(GD32H7)
     if (bus->curSegment->u.buffers.rxData &&
+#ifdef STM32H7
+        // BDMA data was copied out of its bounce buffer by the CPU, so the cache is current
+        !IS_BDMA_DESCRIPTOR(descriptor) &&
+#endif
         !isDmaramUncached(bus->curSegment->u.buffers.rxData, bus->curSegment->len)) {
 #else
     if (bus->curSegment->u.buffers.rxData) {
@@ -76,6 +116,19 @@ FAST_IRQ_HANDLER static void spiRxIrqHandler(dmaChannelDescriptor_t* descriptor)
     spiIrqHandler(dev);
 }
 
+// Only the transfer error interrupt is enabled on the transmit stream of a full duplex transfer
+FAST_IRQ_HANDLER static void spiTxErrorIrqHandler(dmaChannelDescriptor_t* descriptor)
+{
+    const extDevice_t *dev = (const extDevice_t *)descriptor->userParam;
+
+    if (!dev || !spiDmaTransferError(descriptor)) {
+        return;
+    }
+
+    DMA_CLEAR_FLAG(descriptor, DMA_TRANSFER_ERROR_CLEAR);
+    spiAbortTransfer(dev);
+}
+
 #ifdef USE_TX_IRQ_HANDLER
 // Interrupt handler for SPI transmit DMA completion
 FAST_IRQ_HANDLER static void spiTxIrqHandler(dmaChannelDescriptor_t* descriptor)
@@ -86,9 +139,16 @@ FAST_IRQ_HANDLER static void spiTxIrqHandler(dmaChannelDescriptor_t* descriptor)
         return;
     }
 
+    if (spiDmaTransferError(descriptor)) {
+        spiAbortTransfer(dev);
+        return;
+    }
+
     busDevice_t *bus = dev->bus;
 
-    spiInternalStopDMA(dev);
+    if (!spiDmaStopOnCompletion(dev)) {
+        return;
+    }
 
     if (bus->curSegment->negateCS) {
         // Negate Chip Select
@@ -99,6 +159,7 @@ FAST_IRQ_HANDLER static void spiTxIrqHandler(dmaChannelDescriptor_t* descriptor)
 }
 #endif
 
+#if !SPI_TRAIT_PLATFORM_CLOCK
 uint16_t spiCalculateDivider(uint32_t freq)
 {
 #if defined(STM32F4) || defined(STM32F7) || defined(APM32F4)
@@ -121,16 +182,32 @@ uint16_t spiCalculateDivider(uint32_t freq)
     }
 
     uint32_t spiClk = system_core_clock / 2;
+#elif defined(GD32F4)
+    if(freq > 30000000){
+        freq = 30000000;
+    }
+
+    uint32_t spiClk = SystemCoreClock / 2;
+#elif defined(GD32H7)
+    if(freq > 100000000){
+        freq = 100000000;
+    }
+
+    uint32_t spiClk = SystemCoreClock / 2;
+#elif defined(CH32H4)
+    if (freq > 36000000) {
+        freq = 36000000;
+    }
+
+    uint32_t spiClk = HCLKClock;
 #else
 #error "Base SPI clock not defined for this architecture"
 #endif
 
     uint16_t divisor = 2;
-
     spiClk >>= 1;
 
     for (; (spiClk > freq) && (divisor < 256); divisor <<= 1, spiClk >>= 1);
-
     return divisor;
 }
 
@@ -149,17 +226,36 @@ uint32_t spiCalculateClock(uint16_t spiClkDivisor)
     if ((spiClk / spiClkDivisor) > 36000000){
         return 36000000;
     }
+#elif defined(GD32F4)
+    uint32_t spiClk = SystemCoreClock / 2;
+
+    if ((spiClk / spiClkDivisor) > 30000000){
+        return 30000000;
+    }
+#elif defined(GD32H7)
+    uint32_t spiClk = SystemCoreClock / 4;
+
+    if ((spiClk / spiClkDivisor) > 100000000){
+        return 100000000;
+    }
+#elif defined(CH32H4)
+    uint32_t spiClk = HCLKClock;
+
+    if ((spiClk / spiClkDivisor) > 36000000) {
+        return 36000000;
+    }
 #else
 #error "Base SPI clock not defined for this architecture"
 #endif
 
     return spiClk / spiClkDivisor;
 }
+#endif // !SPI_TRAIT_PLATFORM_CLOCK
 
 void spiInitBusDMA(void)
 {
     uint32_t device;
-#if (defined(STM32F4) || defined(APM32F4)) && defined(USE_DSHOT_BITBANG)
+#if (defined(STM32F4) || defined(APM32F4) || defined(GD32F4)) && defined(USE_DSHOT_BITBANG)
     /* Check https://www.st.com/resource/en/errata_sheet/dm00037591-stm32f405407xx-and-stm32f415417xx-device-limitations-stmicroelectronics.pdf
      * section 2.1.10 which reports an errata that corruption may occurs on DMA2 if AHB peripherals (eg GPIO ports) are
      * access concurrently with APB peripherals (eg SPI busses). Bitbang DSHOT uses DMA2 to write to GPIO ports. If this
@@ -175,6 +271,25 @@ void spiInitBusDMA(void)
             // This bus is not in use
             continue;
         }
+
+#if defined(STM32N6)
+        // SPI DMA is not implemented on the N6: spiInternalInitStream() has an
+        // explicit "GPDMA uses a completely different LL_DMA API; SPI DMA not
+        // yet supported" stub for this family. Allocating the channels anyway
+        // sets bus->useDMA, so spiUseDMA() returns true and callers select a
+        // DMA path that is never programmed.
+        //
+        // For the gyro this is fatal rather than merely slow. mpuGyroInit()
+        // picks GYRO_EXTI_INT_DMA, the first data-ready interrupt starts a
+        // transfer that never completes, INT_STATUS is therefore never read,
+        // the sensor holds its interrupt line asserted and no further edge is
+        // produced. Measured on an STM32N657 board: detectedEXTI frozen at
+        // 151357, gyroADCRaw stuck at (0,0,0), and not one byte of gyroDev
+        // changing over 0.7 s.
+        //
+        // Leave the bus in polled mode until the GPDMA path exists.
+        continue;
+#endif
 
         dmaIdentifier_e dmaTxIdentifier = DMA_NONE;
         dmaIdentifier_e dmaRxIdentifier = DMA_NONE;
@@ -193,7 +308,7 @@ void spiInitBusDMA(void)
 
             if (dmaTxChannelSpec) {
                 dmaTxIdentifier = dmaGetIdentifier(dmaTxChannelSpec->ref);
-#if (defined(STM32F4) || defined(APM32F4)) && defined(USE_DSHOT_BITBANG)
+#if (defined(STM32F4) || defined(APM32F4) || defined(GD32F4)) && defined(USE_DSHOT_BITBANG)
                 if (dshotBitbangActive && (DMA_DEVICE_NO(dmaTxIdentifier) == 2)) {
                     dmaTxIdentifier = DMA_NONE;
                     break;
@@ -204,14 +319,14 @@ void spiInitBusDMA(void)
                     continue;
                 }
                 bus->dmaTx = dmaGetDescriptorByIdentifier(dmaTxIdentifier);
-#if defined(STM32F4) || defined(STM32F7) || defined(STM32G4) || defined(STM32H5) || defined(STM32C5) || defined(STM32H7) || defined(APM32F4)
+#if DMA_TRAIT_CHANNEL
                 bus->dmaTx->stream = DMA_DEVICE_INDEX(dmaTxIdentifier);
                 bus->dmaTx->channel = dmaTxChannelSpec->channel;
 #endif
 
                 dmaEnable(dmaTxIdentifier);
-#if defined(USE_ATBSP_DRIVER)
-                dmaMuxEnable(dmaTxIdentifier,dmaTxChannelSpec->dmaMuxId);
+#if DMA_TRAIT_MUX
+                dmaMuxEnable(dmaTxIdentifier, dmaTxChannelSpec->dmaMuxId);
 #endif
                 break;
             }
@@ -231,7 +346,7 @@ void spiInitBusDMA(void)
 
             if (dmaRxChannelSpec) {
                 dmaRxIdentifier = dmaGetIdentifier(dmaRxChannelSpec->ref);
-#if (defined(STM32F4) || defined(APM32F4)) && defined(USE_DSHOT_BITBANG)
+#if (defined(STM32F4) || defined(APM32F4) || defined(GD32F4)) && defined(USE_DSHOT_BITBANG)
                 if (dshotBitbangActive && (DMA_DEVICE_NO(dmaRxIdentifier) == 2)) {
                     dmaRxIdentifier = DMA_NONE;
                     break;
@@ -242,14 +357,14 @@ void spiInitBusDMA(void)
                     continue;
                 }
                 bus->dmaRx = dmaGetDescriptorByIdentifier(dmaRxIdentifier);
-#if defined(STM32F4) || defined(STM32F7) || defined(STM32G4) || defined(STM32H5) || defined(STM32C5) || defined(STM32H7) || defined(APM32F4)
+#if DMA_TRAIT_CHANNEL
                 bus->dmaRx->stream = DMA_DEVICE_INDEX(dmaRxIdentifier);
                 bus->dmaRx->channel = dmaRxChannelSpec->channel;
 #endif
 
                 dmaEnable(dmaRxIdentifier);
-#if defined(USE_ATBSP_DRIVER)
-                dmaMuxEnable(dmaRxIdentifier,dmaRxChannelSpec->dmaMuxId);
+#if DMA_TRAIT_MUX
+                dmaMuxEnable(dmaRxIdentifier, dmaRxChannelSpec->dmaMuxId);
 #endif
                 break;
             }
@@ -266,6 +381,7 @@ void spiInitBusDMA(void)
              * handlers, so the DMA completion interrupt must be at a higher priority
              */
             dmaSetHandler(dmaRxIdentifier, spiRxIrqHandler, NVIC_PRIO_SPI_DMA, 0);
+            dmaSetHandler(dmaTxIdentifier, spiTxErrorIrqHandler, NVIC_PRIO_SPI_DMA, 0);
 
             bus->useDMA = true;
 #ifdef USE_TX_IRQ_HANDLER

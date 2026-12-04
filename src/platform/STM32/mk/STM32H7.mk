@@ -51,6 +51,7 @@ STDPERIPH_SRC   = \
             stm32h7xx_hal_uart_ex.c \
             stm32h7xx_ll_cordic.c \
             stm32h7xx_ll_crs.c \
+            stm32h7xx_ll_bdma.c \
             stm32h7xx_ll_dma.c \
             stm32h7xx_ll_fmac.c \
             stm32h7xx_ll_i2c.c \
@@ -119,6 +120,13 @@ DEVICE_FLAGS    = -DUSE_HAL_DRIVER -DUSE_FULL_LL_DRIVER
 #
 ifeq ($(TARGET_MCU),STM32H743xx)
 DEVICE_FLAGS       += -DSTM32H743xx
+DEFAULT_LD_SCRIPT   = $(LINKER_DIR)/stm32_flash_h743_2m.ld
+STARTUP_SRC         = STM32/startup/startup_stm32h743xx.s
+MCU_FLASH_SIZE     := 2048
+DEVICE_FLAGS       += -DMAX_MPU_REGIONS=16
+
+else ifeq ($(TARGET_MCU),STM32H753xx)
+DEVICE_FLAGS       += -DSTM32H753xx
 DEFAULT_LD_SCRIPT   = $(LINKER_DIR)/stm32_flash_h743_2m.ld
 STARTUP_SRC         = STM32/startup/startup_stm32h743xx.s
 MCU_FLASH_SIZE     := 2048
@@ -290,6 +298,7 @@ DEVICE_FLAGS    += -DHSE_VALUE=$(HSE_VALUE) -DHSE_STARTUP_TIMEOUT=1000 -DSTM32
 
 VCP_SRC = \
             STM32/vcp_hal/usbd_desc.c \
+            STM32/vcp_hal/usbd_static_alloc.c \
             STM32/vcp_hal/usbd_conf_stm32h7xx.c \
             STM32/vcp_hal/usbd_cdc_hid.c \
             STM32/vcp_hal/usbd_cdc_interface.c \

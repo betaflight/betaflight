@@ -38,6 +38,10 @@
 #undef MIN
 
 #define NVIC_PriorityGroup_2         0x500
+
+// TinyUSB's tusb_common.h includes <stdio.h> after tusb_config.h has pulled in
+// platform.h, so stdio.h has to be seen before the sprintf/snprintf poison.
+#define ENABLE_STDIO_PREINCLUDE
 #define PLATFORM_NO_LIBC             0
 #define DEFIO_PORT_PINS              64
 
@@ -71,6 +75,7 @@ struct quadSpiResource_s
 #define MAX_QUADSPI_PIN_SEL  1
 
 #define QUADSPI_TRAIT_CS_SOFTWARE       1
+#define QUADSPI_TRAIT_SEQUENCE          1
 
 #endif
 
@@ -192,4 +197,4 @@ extern uint32_t systemUniqueId[3];
 #define OSD_SMALLFONT_ROWS_NTSC     19
 #endif
 
-#endif //  OSD_FB_PICO_ENABLE_PIXEL_MODE
+#endif //  OSD_FB_ENABLE_SMALLFONT

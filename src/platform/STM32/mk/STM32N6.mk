@@ -138,6 +138,10 @@ DEFAULT_LD_SCRIPT   = $(LINKER_DIR)/STM32N657XX_RAM.ld
 DEVICE_FLAGS       += -DN6_RAM_ONLY_BUILD
 else
 DEFAULT_LD_SCRIPT   = $(LINKER_DIR)/STM32N657XX_LRUN.ld
+# LRUN has outgrown Thumb-2 PC-relative literal pool reach: with everything merged into
+# one LTO unit the assembler fails with "offset out of range". Size cost is ~7% .text,
+# which LRUN has room for. FSBL_FULL does not, so it keeps LTO.
+LTO                 := no
 endif
 STARTUP_SRC         = STM32/startup/startup_stm32n657xx.s
 MCU_FLASH_SIZE     := 2048
@@ -154,6 +158,7 @@ DEVICE_FLAGS    += -DHSE_VALUE=$(HSE_VALUE) -DHSE_STARTUP_TIMEOUT=1000 -DSTM32
 
 VCP_SRC = \
             STM32/vcp_hal/usbd_desc.c \
+            STM32/vcp_hal/usbd_static_alloc.c \
             STM32/vcp_hal/usbd_conf_stm32n6xx.c \
             STM32/vcp_hal/usbd_cdc_interface.c \
             STM32/serial_usb_vcp.c \

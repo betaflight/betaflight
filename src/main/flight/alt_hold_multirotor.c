@@ -57,16 +57,22 @@ typedef struct {
     float targetVelocity;
     float deadband;
     bool allowStickAdjustment;
+    float emergencyDescentRateCmS;  // > 0 while an emergency descent has been commanded
 } altHoldState_t;
 
 altHoldState_t altHold;
 
-// A rescue in progress substitutes gpsRescueConfig()'s ascend/descend rate for
-// the alt-hold climbRate cap; failsafe auto-landing and pilot alt-hold keep it.
-static float altHoldMaxClimbRate(void)
+// The configured rate a climb or descent runs at when it does not state its own (cm/s).
+float altHoldGetClimbRateCmS(void)
 {
-    const float rescueRate = flightPlanNavGetRescueVerticalRateCmS();
-    return (rescueRate > 0.0f) ? rescueRate : altHold.maxClimbRate;
+    return altHoldConfig()->climbRate * 10.0f;
+}
+
+// Pushed by whoever owns the descent (an emergency rescue descent with no usable XY estimate).
+// Alt hold flies it as a landing; the caller owns the rate and when it stops.
+void altHoldSetEmergencyDescent(bool active, float rateCmS)
+{
+    altHold.emergencyDescentRateCmS = active ? rateCmS : 0.0f;
 }
 
 static void altHoldReset(void)
@@ -111,16 +117,16 @@ static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
 
     float stickFactor = 0.0f;
 
-    if (altHold.allowStickAdjustment && calculateThrottleStatus() != THROTTLE_LOW) {
+    if (altHold.allowStickAdjustment && !failsafeIsActive() && calculateThrottleStatus() != THROTTLE_LOW) {
         const float rcThrottle = rcCommand[THROTTLE];
-        const float hoverPwm = (float)autopilotGetEffectiveHoverThrottlePwm();
-        const float lowThreshold = hoverPwm - altHold.deadband * (hoverPwm - PWM_RANGE_MIN);
-        const float highThreshold = hoverPwm + altHold.deadband * (PWM_RANGE_MAX - hoverPwm);
+        const float hoverThrottle = rcUsToThrottle(autopilotGetEffectiveHoverThrottlePwm());
+        const float lowThreshold = hoverThrottle - altHold.deadband * hoverThrottle;
+        const float highThreshold = hoverThrottle + altHold.deadband * (1.0f - hoverThrottle);
 
         if (rcThrottle < lowThreshold) {
-            stickFactor = scaleRangef(rcThrottle, PWM_RANGE_MIN, lowThreshold, -1.0f, 0.0f);
+            stickFactor = scaleRangef(rcThrottle, 0.0f, lowThreshold, -1.0f, 0.0f);
         } else if (rcThrottle > highThreshold) {
-            stickFactor = scaleRangef(rcThrottle, highThreshold, PWM_RANGE_MAX, 0.0f, 1.0f);
+            stickFactor = scaleRangef(rcThrottle, highThreshold, 1.0f, 0.0f, 1.0f);
         }
     }
     // StickFactor is a multiplier for maxClimbRate, based on throttle position, that sets the ascend or descend velocity
@@ -130,20 +136,8 @@ static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
     // when throttle is moved quickly upwards from being fully down, it passes through the maximum descent rate range, leading to a negative glitch.
     // a similar downgoing glitch occurs when exiting upwards from zero throttle
     // these glitches are minimised  when these transitions are quick
-            
-    // if failsafe is active, and we get here, we are in failsafe landing mode, it controls throttle.
-    // a switch-invoked rescue that cannot stage or has aborted drives the same descent.
-    if (failsafeIsActive() || flightPlanNavIsRescueDescentActive()) {
-        // descend at up to 10 times faster when high
-        // default landing timeout is now 60s; must to get the quad down within this limit
-        // need a rapid descent when initiated high, and must slow down closer to ground
-        // this code doubles descent rate at 20m, to max 10x (10m/s on defaults) at 200m
-        // the deceleration may be a bit rocky if it starts very high up
-        // constant (set) deceleration target in the last 2m
-        stickFactor = -(0.9f + constrainf(getAltitudeCmControl() / 2000.0f, 0.1f, 9.0f));
-    }
 
-    const float maxClimbRate = altHoldMaxClimbRate();
+    const float maxClimbRate = altHold.maxClimbRate;
     altHold.targetVelocity = stickFactor * maxClimbRate;
     // prevent pilot altitude adjustments from moving the target altitude so far away from current altitude
     // that it might be difficult to get back to a similar target altitude in a reasonable time.
@@ -154,30 +148,59 @@ static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
     }
 }
 
+// The rate of the landing alt hold is flying, if any: a flight plan landing, a commanded
+// emergency descent, or a failsafe landing.
+static float altHoldLandingRateCmS(void)
+{
+    if (flightPlanNavIsLanding()) {
+        return flightPlanNavGetLandingRateCmS();
+    }
+    if (altHold.emergencyDescentRateCmS > 0.0f) {
+        return altHold.emergencyDescentRateCmS;
+    }
+    if (failsafePhase() == FAILSAFE_LANDING) {
+        return altHold.maxClimbRate;
+    }
+    return 0.0f;
+}
+
 static void altHoldUpdate(timeUs_t taskIntervalUs)
 {
+    const float landingRateCmS = altHoldLandingRateCmS();
+    if (landingRateCmS > 0.0f) {
+        const landingProfile_t profile = {
+            .touchdownRateCmS = landingRateCmS,
+            .maxRateCmS = landingRateCmS,
+        };
+        autopilotLand(&profile, altHold.targetAltitudeCm, taskIntervalUs);
+        altHold.targetAltitudeCm = autopilotLandingTargetAltitudeCm();
+        altHold.targetVelocity = 0.0f;
+        return;
+    }
 
     if (altHoldConfig()->climbRate) {
         altHoldUpdateTargetAltitude(taskIntervalUs); // check if the pilot has changed the target altitude using sticks
     }
 
-    float targetAltitudeCm = altHold.targetAltitudeCm; 
+    float targetAltitudeCm = altHold.targetAltitudeCm;
     float targetAltitudeVelocity = altHold.targetVelocity;
+    float velLimitCmS = altHold.maxClimbRate;
 
+    // A nav leg owns the vertical channel while one is flying. It states the altitude it is
+    // commanding right now (already ramped at the leg's rate), the rate that goes with it, and the
+    // cap on that rate. Nothing here re-derives any of it, or asks what the leg is for.
     if (positionNavHasActiveTarget()) {
         const positionNavCommand_t *navCmd = positionNavGetActiveCommand();
         if (navCmd->includeAltitude) {
-            targetAltitudeCm = navCmd->targetPosEfM.z * 100.0f;
-            if (positionNavTargetReached()) {
-                altHold.targetAltitudeCm = targetAltitudeCm; // store target altitude so Alt Hold does not revert to pre-nav target altitude on the next cycle.
-            targetAltitudeVelocity = 0.0f;
-            } else {
-                 targetAltitudeVelocity = positionNavGetTargetVelocityCmS().z; 
-            }
+            targetAltitudeCm = positionNavGetTargetAltitudeCm();
+            targetAltitudeVelocity = positionNavGetTargetVelocityCmS().z;
+            velLimitCmS = positionNavGetVerticalRateLimitCmS();
+            // track it, so alt hold does not revert to a pre-nav target altitude when the leg ends
+            altHold.targetAltitudeCm = targetAltitudeCm;
         }
     }
 
-    altitudeControl(targetAltitudeCm, taskIntervalUs, targetAltitudeVelocity, altHoldMaxClimbRate());
+    altitudeControl(targetAltitudeCm, taskIntervalUs, targetAltitudeVelocity, velLimitCmS);
 }
 
 bool altHoldUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTimeUs)

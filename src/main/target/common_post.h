@@ -39,6 +39,15 @@
 
 */
 
+// Platforms with custom internal ADC calibration supply the conversion functions.
+#ifndef PLATFORM_TRAIT_ADC_INTERNAL_CONVERSION
+#define PLATFORM_TRAIT_ADC_INTERNAL_CONVERSION 0
+#endif
+
+#ifndef SDIO_WRITE_CACHE_ATTRIBUTES
+#define SDIO_WRITE_CACHE_ATTRIBUTES
+#endif
+
 #ifndef PLATFORM_NO_LIBC
 #define PLATFORM_NO_LIBC 1
 #endif
@@ -141,6 +150,7 @@
     && !defined(USE_ACC_MPU6500) \
     && !defined(USE_ACCGYRO_BMI160) \
     && !defined(USE_ACCGYRO_BMI270) \
+    && !defined(USE_ACCGYRO_BMI423) \
     && !defined(USE_ACC_SPI_ICM20602) \
     && !defined(USE_ACC_SPI_ICM20649) \
     && !defined(USE_ACC_SPI_ICM20689) \
@@ -154,6 +164,7 @@
     && !defined(USE_ACCGYRO_ICM45605) \
     && !defined(USE_ACCGYRO_LSM6DSO) \
     && !defined(USE_ACCGYRO_LSM6DSV16X) \
+    && !defined(USE_ACCGYRO_LSM6DSV32X) \
     && !defined(USE_ACCGYRO_LSM6DSK320X) \
     && !defined(USE_ACC_SPI_MPU6000) \
     && !defined(USE_ACC_SPI_MPU6500) \
@@ -169,6 +180,7 @@
     && !defined(USE_GYRO_MPU6500) \
     && !defined(USE_ACCGYRO_BMI160) \
     && !defined(USE_ACCGYRO_BMI270) \
+    && !defined(USE_ACCGYRO_BMI423) \
     && !defined(USE_GYRO_SPI_ICM20602) \
     && !defined(USE_GYRO_SPI_ICM20649) \
     && !defined(USE_GYRO_SPI_ICM20689) \
@@ -182,6 +194,7 @@
     && !defined(USE_ACCGYRO_ICM40609D) \
     && !defined(USE_ACCGYRO_LSM6DSO) \
     && !defined(USE_ACCGYRO_LSM6DSV16X) \
+    && !defined(USE_ACCGYRO_LSM6DSV32X) \
     && !defined(USE_ACCGYRO_LSM6DSK320X) \
     && !defined(USE_GYRO_SPI_MPU6000) \
     && !defined(USE_GYRO_SPI_MPU6500) \
@@ -238,6 +251,12 @@
 #ifndef USE_MAG_MMC560X
 #define USE_MAG_MMC560X
 #endif
+#ifndef USE_MAG_BMM350
+#define USE_MAG_BMM350
+#endif
+#ifndef USE_MAG_AK9916
+#define USE_MAG_AK9916
+#endif
 
 #endif // END MAG HW defines
 
@@ -258,6 +277,9 @@
 #ifndef USE_RANGEFINDER_UPT1
 #define USE_RANGEFINDER_UPT1
 #endif
+#ifndef USE_RANGEFINDER_PB04
+#define USE_RANGEFINDER_PB04
+#endif
 
 #endif // USE_RANGEFINDER
 
@@ -269,8 +291,51 @@
 #ifndef USE_OPTICALFLOW_UPT1
 #define USE_OPTICALFLOW_UPT1
 #endif
+#ifndef USE_OPTICALFLOW_PB04
+#define USE_OPTICALFLOW_PB04
+#endif
 
 #endif // USE_OPTICALFLOW
+
+#if defined(USE_PITOT) && defined(USE_I2C)
+
+#ifndef USE_PITOT_MS4525
+#define USE_PITOT_MS4525
+#endif
+
+#endif // USE_PITOT
+
+// SPI RX: only MCUs with existing on-board SPI receiver boards opt in via
+// ENABLE_RX_SPI in target.h. New boards must use a UART receiver, so new
+// platforms should not enable it. Board configs and cloud builds still select
+// SPI RX explicitly with USE_RX_SPI / USE_RX_CC2500 / USE_RX_EXPRESSLRS.
+#if !defined(ENABLE_RX_SPI)
+#if defined(USE_RX_SPI) || defined(USE_RX_CC2500) || defined(USE_RX_EXPRESSLRS)
+#define ENABLE_RX_SPI 1
+#else
+#define ENABLE_RX_SPI 0
+#endif
+#endif
+
+// No board uses the SX127x (900 MHz ExpressLRS) SPI receiver, so it is left out
+// of generic builds unless a target opts in via ENABLE_RX_SX127X in target.h.
+#if !defined(ENABLE_RX_SX127X)
+#if defined(USE_RX_SX127X)
+#define ENABLE_RX_SX127X 1
+#else
+#define ENABLE_RX_SX127X 0
+#endif
+#endif
+
+#if ENABLE_RX_SPI && !defined(CLOUD_BUILD) && !defined(USE_CONFIG) && !defined(SITL) && !defined(USE_RX_SPI)
+#define USE_RX_SPI
+#define USE_RX_CC2500
+#define USE_RX_EXPRESSLRS
+#define USE_RX_SX1280
+#if ENABLE_RX_SX127X
+#define USE_RX_SX127X
+#endif
+#endif
 
 #if defined(USE_RX_CC2500)
 
@@ -331,24 +396,12 @@
 #endif
 #endif
 
-// The flight plan flies through the shared autopilot stack: altitude via alt
-// hold, XY via the position-hold task, waypoints via GPS. Derive all of them
-// here so a build (cloud or target) selecting the flight plan alone still gets
-// a complete, flyable stack; without alt hold the missions would silently fly
-// with no altitude control at all. Placed ahead of every USE_GPS consumer
-// (VARIO below, the !USE_GPS subfeature cleanup, and the GPS secondary
+// The flight plan flies its waypoints via GPS. Placed ahead of every USE_GPS
+// consumer (VARIO below, the !USE_GPS subfeature cleanup, and the GPS secondary
 // defines) so all of them see the derived USE_GPS.
-#if defined(USE_FLIGHT_PLAN)
-#if !defined(USE_GPS)
+#if defined(USE_FLIGHT_PLAN) && !defined(USE_GPS)
 #define USE_GPS
 #endif
-#if !defined(USE_ALTITUDE_HOLD)
-#define USE_ALTITUDE_HOLD
-#endif
-#if !defined(USE_POSITION_HOLD)
-#define USE_POSITION_HOLD
-#endif
-#endif // USE_FLIGHT_PLAN
 
 // Add VARIO if BARO or GPS is defined. Remove when none defined.
 #if defined(USE_BARO) || defined(USE_GPS)
@@ -529,13 +582,13 @@
 #define USE_FLASH_W25M
 #endif
 
-#if defined(USE_FLASH_M25P16) || defined(USE_FLASH_W25M) || defined(USE_FLASH_W25N) || defined(USE_FLASH_W25Q128FV) || defined(USE_FLASH_MX66UW1G45G)
+#if defined(USE_FLASH_M25P16) || defined(USE_FLASH_FM25V02A) || defined(USE_FLASH_W25M) || defined(USE_FLASH_W25N) || defined(USE_FLASH_W25Q128FV) || defined(USE_FLASH_MX66UW1G45G)
 #if !defined(USE_FLASH_CHIP)
 #define USE_FLASH_CHIP
 #endif
 #endif
 
-#if defined(USE_SPI) && (defined(USE_FLASH_M25P16) || defined(USE_FLASH_W25M512) || defined(USE_FLASH_W25N) || defined(USE_FLASH_W25M02G))
+#if defined(USE_SPI) && (defined(USE_FLASH_M25P16) || defined(USE_FLASH_FM25V02A) || defined(USE_FLASH_W25M512) || defined(USE_FLASH_W25N) || defined(USE_FLASH_W25M02G))
 #if !defined(USE_FLASH_SPI)
 #define USE_FLASH_SPI
 #endif
@@ -599,15 +652,19 @@
 
 // Generate USE_SPI_GYRO
 #if defined(USE_GYRO_SPI_ICM20689) || defined(USE_GYRO_SPI_MPU6000) || defined(USE_GYRO_SPI_MPU6500) || defined(USE_GYRO_SPI_MPU9250) \
-    || defined(USE_GYRO_L3GD20) || defined(USE_ACCGYRO_BMI160) || defined(USE_ACCGYRO_BMI270) \
+    || defined(USE_GYRO_L3GD20) || defined(USE_ACCGYRO_BMI160) || defined(USE_ACCGYRO_BMI270) || defined(USE_ACCGYRO_BMI423) \
     || defined(USE_GYRO_SPI_ICM42605) || defined(USE_ACCGYRO_ICM42622P) || defined(USE_ACCGYRO_ICM42686P) || defined(USE_GYRO_SPI_ICM42688P) \
     || defined(USE_ACCGYRO_ICM56686) \
     || defined(USE_ACCGYRO_ICM40609D) || defined(USE_ACCGYRO_ICM45605) || defined(USE_ACCGYRO_ICM45686) \
     || defined(USE_ACCGYRO_IIM42652) || defined(USE_ACCGYRO_IIM42653) \
-    || defined(USE_ACCGYRO_LSM6DSV16X) || defined(USE_ACCGYRO_LSM6DSO) || defined(USE_ACCGYRO_LSM6DSK320X)
+    || defined(USE_ACCGYRO_LSM6DSV16X) || defined(USE_ACCGYRO_LSM6DSV32X) || defined(USE_ACCGYRO_LSM6DSO) || defined(USE_ACCGYRO_LSM6DSK320X)
 #ifndef USE_SPI_GYRO
 #define USE_SPI_GYRO
 #endif
+#endif
+
+#if (TARGET_FLASH_SIZE > 128) && (defined(USE_GYRO_SPI_ICM20601) || defined(USE_GYRO_SPI_ICM20689) || defined(USE_GYRO_SPI_MPU6500))
+#define USE_GYRO_SLEW_LIMITER
 #endif
 
 #ifndef USE_ACC
@@ -761,19 +818,32 @@
 #endif
 #endif // USE_OPTICALFLOW_UPT1
 
+#if defined(USE_OPTICALFLOW_PB04)
+#ifndef USE_RANGEFINDER_PB04
+#define USE_RANGEFINDER_PB04
+#endif
+#endif // USE_OPTICALFLOW_PB04
+
 // Bottom-up: individual rangefinder drivers → USE_RANGEFINDER
-#if defined(USE_RANGEFINDER_HCSR04) || defined(USE_RANGEFINDER_TF) || defined(USE_RANGEFINDER_MT) || defined(USE_RANGEFINDER_NOOPLOOP) || defined(USE_RANGEFINDER_UPT1)
+#if defined(USE_RANGEFINDER_HCSR04) || defined(USE_RANGEFINDER_TF) || defined(USE_RANGEFINDER_MT) || defined(USE_RANGEFINDER_NOOPLOOP) || defined(USE_RANGEFINDER_UPT1) || defined(USE_RANGEFINDER_PB04)
 #ifndef USE_RANGEFINDER
 #define USE_RANGEFINDER
 #endif
 #endif // USE_RANGEFINDER_XXX
 
 // Bottom-up: individual opticalflow drivers → USE_OPTICALFLOW
-#if defined(USE_OPTICALFLOW_MT) || defined(USE_OPTICALFLOW_UPT1)
+#if defined(USE_OPTICALFLOW_MT) || defined(USE_OPTICALFLOW_UPT1) || defined(USE_OPTICALFLOW_PB04)
 #ifndef USE_OPTICALFLOW
 #define USE_OPTICALFLOW
 #endif
 #endif // USE_OPTICALFLOW_XXX
+
+// Bottom-up: individual pitot drivers → USE_PITOT
+#if defined(USE_PITOT_MS4525)
+#ifndef USE_PITOT
+#define USE_PITOT
+#endif
+#endif // USE_PITOT_XXX
 
 #ifndef USE_GPS_RESCUE
 #undef USE_CMS_GPS_RESCUE_MENU
@@ -858,6 +928,20 @@ extern struct linker_symbol __fontdata_end;
 #endif
 #endif // USE_GPS
 
+// The flight plan and multirotor GPS rescue fly through the shared autopilot
+// stack: altitude via alt hold, XY via the position-hold task. Derive both so a
+// build (cloud or target) selecting GPS or the flight plan alone still gets a
+// complete, flyable stack; without the position-hold task a rescue climbs and
+// turns for home but never flies there. Placed after USE_GPS_RESCUE is derived.
+#if defined(USE_FLIGHT_PLAN) || (defined(USE_GPS_RESCUE) && !defined(USE_WING))
+#if !defined(USE_ALTITUDE_HOLD)
+#define USE_ALTITUDE_HOLD
+#endif
+#if !defined(USE_POSITION_HOLD)
+#define USE_POSITION_HOLD
+#endif
+#endif
+
 #if (!defined(USE_GPS_RESCUE) || !defined(USE_CMS_FAILSAFE_MENU))
 #undef USE_CMS_GPS_RESCUE_MENU
 #endif
@@ -878,6 +962,10 @@ extern struct linker_symbol __fontdata_end;
 
 ******************************************************/
 
+#if !defined(ENABLE_OVERCLOCK_336_MHZ)
+#define ENABLE_OVERCLOCK_336_MHZ 0
+#endif
+
 #if !defined(ENABLE_SERIAL_SKIP_CHECK_TX)
 #define ENABLE_SERIAL_SKIP_CHECK_TX 0
 #endif
@@ -892,6 +980,10 @@ extern struct linker_symbol __fontdata_end;
 
 #if !defined(ENABLE_SDIO_EXTERNAL_DMA)
 #define ENABLE_SDIO_EXTERNAL_DMA 0
+#endif
+
+#if !defined(ENABLE_LED_STRIP_INVERSION)
+#define ENABLE_LED_STRIP_INVERSION 0
 #endif
 
 // STM32C5: drive boot source from the BOOT0 pin rather than the BOOT0
@@ -911,17 +1003,20 @@ extern struct linker_symbol __fontdata_end;
 // GPS rescue (both the BOXGPSRESCUE switch and the failsafe procedure) flown as
 // a synthesised flight-plan mission through the unified autopilot, instead of
 // the legacy gps_rescue controller. Default-on wherever the flight-plan engine
-// is available; targets without it (or wing, or flash-constrained) fall back to
-// the legacy rescue controller.
+// is available; multirotor targets without it (or flash-constrained) fall back
+// to the legacy rescue controller, and a wing without it has no rescue.
 #if !defined(ENABLE_RESCUE_PLAN)
-#if ENABLE_FLIGHT_PLAN && defined(USE_GPS_RESCUE) && !defined(USE_WING)
+#if ENABLE_FLIGHT_PLAN && defined(USE_GPS_RESCUE)
 #define ENABLE_RESCUE_PLAN 1
 #else
 #define ENABLE_RESCUE_PLAN 0
 #endif
 #endif
-#if ENABLE_RESCUE_PLAN && !(ENABLE_FLIGHT_PLAN && defined(USE_GPS_RESCUE) && !defined(USE_WING))
-#error "ENABLE_RESCUE_PLAN requires ENABLE_FLIGHT_PLAN, USE_GPS_RESCUE and !USE_WING"
+#if ENABLE_RESCUE_PLAN && !(ENABLE_FLIGHT_PLAN && defined(USE_GPS_RESCUE))
+#error "ENABLE_RESCUE_PLAN requires ENABLE_FLIGHT_PLAN and USE_GPS_RESCUE"
+#endif
+#if defined(USE_WING) && !ENABLE_RESCUE_PLAN
+#undef USE_CMS_GPS_RESCUE_MENU
 #endif
 
 // Flight-plan OSD minimap: draws the stored mission, home and the flown trail
@@ -937,14 +1032,17 @@ extern struct linker_symbol __fontdata_end;
 #endif
 
 #if !defined(ENABLE_TELEMETRY_MAVLINK_MISSION)
-// flight_plan_nav.c (and the autopilot hook in fc/core.c) are gated on
-// !defined(USE_WING); the mission module reaches into those symbols, so match
-// the same shape here to keep wing builds linkable when USE_FLIGHT_PLAN lands.
-#if defined(USE_TELEMETRY_MAVLINK) && ENABLE_FLIGHT_PLAN && !defined(USE_WING)
+#if defined(USE_TELEMETRY_MAVLINK) && ENABLE_FLIGHT_PLAN
 #define ENABLE_TELEMETRY_MAVLINK_MISSION 1
 #else
 #define ENABLE_TELEMETRY_MAVLINK_MISSION 0
 #endif
+#endif
+
+// The MAVLink library's mavlink_helpers.h includes <stdio.h>, which has to be
+// seen before platform.h poisons sprintf/snprintf.
+#if (defined(USE_SERIALRX_MAVLINK) || defined(USE_TELEMETRY_MAVLINK)) && !defined(ENABLE_STDIO_PREINCLUDE)
+#define ENABLE_STDIO_PREINCLUDE
 #endif
 
 // MAVLink inbound COMMAND_LONG / COMMAND_INT actuation (arm/disarm, mode set,
@@ -1058,4 +1156,10 @@ extern struct linker_symbol __fontdata_end;
 // can't yet skip restricted (e.g. RIFSC-protected) ports cleanly.
 #if !defined(ENABLE_UNUSED_PINS_INIT)
 #define ENABLE_UNUSED_PINS_INIT 1
+#endif
+
+#if !defined(ENABLE_OSD_CANVAS_SIZE_DEBUG) && (defined(OSD_CANVAS_SIZE_DEBUG) || defined(USE_OSD_CANVAS_SIZE_DEBUG))
+#define ENABLE_OSD_CANVAS_SIZE_DEBUG 1
+#elif !defined(ENABLE_OSD_CANVAS_SIZE_DEBUG)
+#define ENABLE_OSD_CANVAS_SIZE_DEBUG 0
 #endif

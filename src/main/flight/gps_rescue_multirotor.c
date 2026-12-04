@@ -84,20 +84,17 @@ typedef struct {
     float maxAltitudeCm;
     float returnAltitudeCm;
     float targetAltitudeCm;
-    float targetAltitudeStepCm;
     float targetAltitudeVelCmS;
-    float pitchAngleLimitDeg;
-    float rollAngleLimitDeg;
     float descentDistanceCm;
-    float invSlowdownDistanceCm;
-    float descentDistanceM;
     int8_t secondsFailing;
+    float landingAltitudeCm;
     float yawAttenuator;
-    float targetVelocityCmS;
-    float xyStartAttenuator;
-    float proximityAttenuator;
-    vector2_t stepEF; // distance to move the craft along the path each iteration
-    float cmToEarthAngle;
+    float targetHeadingDeg;
+    float xyVelStartRampGain; // adjusts ramp to constrain acceleration at the start to MAX_XY_ACCELERATION
+    float xyVelStartRamp;     // time based, 0..1 groundspeed start attenuator
+    float targetSpeedCmS;
+
+    vector2_t targetVelocityEF; // target EF velocity vector towards home
     float initialClimbCm;
 } rescueIntent_s;
 
@@ -109,11 +106,10 @@ typedef struct {
     float aircraftHeadingDeg;
     float errorAngleDeg;
     float distanceToHomeCm;
-    float velocityCmS; // for debugs only
+    float currentSpeedCmS; // for debugs only
     vector2_t currentVelocityV;
     vector2_t currentPositionV; // relative to arming location, not absolute
-    vector2_t previousPositionV;
-        float currentAltitudeCm;
+    float currentAltitudeCm;
 } rescueSensorData_s;
 
 typedef struct {
@@ -126,32 +122,29 @@ typedef struct {
 } rescueState_s;
 rescueState_s rescueState;
 
-#define GPS_RESCUE_MAX_YAW_RATE          180    // deg/sec max yaw rate
-#define GPS_RESCUE_ALLOWED_YAW_RANGE   30.0f   // yaw error must be less than this to enter fly home phase, and to pitch during descend()
-#define GPS_RESCUE_ACCEPT_RADIUS       20.0f // ignore closer than this Cm
+#define GPS_RESCUE_MAX_YAW_RATE          180   // deg/sec max yaw rate
+#define GPS_RESCUE_ALLOWED_YAW_RANGE   30.0f   // deg, yaw error must be less than this to enter fly home phase, and to pitch during descend()
+#define GPS_RESCUE_ACCEPT_RADIUS       30.0f   // closer than this distance in cm is considered home
+#define GPS_RESCUE_TOO_CLOSE_CM        500.0f // starting out closer than this and below landing = disarm
+#define MAX_XY_ACCELERATION 500.0f  // 5 m/s²
+#define GPS_RESCUE_DESCENT_RATE_MIN 0.6f
+#define GPS_RESCUE_DESCENT_RATE_MAX 3.0f
+#define GPS_RESCUE_APPROACH_DECEL_CMSS 150.0f
+
 #if !ENABLE_RESCUE_PLAN
 static const float gpsRescueTaskIntervalSeconds = HZ_TO_INTERVAL(TASK_GPS_RESCUE_RATE_HZ); // i.e. 0.01s
 #endif
-static float rescueYawRate = 0.0f;
-
-
 
 void gpsRescueInit(void)
 {
-    rescueState.intent.cmToEarthAngle = 1.0f / EARTH_ANGLE_TO_CM; // approx 0.898 cm per unit lat at equator
     rescueState.intent.initialClimbCm = gpsRescueConfig()->initialClimbM * 100.0f;
     rescueState.intent.descentDistanceCm = gpsRescueConfig()->descentDistanceM * 100.0f;
-    rescueState.intent.invSlowdownDistanceCm = gpsRescueConfig()->descentDistanceM ? 1.0f / (2.0f * rescueState.intent.descentDistanceCm): 100.0f;
-    rescueState.sensor.currentPositionV  = (vector2_t){{0.0f, 0.0f}};
-    rescueState.intent.targetAltitudeVelCmS = 0.0f;
-    rescueState.sensor.previousPositionV = rescueState.sensor.currentPositionV;
-    // Zero out flight angles to keep the craft flat on initiation
-    autopilotAngle[AI_ROLL] = 0.0f;
-    autopilotAngle[AI_PITCH] = 0.0f;
+    rescueState.intent.xyVelStartRampGain = gpsRescueConfig()->groundSpeedCmS > 0 ? MAX_XY_ACCELERATION / gpsRescueConfig()->groundSpeedCmS : 0.0f;
+    rescueState.intent.landingAltitudeCm = 100.0f * autopilotConfig()->landingAltitudeM;
     rescueState.isAvailable = true;
     rescueState.sensor.isHeadingOK = true;
     rescueState.isOK = true;
-
+    
 }
 
 #if !ENABLE_RESCUE_PLAN
@@ -187,120 +180,82 @@ static void sensorUpdate(void)
     rescueState.sensor.isHeadingOK = imuIsHeadingValid();
     rescueState.sensor.gpsHealthy = gpsIsHealthy();
 
-rescueState.sensor.currentAltitudeCm = getAltitudeCmControl();
+    rescueState.sensor.currentAltitudeCm = getAltitudeCmControl();
 
-rescueState.sensor.positionXYAvailable = positionEstimatorIsValidXY();
-if (rescueState.sensor.positionXYAvailable) {
-    const positionEstimate3d_t *est = positionEstimatorGetEstimate();
-    rescueState.sensor.currentPositionV  = *(const vector2_t *)&est->position.v;
-    rescueState.sensor.currentVelocityV  = *(const vector2_t *)&est->velocity.v;
-    rescueState.sensor.previousPositionV = rescueState.sensor.currentPositionV;
-}
-    rescueState.sensor.distanceToHomeCm = vector2Norm(&rescueState.sensor.currentPositionV);
-    rescueState.sensor.velocityCmS =vector2Norm(&rescueState.sensor.currentVelocityV); // only for debugs
-
-    rescueState.sensor.aircraftHeadingDeg = DECIDEGREES_TO_DEGREES(attitude.values.yaw); // for debugs only
-
-    if (rescueState.sensor.distanceToHomeCm > GPS_RESCUE_ACCEPT_RADIUS) {
-        const float headingRad = DECIDEGREES_TO_RADIANS(attitude.values.yaw);
-        vector2_t headingV;
-
-        headingV.v[EF_NORTH] = cosf(headingRad);
-        headingV.v[EF_EAST]  = sinf(headingRad);
-
-        const float dotProduct = vector2Dot(&headingV, &rescueState.sensor.currentPositionV);
-        const float crossProduct = vector2Cross(&headingV, &rescueState.sensor.currentPositionV);
-
-        rescueState.sensor.errorAngleDeg = RADIANS_TO_DEGREES(atan2f(-crossProduct, -dotProduct));
-    } else {
-        rescueState.sensor.errorAngleDeg = 0.0f;
+    rescueState.sensor.positionXYAvailable = positionEstimatorIsValidXY();
+    if (rescueState.sensor.positionXYAvailable) {
+        const positionEstimate3d_t *est = positionEstimatorGetEstimate();
+        rescueState.sensor.currentPositionV  = *(const vector2_t *)&est->position.v;
+        rescueState.sensor.currentVelocityV  = *(const vector2_t *)&est->velocity.v;
     }
 
-    DEBUG_SET(DEBUG_ATTITUDE, 0, lrintf(rescueState.sensor.aircraftHeadingDeg));  //!< Aircraft Heading [unit:deg]
-    DEBUG_SET(DEBUG_ATTITUDE, 2, lrintf(rescueState.sensor.velocityCmS));         //!< Ground Speed [unit:cm/s]
+    rescueState.sensor.distanceToHomeCm = vector2Norm(&rescueState.sensor.currentPositionV);
+    rescueState.sensor.currentSpeedCmS = vector2Norm(&rescueState.sensor.currentVelocityV); // only for debugs
 
-    DEBUG_SET(DEBUG_GPS_RESCUE_VELOCITY, 0, lrintf(rescueState.intent.targetVelocityCmS));            //!< Target Velocity [unit:cm/s]
-    DEBUG_SET(DEBUG_GPS_RESCUE_VELOCITY, 1, lrintf(rescueState.sensor.velocityCmS));                  //!< Ground Speed [unit:cm/s]
-    DEBUG_SET(DEBUG_GPS_RESCUE_VELOCITY, 2, lrintf(rescueState.intent.stepEF.v[EF_EAST] * 100.0f));   //!< Target Step East [unit:cm]
-    DEBUG_SET(DEBUG_GPS_RESCUE_VELOCITY, 3, lrintf(rescueState.intent.stepEF.v[EF_NORTH] * 100.0f));  //!< Target Step North [unit:cm]
+    rescueState.sensor.aircraftHeadingDeg = DECIDEGREES_TO_DEGREES(attitude.values.yaw); // for debugs only
+    if (rescueState.sensor.distanceToHomeCm > GPS_RESCUE_ACCEPT_RADIUS) {
+        rescueState.intent.targetHeadingDeg = RADIANS_TO_DEGREES(atan2f(
+            -rescueState.sensor.currentPositionV.v[EF_EAST],
+            -rescueState.sensor.currentPositionV.v[EF_NORTH]));
 
-    DEBUG_SET(DEBUG_GPS_RESCUE_HEADING, 0, lrintf(rescueState.sensor.velocityCmS));  //!< Ground Speed [unit:cm/s]
-    DEBUG_SET(DEBUG_GPS_RESCUE_HEADING, 1, gpsSol.groundCourse);                     //!< GPS Ground Course [unit:0.1deg]
-    DEBUG_SET(DEBUG_GPS_RESCUE_HEADING, 2, attitude.values.yaw);                     //!< Yaw Attitude [unit:0.1deg]
-    DEBUG_SET(DEBUG_GPS_RESCUE_HEADING, 3, GPS_directionToHome);                     //!< Direction To Home [unit:0.1deg]
+        if (rescueState.intent.targetHeadingDeg < 0.0f) {
+            rescueState.intent.targetHeadingDeg += 360.0f;
+        }
+    }
 
-    const float currentAltitudeCm = getAltitudeCm();
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 0, lrintf(rescueState.sensor.velocityCmS));         //!< Ground Speed [unit:cm/s]
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 2, lrintf(currentAltitudeCm));                      //!< Current Altitude [unit:cm]
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 4, lrintf(rescueState.sensor.aircraftHeadingDeg));  //!< Aircraft Heading [unit:deg]
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 5, lrintf(rescueState.sensor.errorAngleDeg));       //!< Heading Error [unit:deg]
+    rescueState.sensor.errorAngleDeg =
+        rescueState.sensor.aircraftHeadingDeg - rescueState.intent.targetHeadingDeg;
+    rescueState.sensor.errorAngleDeg =
+        fmodf(rescueState.sensor.errorAngleDeg + 540.0f, 360.0f) - 180.0f;
+
 }
 
 #if !ENABLE_RESCUE_PLAN
 static void updateYawStartupAttenuator(void)
 {
-    if (rescueState.intent.yawAttenuator < 1.0f) {
-        rescueState.intent.yawAttenuator += gpsRescueTaskIntervalSeconds;
-        if (rescueState.intent.yawAttenuator > 1.0f) {
-            rescueState.intent.yawAttenuator = 1.0f;
-        }
+rescueState.intent.yawAttenuator = fminf(
+    rescueState.intent.yawAttenuator + gpsRescueTaskIntervalSeconds, 1.0f);
     }
-}
+
+
 static void updateVelocityStartupAttenuator(void)
 {
-    if (rescueState.intent.xyStartAttenuator < 1.0f) {
-        rescueState.intent.xyStartAttenuator += gpsRescueTaskIntervalSeconds;
-        if (rescueState.intent.xyStartAttenuator > 1.0f) {
-            rescueState.intent.xyStartAttenuator = 1.0f;
-        }
-    }
+    rescueState.intent.xyVelStartRamp = fminf(
+        rescueState.intent.xyVelStartRamp +
+        gpsRescueTaskIntervalSeconds * rescueState.intent.xyVelStartRampGain, 1.0f);
 }
-
 
 static void controlYaw(void)
 {
-    float yawRateTemp = rescueState.sensor.errorAngleDeg * rescueState.intent.yawAttenuator * gpsRescueConfig()->yawP * 0.1f;
-    yawRateTemp = constrainf(yawRateTemp, -GPS_RESCUE_MAX_YAW_RATE, GPS_RESCUE_MAX_YAW_RATE);
-    yawRateTemp *= GET_DIRECTION(rcControlsConfig()->yaw_control_reversed);
-    // rescueYaw is the yaw rate in deg/s to correct the heading error
-    rescueYawRate = yawRateTemp;
-    DEBUG_SET(DEBUG_GPS_RESCUE_HEADING, 7, rescueYawRate);  //!< Yaw Rate Correction [unit:dps]
+    const float targetHeadingDeg =
+        rescueState.sensor.aircraftHeadingDeg -
+        rescueState.sensor.errorAngleDeg * rescueState.intent.yawAttenuator;
+
+    autopilotSetYawTarget(targetHeadingDeg);
 }
-
-static void calculateTargetStep(void)
+static void controlVelocity(void)
 {
-    if (rescueState.sensor.distanceToHomeCm > GPS_RESCUE_ACCEPT_RADIUS) {
-        const float distanceToMoveCm = rescueState.intent.targetVelocityCmS * gpsRescueTaskIntervalSeconds * rescueState.intent.xyStartAttenuator;
-        const float scale = distanceToMoveCm / rescueState.sensor.distanceToHomeCm;
-
-        vector2Scale(&rescueState.intent.stepEF, &rescueState.sensor.currentPositionV, -scale);
+    if (rescueState.sensor.distanceToHomeCm > 1.0f) { // 1.0f to avoid div by zero
+        const float scale = rescueState.intent.targetSpeedCmS / rescueState.sensor.distanceToHomeCm;
+        vector2Scale(&rescueState.intent.targetVelocityEF, &rescueState.sensor.currentPositionV, -scale);
     } else {
-        vector2Zero(&rescueState.intent.stepEF);
+        vector2Zero(&rescueState.intent.targetVelocityEF);
     }
 
-    moveTargetLocation(&rescueState.intent.stepEF, TASK_GPS_RESCUE_RATE_HZ, false);
+    setTargetVelocity(&rescueState.intent.targetVelocityEF, false);
 }
 
-static void clearTargetStep(void)
+static void clearTargetVelocity(void)
 {
-    vector2Zero(&rescueState.intent.stepEF);
-    moveTargetLocation(&rescueState.intent.stepEF, TASK_GPS_RESCUE_RATE_HZ, false);
+    rescueState.intent.targetSpeedCmS = 0.0f;
+    vector2Zero(&rescueState.intent.targetVelocityEF);
+    setTargetVelocity(&rescueState.intent.targetVelocityEF, false);
 }
-
 
 static void controlAltitude(void)
 {
     const float vzLim = 3.0f * fmaxf((float)gpsRescueConfig()->ascendRate, (float)gpsRescueConfig()->descendRate);
     altitudeControl(rescueState.intent.targetAltitudeCm, HZ_TO_INTERVAL_US(TASK_GPS_RESCUE_RATE_HZ), rescueState.intent.targetAltitudeVelCmS, vzLim);
-}
-
-bool oneSecondPassed(timeUs_t currentTimeUs, timeUs_t *lastTimeUs) {
-    timeDelta_t deltaTime = cmpTimeUs(currentTimeUs, *lastTimeUs);
-    if (deltaTime >= 1000000) {
-        *lastTimeUs = currentTimeUs;
-        return true;
-    }
-    return false;
 }
 
 static void rescueDisarmNow(void)
@@ -314,7 +269,10 @@ static void rescueDisarmNow(void)
 static void rescueEmergDescent(void)
 {
     if (isAltitudeAvailable()) {
-        rescueState.phase = RESCUE_EMERG_DESCENT;
+        if (rescueState.phase != RESCUE_EMERG_DESCENT) {
+            rescueState.phase = RESCUE_EMERG_DESCENT;
+            rescueState.intent.secondsFailing = 0;
+        }
         // same as RESCUE_DESCENT phase, but no XY control
         // if baro is available then emergency descent is possible even if the GPS module fails
     } else {
@@ -322,6 +280,15 @@ static void rescueEmergDescent(void)
     }
 }
 
+static bool descendIfNeeded(void)
+{
+    if (rescueState.sensor.distanceToHomeCm < rescueState.intent.descentDistanceCm) {
+        rescueState.phase = RESCUE_DESCENT;
+        rescueState.intent.secondsFailing = 0;
+        return true;
+    }
+    return false;
+}
 
 static void performSanityChecks(void)
 {
@@ -330,21 +297,27 @@ static void performSanityChecks(void)
     static float previousDistanceToHomeCm = 0.0f;
     static int8_t secondsLowSats = 0;
     static int8_t secondsDoingNothing;
+    static int8_t secondsTooSlow = 0;
     const timeUs_t currentTimeUs = micros();
+
+    static timeUs_t lastSanityCheck = 0;
+    static bool oneSecondPassed = true;
+    if (!oneSecondPassed && cmpTimeUs(currentTimeUs, lastSanityCheck) >= 1000000) {
+        oneSecondPassed = true;
+    }
 
     if (rescueState.phase == RESCUE_IDLE) {
         rescueState.failure = RESCUE_HEALTHY;
         return;
     }
 
-    DEBUG_SET(DEBUG_RTH, 2, rescueState.phase);                            //!< Rescue Phase [enum:rescuePhase_e]
-    DEBUG_SET(DEBUG_RTH, 3, rescueState.failure);                          //!< Rescue Failure Code [enum:rescueFailureState_e]
-    DEBUG_SET(DEBUG_RTH, 4, rescueState.intent.secondsFailing);            //!< Seconds Failing [unit:s]
-    DEBUG_SET(DEBUG_RTH, 5, secondsLowSats);                               //!< Seconds With Low Satellite Count [unit:s]
-    DEBUG_SET(DEBUG_RTH, 6, lrintf(rescueState.sensor.distanceToHomeCm));  //!< Distance To Home [unit:cm]
+    DEBUG_SET(DEBUG_RTH, 2, rescueState.phase);                 //!< Rescue Phase [enum:rescuePhase_e]
+    DEBUG_SET(DEBUG_RTH, 3, rescueState.failure);               //!< Rescue Failure Code [enum:rescueFailureState_e]
+    DEBUG_SET(DEBUG_RTH, 4, rescueState.intent.secondsFailing); //!< Seconds Failing [unit:s]
+    DEBUG_SET(DEBUG_RTH, 5, secondsLowSats);                    //!< Seconds With Low Satellite Count [unit:s]
 
     if (rescueState.phase == RESCUE_INITIALIZE) {
-        if (rescueState.sensor.distanceToHomeCm < GPS_RESCUE_ACCEPT_RADIUS && isBelowLandingAltitude()) {
+        if (rescueState.sensor.distanceToHomeCm < GPS_RESCUE_TOO_CLOSE_CM && isBelowLandingAltitude()) {
             rescueDisarmNow();
             return;
         }
@@ -362,6 +335,7 @@ static void performSanityChecks(void)
         rescueState.intent.secondsFailing = 0;
         secondsLowSats = 0;
         secondsDoingNothing = 0;
+        secondsTooSlow = 0;
         rescueState.isOK = true;
     }
 
@@ -379,28 +353,31 @@ static void performSanityChecks(void)
         switch(gpsRescueConfig()->sanityChecks) {
         case RESCUE_SANITY_ON:
             rescueEmergDescent();
-            return;
+            break;
         case RESCUE_SANITY_FS_ONLY:
             if (hardFailsafe) {
                 rescueEmergDescent();
-                return;
             }
             break;
         default:
             if ((!rescueState.isAvailable) && hardFailsafe) {
                 rescueEmergDescent();
-                return;
             }
             break;
+        }
+        if (rescueState.phase == RESCUE_IDLE) {
+            return;
         }
     }
 
     DEBUG_SET(DEBUG_RTH, 2, rescueState.phase);  //!< Rescue Phase [enum:rescuePhase_e]
 
-    static timeUs_t lastSanityCheck = 0;
-    if (!oneSecondPassed(currentTimeUs, &lastSanityCheck)) {
+    if (!oneSecondPassed) {
         return;
     }
+
+    lastSanityCheck = currentTimeUs;
+    oneSecondPassed = false;
 
     if (!rescueState.sensor.gpsHealthy) {
         rescueState.failure = RESCUE_GPSLOST;
@@ -449,23 +426,22 @@ static void performSanityChecks(void)
         break;
 
     case RESCUE_ROTATE:
-        rescueState.intent.secondsFailing += 1;
-        if (rescueState.intent.secondsFailing >= 10) {
-            //almost never fails to rotate to the required angle, so this should never trigger
-            // does not evaluate whether  attitude.values.yaw  is correct
-            rescueState.phase = RESCUE_FLY_HOME;
-            rescueState.intent.targetVelocityCmS = gpsRescueConfig()->groundSpeedCmS;
+        if (++rescueState.intent.secondsFailing >= 10) {
+            if (!descendIfNeeded()) {
+                rescueState.phase = RESCUE_FLY_HOME;
+            }
             rescueState.intent.secondsFailing = 0;
         }
         break;
 
     case RESCUE_FLY_HOME:
-        rescueState.intent.secondsFailing += (velocityToHomeCmS < 0.2f * rescueState.intent.targetVelocityCmS) ? 1 : -1;
+        rescueState.intent.secondsFailing += (velocityToHomeCmS < 0.2f * rescueState.intent.targetSpeedCmS) ? 1 : -1;
         rescueState.intent.secondsFailing = MAX(0, rescueState.intent.secondsFailing);
         if (rescueState.intent.secondsFailing >= 20) {
             rescueState.intent.secondsFailing = 0;
             rescueState.failure = RESCUE_FLYAWAY;
         }
+
         break;
     case RESCUE_DO_NOTHING:
         secondsDoingNothing = secondsDoingNothing + 1;
@@ -475,18 +451,33 @@ static void performSanityChecks(void)
         }
         break;
     case RESCUE_DESCENT:
-        rescueState.intent.secondsFailing += altitudeControlError > 0.5f ? -1 : 1;
-        rescueState.intent.secondsFailing = MAX(0, rescueState.intent.secondsFailing);
-        if (rescueState.intent.secondsFailing >= 15) {
+        // Monitor horizontal progress throughout descent, as for fly home
+        secondsTooSlow += (velocityToHomeCmS < 0.2f * rescueState.intent.targetSpeedCmS) ? 1 : -1;
+        secondsTooSlow = MAX(0, secondsTooSlow);
+        if (secondsTooSlow >= 15) {
             rescueState.phase = RESCUE_LANDING;
-            rescueState.intent.secondsFailing = 0;
+            secondsTooSlow = 0;
+        }
+        // Monitor altitude progress
+        if (fabsf(targetAltitudeChange) >= 1.0f) {
+            rescueState.intent.secondsFailing += altitudeControlError > 0.5f ? -1 : 1;
+            rescueState.intent.secondsFailing = MAX(0, rescueState.intent.secondsFailing);
+            if (rescueState.intent.secondsFailing >= 15) {
+                rescueState.phase = RESCUE_LANDING;
+                rescueState.intent.secondsFailing = 0;
+            }
         }
         break;
     case RESCUE_LANDING:
-        rescueState.intent.secondsFailing += altitudeControlError > 0.5f ? -1 : 1;
-        rescueState.intent.secondsFailing = MAX(0, rescueState.intent.secondsFailing);
-        if (rescueState.intent.secondsFailing >= 15) {
-            rescueDisarmNow();
+    case RESCUE_EMERG_DESCENT:
+        if (isBelowLandingAltitude() || hardFailsafe) {
+            rescueState.intent.secondsFailing += altitudeControlError > 0.5f ? -1 : 1;
+            rescueState.intent.secondsFailing = MAX(0, rescueState.intent.secondsFailing);
+            if (rescueState.intent.secondsFailing >= 15) {
+                rescueDisarmNow();
+            }
+        } else {
+            rescueState.intent.secondsFailing = 0;
         }
         break;
     default:
@@ -494,45 +485,68 @@ static void performSanityChecks(void)
     }
 }
 
+static float setDescentRateCmS(float altitudeCm)
+{
+    const float descendRateCmS = gpsRescueConfig()->descendRate;
+
+    return scaleRangef(
+        constrainf(altitudeCm, 1000.0f, 5000.0f),
+        1000.0f, 5000.0f,
+        GPS_RESCUE_DESCENT_RATE_MIN * descendRateCmS,
+        GPS_RESCUE_DESCENT_RATE_MAX * descendRateCmS); // same method as rescue flightplan mode
+}
+
+static void updateAltitudeControl(void)
+{
+    rescueState.intent.targetAltitudeCm +=
+        rescueState.intent.targetAltitudeVelCmS * gpsRescueTaskIntervalSeconds;
+    controlAltitude();
+}
+
 static void descend(void)
 {
-    float verticalVelMax = -(float)gpsRescueConfig()->descendRate;
-    float verticalVelAttenuator = scaleRangef(constrainf(rescueState.intent.targetAltitudeCm, 1000, 5000), 1000, 5000, 0.6f, 3.0f);
-
-    rescueState.intent.targetAltitudeVelCmS = verticalVelMax * verticalVelAttenuator;
-    rescueYawRate = 0.0f; // keep yaw rate zero in case we float past the home point
-}
-static bool descendIfNeeded(void)
-{
-    if (rescueState.sensor.distanceToHomeCm < rescueState.intent.descentDistanceCm) {
-        rescueState.phase = RESCUE_DESCENT;
-        rescueState.intent.secondsFailing = 0;
-        return true;
-    }
-    return false;
+    rescueState.intent.targetAltitudeVelCmS =
+        -setDescentRateCmS(rescueState.intent.targetAltitudeCm);
 }
 
-static void updateTargetVelocity(void)
+static void land(void)
 {
-    float slowdownAttenuator = rescueState.sensor.distanceToHomeCm * rescueState.intent.invSlowdownDistanceCm;
-    slowdownAttenuator = constrainf(slowdownAttenuator, 0.0f, 1.0f);
-    rescueState.intent.targetVelocityCmS = gpsRescueConfig()->groundSpeedCmS * slowdownAttenuator * rescueState.intent.xyStartAttenuator;
+    const float descendRateCmS = gpsRescueConfig()->descendRate;
+    const landingProfile_t profile = {
+        .touchdownRateCmS = GPS_RESCUE_DESCENT_RATE_MIN * descendRateCmS,
+        .maxRateCmS = GPS_RESCUE_DESCENT_RATE_MAX * descendRateCmS,
+    };
+
+    autopilotLand(&profile, rescueState.intent.targetAltitudeCm,
+        HZ_TO_INTERVAL_US(TASK_GPS_RESCUE_RATE_HZ));
+
+    rescueState.intent.targetAltitudeCm = autopilotLandingTargetAltitudeCm();
+}
+
+
+static void updateTargetSpeed(void)
+{
+    const float distanceCm = rescueState.sensor.distanceToHomeCm;
+    const float decelCmSS = GPS_RESCUE_APPROACH_DECEL_CMSS;
+    const float kneeCm = decelCmSS;
+    const float approachSpeedCmS = distanceCm <= kneeCm
+        ? distanceCm
+        : sqrtf(2.0f * decelCmSS * distanceCm - decelCmSS * kneeCm);
+    rescueState.intent.targetSpeedCmS = fminf(gpsRescueConfig()->groundSpeedCmS, approachSpeedCmS)
+        * rescueState.intent.xyVelStartRamp;
 }
 
 void initRescueValues(void)
 {
-    rescueState.intent.descentDistanceCm = gpsRescueConfig()->descentDistanceM * 100.0f;
     if (rescueState.sensor.distanceToHomeCm < gpsRescueConfig()->minStartDistM * 100.0f) {
         // 7.5m high for close-range headroom
         rescueState.intent.returnAltitudeCm = fmaxf(750.0f, rescueState.sensor.currentAltitudeCm + rescueState.intent.initialClimbCm);
     } else {
-        // Set return altitude according to user configuration
         switch (gpsRescueConfig()->altitudeMode) {
             case GPS_RESCUE_ALT_MODE_FIXED:
                 rescueState.intent.returnAltitudeCm = gpsRescueConfig()->returnAltitudeM * 100.0f;
                 break;
             case GPS_RESCUE_ALT_MODE_CURRENT:
-                // Climb above current altitude, but always return at least initial height above takeoff point
                 rescueState.intent.returnAltitudeCm = fmaxf(rescueState.intent.initialClimbCm, rescueState.sensor.currentAltitudeCm + rescueState.intent.initialClimbCm);
                 break;
             case GPS_RESCUE_ALT_MODE_MAX:
@@ -540,36 +554,34 @@ void initRescueValues(void)
                 rescueState.intent.returnAltitudeCm = rescueState.intent.maxAltitudeCm + rescueState.intent.initialClimbCm;
                 break;
         }
+
+        // Return altitude must be at least 1m above landing altitude
+        rescueState.intent.returnAltitudeCm = fmaxf( rescueState.intent.returnAltitudeCm, rescueState.intent.landingAltitudeCm + 100.0f);
     }
     rescueState.intent.targetAltitudeCm = rescueState.sensor.currentAltitudeCm;  // Initial target altitude is current filtered altitude
-
-    rescueState.sensor.errorAngleDeg = 0.0f;       // Prevent yaw adjustments
-    rescueYawRate = 0.0f;                          // No yaw until climb is complete
-    rescueState.intent.targetVelocityCmS = 0.0f;   // Zero initial velocity
-    clearTargetStep();
+    autopilotSetYawTarget(DECIDEGREES_TO_DEGREES(attitude.values.yaw));
     rescueState.intent.targetAltitudeVelCmS = 0.0f;
-    rescueState.sensor.velocityCmS = 0.0f;
-    rescueState.intent.yawAttenuator = 0.0f;       // For a smooth start to the yaw
-    rescueState.intent.xyStartAttenuator = 0.0f;        // For a slower start to gaining velocity
 
+    rescueState.intent.yawAttenuator = 0.0f; // For a smooth start to the yaw
+    rescueState.intent.xyVelStartRamp = 0.0f; // For a smooth start to gaining velocity
+    clearTargetVelocity();
     resetAltitudeControl(); // Initialise altitude in autopilot multirotor
 }
 #endif // !ENABLE_RESCUE_PLAN
 
 static void checkGPSRescueIsAvailable(void)
 {
-rescueState.isAvailable = STATE(GPS_FIX_HOME) && rescueState.sensor.gpsHealthy && rescueState.sensor.isHeadingOK && isAltitudeAvailable() && rescueState.sensor.positionXYAvailable;
-        // Flash "RESCUE N/A" in the OSD if false
-        // Note that GPS_FIX_HOME is set at arm time, and requires a 3D fix and minSats at that time
+    rescueState.isAvailable = STATE(GPS_FIX_HOME) && rescueState.sensor.gpsHealthy && rescueState.sensor.isHeadingOK && isAltitudeAvailable() && rescueState.sensor.positionXYAvailable;
+    // Flash "RESCUE N/A" in the OSD if false
+    // Note that GPS_FIX_HOME is set at arm time, and requires a 3D fix and minSats at that time
 }
-
 
 #if !ENABLE_RESCUE_PLAN
 void gpsRescueUpdate(void) // called from core.c at TASK_GPS_RESCUE_RATE_HZ
 {
     if (!FLIGHT_MODE(GPS_RESCUE_MODE)) {
         rescueStop(); // sets phase to RESCUE_IDLE
-    } else if (FLIGHT_MODE(GPS_RESCUE_MODE) && rescueState.phase == RESCUE_IDLE) {
+    } else if (rescueState.phase == RESCUE_IDLE) {
         rescueStart(); // sets phase to RESCUE_INITIALIZE
     }
 
@@ -585,26 +597,29 @@ void gpsRescueUpdate(void) // called from core.c at TASK_GPS_RESCUE_RATE_HZ
         break;
 
     case RESCUE_INITIALIZE:
-        returnAltitudeLow = getAltitudeCm() < rescueState.intent.returnAltitudeCm;
         if (!STATE(GPS_FIX_HOME)) {
             rescueState.failure = RESCUE_NO_HOME_POINT;
         } else {
-            if (rescueState.sensor.distanceToHomeCm < GPS_RESCUE_ACCEPT_RADIUS && isBelowLandingAltitude()) {
+            if (rescueState.sensor.distanceToHomeCm < GPS_RESCUE_ACCEPT_RADIUS
+                && isBelowLandingAltitude()) {
                 rescueState.phase = RESCUE_DO_NOTHING;
             } else {
-                initRescueValues(); // fix the target location
-                returnAltitudeLow = rescueState.sensor.currentAltitudeCm < rescueState.intent.returnAltitudeCm;
+                initRescueValues();
+                returnAltitudeLow = rescueState.sensor.currentAltitudeCm
+                    < rescueState.intent.returnAltitudeCm;
                 rescueState.phase = RESCUE_ATTAIN_ALT;
             }
+            updateAltitudeControl();
         }
         break;
 
     case RESCUE_ATTAIN_ALT:
-        clearTargetStep(); // don't change the target location
+        clearTargetVelocity();
         if (returnAltitudeLow == (rescueState.sensor.currentAltitudeCm < rescueState.intent.returnAltitudeCm)) {
-            rescueState.intent.targetAltitudeVelCmS = returnAltitudeLow ? (float)gpsRescueConfig()->ascendRate : -(float)gpsRescueConfig()->descendRate;
+            rescueState.intent.targetAltitudeVelCmS = returnAltitudeLow
+                ? (float)gpsRescueConfig()->ascendRate
+                : -(float)gpsRescueConfig()->descendRate;
         } else {
-            // climb target achieved
             rescueState.intent.targetAltitudeCm = rescueState.intent.returnAltitudeCm;
             rescueState.intent.targetAltitudeVelCmS = 0.0f;
             rescueState.intent.secondsFailing = 0;
@@ -614,94 +629,88 @@ void gpsRescueUpdate(void) // called from core.c at TASK_GPS_RESCUE_RATE_HZ
                 rescueState.phase = RESCUE_ROTATE;
             }
         }
+        updateAltitudeControl();
         break;
 
     case RESCUE_PITCH_FORWARD:
-        if (!rescueState.sensor.isHeadingOK) { // sanity check allows 15s for this to be true
-            clearTargetStep();
-            rescueYawRate = 0.0f;
-            rescueState.intent.targetVelocityCmS = 0.0f;
-            pitchForwardOverride(true); // instructs autopilot to apply forward pitch angle to recover IMU
+        if (!rescueState.sensor.isHeadingOK) {
+            clearTargetVelocity();
+            pitchForwardOverride(true);
         } else {
             pitchForwardOverride(false);
-            initPositionHold(); // re-anchor position target at the current location
+            initPositionHold();
             rescueState.phase = RESCUE_ROTATE;
             rescueState.intent.secondsFailing = 0;
         }
+        updateAltitudeControl();
         break;
 
     case RESCUE_ROTATE:
-        clearTargetStep(); // don't change the target location
-        if (!descendIfNeeded()) {
-            updateYawStartupAttenuator();
-            controlYaw();
-            if (fabsf(rescueState.sensor.errorAngleDeg) < GPS_RESCUE_ALLOWED_YAW_RANGE) {
+        clearTargetVelocity(); // don't change the target location
+        updateYawStartupAttenuator();
+        controlYaw();
+        if (fabsf(rescueState.sensor.errorAngleDeg) < GPS_RESCUE_ALLOWED_YAW_RANGE) {
+            if (!descendIfNeeded()) {
                 rescueState.phase = RESCUE_FLY_HOME;
-                rescueState.intent.secondsFailing = 0;
             }
+            rescueState.intent.secondsFailing = 0;
         }
+        updateAltitudeControl();
         break;
 
     case RESCUE_FLY_HOME:
-        updateVelocityStartupAttenuator(); // starts slowing down at twice descend distance
+        updateVelocityStartupAttenuator();
         if (!descendIfNeeded()) {
-            updateTargetVelocity();
-            calculateTargetStep();
+            updateTargetSpeed();
+            controlVelocity();
             controlYaw();
         }
+        updateAltitudeControl();
         break;
 
     case RESCUE_DESCENT:
         updateVelocityStartupAttenuator();
-        updateTargetVelocity();
-        calculateTargetStep();
-        descend(); // sets a negative targetAltitudeVelocity
-        if (isBelowLandingAltitude()) {
+        updateTargetSpeed();
+        controlVelocity();
+
+        if (rescueState.intent.targetAltitudeCm > rescueState.intent.landingAltitudeCm) {
+            descend();
+            updateAltitudeControl();
+        } else if (rescueState.sensor.distanceToHomeCm < GPS_RESCUE_ACCEPT_RADIUS) {
             rescueState.phase = RESCUE_LANDING;
-            rescueState.intent.secondsFailing = 0; // reset sanity timer for landing
+            rescueState.intent.secondsFailing = 0;
+            land();
+        } else {
+            rescueState.intent.targetAltitudeVelCmS = 0.0f;
+            updateAltitudeControl();
         }
         break;
 
     case RESCUE_LANDING:
-        descend();
-        clearTargetStep();
-        // same as Descent mode
+        clearTargetVelocity();
+        land();
         break;
 
     case RESCUE_EMERG_DESCENT:
-        descend();
-        vector2Zero(&rescueState.intent.stepEF);
-        moveTargetLocation(&rescueState.intent.stepEF, TASK_GPS_RESCUE_RATE_HZ, true); // stop position control
+        vector2Zero(&rescueState.intent.targetVelocityEF);
+        setTargetVelocity(&rescueState.intent.targetVelocityEF, true); // force abort position control
+        land();
         break;
 
     case RESCUE_DO_NOTHING:
-        clearTargetStep();
+        clearTargetVelocity();
         rescueState.intent.targetAltitudeVelCmS = 0.0f;
-        rescueYawRate = 0.0f;
-        // altitude control with no change in height or heading, position control at zero target velocity
+        updateAltitudeControl(); // altitude control with no change in height or heading, position control at zero target velocity
         break;
 
     default:
         break;
     }
 
-    DEBUG_SET(DEBUG_GPS_RESCUE_VELOCITY, 4, rescueState.phase);                             //!< Rescue Phase [enum:rescuePhase_e]
-    DEBUG_SET(DEBUG_ATTITUDE,            5, rescueState.phase);                             //!< Rescue Phase [enum:rescuePhase_e]
-    DEBUG_SET(DEBUG_ATTITUDE,            6, lrintf(rescueState.intent.targetVelocityCmS));  //!< Target Velocity [unit:cm/s]
+    DEBUG_SET(DEBUG_GPS_RESCUE_VELOCITY, 4, rescueState.phase);  //!< Rescue Phase [enum:rescuePhase_e]
+    DEBUG_SET(DEBUG_ATTITUDE, 5, rescueState.phase);             //!< Rescue Phase [enum:rescuePhase_e]
+    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 7, rescueState.phase);  //!< Rescue Phase [enum:rescuePhase_e]
 
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 1, lrintf(rescueState.intent.targetVelocityCmS));  //!< Target Velocity [unit:cm/s]
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 3, lrintf(rescueState.intent.targetAltitudeCm));   //!< Target Altitude [unit:cm]
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 6, lrintf(rescueState.sensor.distanceToHomeCm));   //!< Distance To Home [unit:cm]
-    DEBUG_SET(DEBUG_GPS_RESCUE_TRACKING, 7, rescueState.phase);                             //!< Rescue Phase [enum:rescuePhase_e]
-
-    DEBUG_SET(DEBUG_RTH, 0, lrintf(rescueState.sensor.velocityCmS / 10.0f));                //!< Ground Speed [unit:0.1m/s]
-    DEBUG_SET(DEBUG_RTH, 7, lrintf(rescueState.intent.targetVelocityCmS));                  //!< Target Velocity [unit:cm/s]
-
-    // Autopilot control of altitude is always active when rescue mode is engaged
-    if (rescueState.phase > RESCUE_INITIALIZE) {
-        rescueState.intent.targetAltitudeCm += rescueState.intent.targetAltitudeVelCmS * gpsRescueTaskIntervalSeconds;
-        controlAltitude();
-    }
 }
 #else // ENABLE_RESCUE_PLAN
 // GPS rescue is flown as an autopilot mission (the rescue plan in
@@ -715,11 +724,6 @@ void gpsRescueUpdate(void)
     checkGPSRescueIsAvailable();
 }
 #endif // !ENABLE_RESCUE_PLAN
-
-float gpsRescueGetYawRate(void)
-{
-    return rescueYawRate; // the control yaw value for rc.c to be used while flightMode gps_rescue is active.
-}
 
 float gpsRescueGetMaxAltitudeCm(void)
 {
