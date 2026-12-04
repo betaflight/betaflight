@@ -342,6 +342,7 @@ flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/pg/mavlink_gcs.c
 
 flight_failsafe_unittest_DEFINES := \
+		USE_ALTITUDE_HOLD= \
 		USE_GPS_RESCUE= \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_FLIGHT_PLAN=1 \
