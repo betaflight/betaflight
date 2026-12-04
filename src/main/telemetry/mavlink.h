@@ -35,6 +35,7 @@ void configureMAVLinkTelemetryPort(void);
 bool mavlinkGcsSeen(void);
 bool mavlinkGcsIsFresh(timeMs_t currentTimeMs);
 bool mavlinkGcsLostFor(timeMs_t currentTimeMs, timeMs_t periodMs);
+timeMs_t mavlinkGcsLastSeenMs(void);
 bool mavlinkIsGcsSysid(uint32_t sysid);
 void mavlinkRxPortRadioStatus(uint8_t txbuf);
 

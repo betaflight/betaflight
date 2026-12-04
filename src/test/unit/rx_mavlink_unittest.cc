@@ -35,12 +35,14 @@ extern "C" {
     #include "io/serial.h"
     #include "pg/pg.h"
     #include "pg/pg_ids.h"
+    #include "pg/mavlink_gcs.h"
     #include "pg/rx.h"
     #include "rx/rx.h"
     #include "rx/mavlink.h"
     #include "telemetry/telemetry.h"
 
     PG_REGISTER(telemetryConfig_t, telemetryConfig, PG_TELEMETRY_CONFIG, 0);
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
 
     int16_t debug[DEBUG16_VALUE_COUNT];
     uint8_t debugMode;
@@ -64,6 +66,10 @@ extern "C" {
     static uint32_t gcsSysid;
     static bool gcsFresh;
     bool mavlinkGcsIsFresh(timeMs_t) { return gcsFresh; }
+    static timeMs_t gcsLastSeenMs;
+    timeMs_t mavlinkGcsLastSeenMs(void) { return gcsLastSeenMs; }
+    static bool gcsLossActive;
+    bool failsafeGcsLossActive(void) { return gcsLossActive; }
     bool mavlinkIsGcsSysid(uint32_t sysid) { return gcsSysid != 0 && sysid == gcsSysid; }
     static int radioStatusReports;
     static uint8_t lastTxbuf;
@@ -131,6 +137,9 @@ protected:
         takingOff = false;
         gcsSysid = GCS_SYS;
         gcsFresh = false;
+        gcsLastSeenMs = 0;
+        gcsLossActive = false;
+        mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_AUTO_LAND;
 
         fakeMicros = 1000;
         telemetryBaud = BAUD_AUTO;
@@ -207,6 +216,24 @@ protected:
     void advanceUs(uint32_t us)
     {
         fakeMicros += us;
+    }
+
+    void gcsHeartbeat()
+    {
+        gcsFresh = true;
+        gcsLastSeenMs = millis();
+    }
+
+    void flyOnGcsInPosHold()
+    {
+        gcsHeartbeat();
+        armingFlags = ARMED;
+        throttleRaised = true;
+        flightModeFlags = POS_HOLD_MODE;
+        ASSERT_EQ(frame(), RX_FRAME_COMPLETE);
+        advanceUs(1000000);
+        gcsHeartbeat();
+        ASSERT_EQ(frame(), RX_FRAME_COMPLETE);
     }
 };
 
@@ -619,4 +646,102 @@ TEST_F(MavlinkRxTest, FrameWithExpiredFramesTimestampIsFresh)
     sendManual(0, 0, 800, 0);
     EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
     EXPECT_EQ(readChannel(THROTTLE), 1800);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralHoldsAfterGcsLossUntilTheGcsFailsafe)
+{
+    flyOnGcsInPosHold();
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    advanceUs(10000000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    EXPECT_EQ(readChannel(THROTTLE), PWM_RANGE_MIN);
+    EXPECT_EQ(readChannel(ROLL), MIDRC);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralStopsAfterGcsLossWithTheGcsFailsafeOff)
+{
+    mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_OFF;
+    flyOnGcsInPosHold();
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralStopsAfterGcsLossWhileDisarmed)
+{
+    gcsHeartbeat();
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    advanceUs(1000000);
+    gcsHeartbeat();
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralDoesNotHoldWhenATransmitterLinkDies)
+{
+    uint16_t ch[18];
+    for (int i = 0; i < 18; i++) {
+        ch[i] = 1300;
+    }
+    gcsHeartbeat();
+    armingFlags = ARMED;
+    throttleRaised = true;
+    flightModeFlags = POS_HOLD_MODE;
+    sendOverride(ch);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    advanceUs(500001);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    EXPECT_EQ(readChannel(THROTTLE), PWM_RANGE_MIN);
+
+    gcsFresh = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralDoesNotComeBackAfterAGap)
+{
+    flyOnGcsInPosHold();
+    flightModeFlags = ANGLE_MODE;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+
+    gcsFresh = false;
+    flightModeFlags = POS_HOLD_MODE;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralKeepsGoingThroughTheGcsFailsafe)
+{
+    flyOnGcsInPosHold();
+    gcsFresh = false;
+    advanceUs(5000000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    gcsLossActive = true;
+    flightModeFlags = ANGLE_MODE;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    gcsLossActive = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralStopsWhenDisarmedAfterTheGcsFailsafe)
+{
+    flyOnGcsInPosHold();
+    gcsFresh = false;
+    gcsLossActive = true;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    armingFlags = 0;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
 }

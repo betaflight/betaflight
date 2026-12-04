@@ -331,6 +331,11 @@ bool mavlinkGcsLostFor(timeMs_t currentTimeMs, timeMs_t periodMs)
     return mavlinkGcsSeen() && currentTimeMs - gcsLastSeenMs > periodMs;
 }
 
+timeMs_t mavlinkGcsLastSeenMs(void)
+{
+    return gcsLastSeenMs;
+}
+
 bool mavlinkIsGcsSysid(uint32_t sysid)
 {
     return mavlinkGcsSeen() && sysid == gcsSysid;

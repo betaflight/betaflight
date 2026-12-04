@@ -30,6 +30,7 @@
 #include "fc/rc_controls.h"
 #include "fc/runtime_config.h"
 
+#include "flight/failsafe.h"
 #include "flight/flight_plan_nav.h"
 
 #include "io/serial.h"
@@ -48,6 +49,10 @@
 
 #ifdef USE_TELEMETRY_MAVLINK
 #include "telemetry/mavlink.h"
+#endif
+
+#if ENABLE_MAVLINK_GCS_FAILSAFE
+#include "pg/mavlink_gcs.h"
 #endif
 
 #define MAVLINK_CHANNEL_COUNT 18
@@ -199,13 +204,38 @@ void mavlinkRxHandleManualControl(const mavlink_message_t *msg)
 }
 
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
-static bool mavlinkGcsNeutralAllowed(void)
+static mavlinkRcSource_e activeRcSource;
+static timeMs_t gcsNeutralSinceMs;
+
+static bool mavlinkGcsNeutralModeAllowed(void)
 {
-    if (!mavlinkGcsIsFresh(millis())) {
-        return false;
-    }
     return !ARMING_FLAG(ARMED) || !wasThrottleRaised() || FLIGHT_MODE(AUTOPILOT_MODE | POS_HOLD_MODE | GPS_RESCUE_MODE)
         || flightPlanNavIsTakingOff();
+}
+
+#if ENABLE_MAVLINK_GCS_FAILSAFE
+static bool mavlinkGcsNeutralHoldsForFailsafe(void)
+{
+    // a transmitter link that dies takes the GCS heartbeats with it, before the neutral sticks take over
+    const bool flyingOnGcs = activeRcSource == MAVLINK_RC_SOURCE_GCS_NEUTRAL
+        && cmpTimeMs(mavlinkGcsLastSeenMs(), gcsNeutralSinceMs) > 0;
+    return ARMING_FLAG(ARMED)
+        && flyingOnGcs
+        && mavlinkGcsConfig()->failsafeAction != MAVLINK_GCS_FS_ACTION_OFF
+        && (mavlinkGcsNeutralModeAllowed() || failsafeGcsLossActive());
+}
+#endif
+
+static bool mavlinkGcsNeutralAllowed(void)
+{
+    if (mavlinkGcsIsFresh(millis())) {
+        return mavlinkGcsNeutralModeAllowed();
+    }
+#if ENABLE_MAVLINK_GCS_FAILSAFE
+    return mavlinkGcsNeutralHoldsForFailsafe();
+#else
+    return false;
+#endif
 }
 #endif
 
@@ -273,7 +303,14 @@ static uint8_t mavlinkDeliverGcsNeutral(rxRuntimeState_t *rxRuntimeState, timeUs
 static uint8_t mavlinkFrameStatus(rxRuntimeState_t *rxRuntimeState)
 {
     const timeUs_t currentTimeUs = micros();
-    switch (mavlinkSelectRcSource(currentTimeUs)) {
+    const mavlinkRcSource_e source = mavlinkSelectRcSource(currentTimeUs);
+#if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
+    if (source == MAVLINK_RC_SOURCE_GCS_NEUTRAL && activeRcSource != MAVLINK_RC_SOURCE_GCS_NEUTRAL) {
+        gcsNeutralSinceMs = millis();
+    }
+    activeRcSource = source;
+#endif
+    switch (source) {
     case MAVLINK_RC_SOURCE_OVERRIDE:
         return mavlinkDeliverRcInput(&overrideInput, rxRuntimeState);
     case MAVLINK_RC_SOURCE_MANUAL:
@@ -361,6 +398,9 @@ bool mavlinkRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
     memset(&overrideInput, 0, sizeof(overrideInput));
     memset(&manualInput, 0, sizeof(manualInput));
     gcsNeutralFrameTimeUs = 0;
+#if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
+    activeRcSource = MAVLINK_RC_SOURCE_NONE;
+#endif
     for (int i = 0; i < MAVLINK_CHANNEL_COUNT; ++i) {
         mavlinkChannelData[i] = rxConfig->midrc;
         overrideInput.channels[i] = rxConfig->midrc;
