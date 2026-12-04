@@ -23,6 +23,7 @@
 #include "common/time.h"
 
 #define MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS 20
+#define MAVLINK_SYSTEM_ID 1
 
 void initMAVLinkTelemetry(void);
 void handleMAVLinkTelemetry(void);
@@ -30,6 +31,13 @@ void checkMAVLinkTelemetryState(void);
 
 void freeMAVLinkTelemetryPort(void);
 void configureMAVLinkTelemetryPort(void);
+
+bool mavlinkGcsSeen(void);
+bool mavlinkGcsIsFresh(timeMs_t currentTimeMs);
+bool mavlinkGcsLostFor(timeMs_t currentTimeMs, timeMs_t periodMs);
+timeMs_t mavlinkGcsLastSeenMs(void);
+bool mavlinkIsGcsSysid(uint32_t sysid);
+void mavlinkRxPortRadioStatus(uint8_t txbuf);
 
 // Forward-typedef so consumers can hold pointers without dragging in
 // common/mavlink.h (which carries -Wpedantic-noisy unnamed unions). When the
@@ -45,11 +53,20 @@ typedef struct __mavlink_message mavlink_message_t;
 // with telemetry/mavlink_mission.c so the mission module reuses the same
 // buffer/port path.
 void mavlinkSendMessage(mavlink_message_t *msg);
+void mavlinkStreamRatesChanged(void);
+
+// Streams and lists leave room for the largest reply (AUTOPILOT_VERSION), so a reply never waits behind them
+#define MAVLINK_TX_REPLY_RESERVE (MAVLINK_NUM_NON_PAYLOAD_BYTES + MAVLINK_MSG_ID_AUTOPILOT_VERSION_LEN)
+
+bool mavlinkTxHasRoom(uint16_t bytes);
 
 typedef struct mavlinkTelemetryOutputMessage_s {
     const uint32_t id;
     const uint8_t stream;
+    const timeMs_t fixedInterval;
+    const timeMs_t defaultInterval;
     timeMs_t updateInterval;
     timeMs_t updateTime;
+    bool intervalSet;
     void (*const sendMessageFunc)(void);
 } mavlinkTelemetryOutputMessage_t;

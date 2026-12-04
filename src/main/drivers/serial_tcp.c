@@ -131,6 +131,8 @@ serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbac
     int id = findSerialPortIndexByIdentifier(identifier);
 
     if (id >= 0 && id < (int)ARRAYLEN(tcpSerialPorts)) {
+        tcpSerialPorts[id].port.rxCallbackData = rxCallbackData;
+        tcpSerialPorts[id].port.rxCallback = rxCallback;
         s = tcpReconfigure(&tcpSerialPorts[id], id);
     }
 
@@ -148,9 +150,6 @@ serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbac
     s->port.rxBuffer = s->rxBuffer;
     s->port.txBuffer = s->txBuffer;
 
-    // callback works for IRQ-based RX ONLY
-    s->port.rxCallback = rxCallback;
-    s->port.rxCallbackData = rxCallbackData;
     s->port.mode = mode;
     s->port.baudRate = baudRate;
     s->port.options = options;
@@ -235,8 +234,13 @@ static void tcpWrite(serialPort_t *instance, uint8_t ch)
 void tcpDataOut(tcpPort_t *instance)
 {
     tcpPort_t *s = (tcpPort_t *)instance;
-    if (s->conn == NULL) return;
     pthread_mutex_lock(&s->txLock);
+    if (s->conn == NULL) {
+        // Nothing would drain the buffer without a client, so it would stay full
+        s->port.txBufferTail = s->port.txBufferHead;
+        pthread_mutex_unlock(&s->txLock);
+        return;
+    }
 
     if (s->port.txBufferHead < s->port.txBufferTail) {
         // send data till end of buffer
@@ -255,6 +259,16 @@ void tcpDataOut(tcpPort_t *instance)
 void tcpDataIn(tcpPort_t *instance, uint8_t* ch, int size)
 {
     tcpPort_t *s = (tcpPort_t *)instance;
+
+    const serialReceiveCallbackPtr rxCallback = s->port.rxCallback;
+    if (rxCallback) {
+        void *rxCallbackData = s->port.rxCallbackData;
+        while (size--) {
+            rxCallback(*(ch++), rxCallbackData);
+        }
+        return;
+    }
+
     pthread_mutex_lock(&s->rxLock);
 
     while (size--) {

@@ -48,8 +48,8 @@
 PG_REGISTER_WITH_RESET_TEMPLATE(autopilotConfig_t, autopilotConfig, PG_AUTOPILOT, AUTOPILOT_CONFIG_VERSION_BUILD);
 
 PG_RESET_TEMPLATE(autopilotConfig_t, autopilotConfig,
-    .landingAltitudeM = 4,
-    .hoverThrottle = 1275,
+    .landingAltitudeM = 7,
+    .hoverThrottle = AP_HOVER_THROTTLE_DEFAULT,
     .throttleMin = 1100,
     .throttleMax = 1900,
     .altitudeP = 30,

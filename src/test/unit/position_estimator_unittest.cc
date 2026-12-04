@@ -27,6 +27,8 @@ bool gpsMeasurementReadyForFusion(timeUs_t nowUs);
 
 #include "io/gps.h"
 
+#include "pg/pos_hold.h"
+
 #include "sensors/acceleration.h"
 #include "sensors/barometer.h"
 #include "sensors/gyro.h"
@@ -36,6 +38,7 @@ bool gpsMeasurementReadyForFusion(timeUs_t nowUs);
 
 PG_REGISTER(positionConfig_t, positionConfig, PG_POSITION, 0);
 PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
+PG_REGISTER(posHoldConfig_t, posHoldConfig, PG_POSHOLD_CONFIG, 0);
 }
 
 #include "gtest/gtest.h"
@@ -157,6 +160,9 @@ protected:
         positionConfigMutable()->altitude_source = ALTITUDE_SOURCE_RANGEFINDER_PREFER;
         positionConfigMutable()->altitude_prefer_baro = 100;
         positionConfigMutable()->rangefinder_max_range_cm = 400;
+        posHoldConfigMutable()->positionSource = POSHOLD_SOURCE_AUTO;
+        posHoldConfigMutable()->opticalflowQualityMin = 30;
+        posHoldConfigMutable()->opticalflowMaxRange = 400;
 
         positionEstimatorInit();
     }
@@ -773,6 +779,27 @@ protected:
         stepEstimator(5);
     }
 };
+
+TEST_F(OpticalFlowFusionTest, HealthyFlowWaivesTheHeading)
+{
+    enabledSensors |= SENSOR_GPS;
+    presentFlowSample(0.0f, 0.0f, true, true);
+    stepEstimator(5);
+
+    ASSERT_TRUE(positionEstimatorIsValidXY());
+    EXPECT_FALSE(positionEstimatorIsHeadingRequired());
+}
+
+TEST_F(OpticalFlowFusionTest, GpsOnlySourceNeedsAHeadingWithFlowFitted)
+{
+    enabledSensors |= SENSOR_GPS;
+    posHoldConfigMutable()->positionSource = POSHOLD_SOURCE_GPS_ONLY;
+    presentFlowSample(0.0f, 0.0f, true, true);
+    stepEstimator(5);
+
+    ASSERT_TRUE(positionEstimatorIsValidXY());
+    EXPECT_TRUE(positionEstimatorIsHeadingRequired());
+}
 
 TEST_F(OpticalFlowFusionTest, ValidSampleMovesTheVelocityEstimate)
 {
