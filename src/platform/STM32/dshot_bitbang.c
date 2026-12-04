@@ -537,6 +537,7 @@ static bool bbMotorConfig(IO_t io, uint8_t motorIndex, motorProtocolTypes_e pwmP
     return true;
 }
 
+#ifdef USE_DSHOT_TELEMETRY
 // True while the previous frame still owns the line on any port group: its
 // output frame is still being sent, or its telemetry capture is still pending.
 static bool bbLineBusy(void)
@@ -550,6 +551,7 @@ static bool bbLineBusy(void)
 
     return false;
 }
+#endif
 
 // Decides for bbUpdateInit() whether this update is deferred because the
 // previous frame still owns the line. Kept out of line, and so out of ITCM:
@@ -748,7 +750,9 @@ static FAST_CODE void bbWrite(uint8_t motorIndex, float value)
 // Each failure counts once, however many updates the port takes to recover.
 static NOINLINE void bbCheckLastFrame(void)
 {
+#ifdef USE_DSHOT_TELEMETRY
     const timeUs_t nowUs = micros();
+#endif
 
     for (int i = 0; i < usedMotorPorts; i++) {
         bbPort_t *bbPort = &bbPorts[i];
