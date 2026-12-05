@@ -31,12 +31,59 @@
 #include "drivers/io_impl.h"
 #include "drivers/nvic.h"
 #include "drivers/time.h"
-#include "platform/rcc.h"
 
 #include "drivers/bus_i2c.h"
 #include "drivers/bus_i2c_impl.h"
 
 static volatile uint16_t i2cErrorCount = 0;
+
+#if I2C_TRAIT_TRACKED_TRANSFER
+static void i2cFinishTracked(i2cState_t *state, bool success)
+{
+    if (state->result) {
+        *state->result = success ? I2C_TRANSFER_COMPLETE : I2C_TRANSFER_ERROR;
+        state->result = NULL;
+        state->registerPending = false;
+    }
+}
+
+bool i2cStartRegisterTransfer(i2cDevice_e device, uint8_t address, uint8_t reg, bool read,
+    uint8_t *data, uint8_t length, volatile i2cTransferResult_e *result)
+{
+    // In a register write, NBYTES includes the register address.
+    if ((unsigned)device >= I2CDEV_COUNT || !data || !result || !length || (!read && length == UINT8_MAX)
+        || address > I2C_ADDR7_MAX || *result == I2C_TRANSFER_PENDING) {
+        return false;
+    }
+    I2C_TypeDef *I2Cx = (I2C_TypeDef *)i2cDevice[device].reg;
+    i2cState_t *state = &i2cDevice[device].state;
+    if (!I2Cx || state->busy) {
+        return false;
+    }
+    state->busy = true;
+    state->error = false;
+    state->addr = address << 1;
+    state->reg = reg;
+    state->reading = read;
+    state->writing = !read;
+    state->read_p = data;
+    state->write_p = data;
+    state->bytes = length;
+    state->transactionStartUs = microsISR();
+    state->result = result;
+    state->registerPending = true;
+    *result = I2C_TRANSFER_PENDING;
+
+    // The TX interrupt sends the register byte. Do not wait for TXIS here.
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    LL_I2C_HandleTransfer(I2Cx, state->addr, LL_I2C_ADDRSLAVE_7BIT, read ? 1 : length + 1,
+        read ? LL_I2C_MODE_SOFTEND : LL_I2C_MODE_AUTOEND, LL_I2C_GENERATE_START_WRITE);
+    I2Cx->CR1 |= I2C_CR1_TXIE | I2C_CR1_NACKIE | I2C_CR1_STOPIE | I2C_CR1_ERRIE | (read ? I2C_CR1_TCIE : 0);
+    __set_PRIMASK(primask);
+    return true;
+}
+#endif
 
 static void i2cRecoverFromISRError(I2C_TypeDef *I2Cx, i2cState_t *state)
 {
@@ -73,6 +120,9 @@ static void i2cRecoverFromISRError(I2C_TypeDef *I2Cx, i2cState_t *state)
     LL_I2C_Enable(I2Cx);
 
     state->error = true;
+#if I2C_TRAIT_TRACKED_TRANSFER
+    i2cFinishTracked(state, false);
+#endif
     state->busy = false;
     i2cErrorCount++;
 }
@@ -92,6 +142,16 @@ static void i2cEVIRQHandler(i2cDevice_e device)
 
     // Transmit data register empty
     if (LL_I2C_IsEnabledIT_TX(I2Cx) && LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
+#if I2C_TRAIT_TRACKED_TRANSFER
+        if (state->registerPending) {
+            LL_I2C_TransmitData8(I2Cx, state->reg);
+            state->registerPending = false;
+            if (state->reading) {
+                LL_I2C_DisableIT_TX(I2Cx);
+            }
+            return;
+        }
+#endif
         if (state->writing && state->bytes > 0) {
             LL_I2C_TransmitData8(I2Cx, *state->write_p++);
             state->bytes--;
@@ -143,6 +203,19 @@ static void i2cEVIRQHandler(i2cDevice_e device)
         LL_I2C_DisableIT_STOP(I2Cx);
         LL_I2C_DisableIT_NACK(I2Cx);
         LL_I2C_DisableIT_ERR(I2Cx);
+#if I2C_TRAIT_TRACKED_TRANSFER
+        if (state->result) {
+            const bool fault = LL_I2C_IsActiveFlag_BERR(I2Cx) || LL_I2C_IsActiveFlag_ARLO(I2Cx) || LL_I2C_IsActiveFlag_OVR(I2Cx);
+            if (fault || state->registerPending || state->bytes || state->error) {
+                LL_I2C_ClearFlag_BERR(I2Cx);
+                LL_I2C_ClearFlag_ARLO(I2Cx);
+                LL_I2C_ClearFlag_OVR(I2Cx);
+                i2cRecoverFromISRError(I2Cx, state);
+                return;
+            }
+            i2cFinishTracked(state, true);
+        }
+#endif
         state->busy = false;
         return;
     }
@@ -603,7 +676,10 @@ bool i2cBusy(i2cDevice_e device, bool *error)
             HAL_NVIC_DisableIRQ(hardware->er_irq);
         }
 
-        i2cHandleHardwareFailure(device);
+        // The STOP interrupt can complete the transfer before the IRQs are masked.
+        if (state->busy) {
+            i2cHandleHardwareFailure(device);
+        }
 
         if (hardware) {
             HAL_NVIC_EnableIRQ(hardware->ev_irq);
