@@ -514,12 +514,15 @@ msp_reboot_unittest_LDFLAGS := -Wl,--gc-sections
 endif
 
 osd_unittest_SRC := \
+		$(USER_DIR)/msp/msp_box.c \
 		$(USER_DIR)/osd/osd.c \
 		$(USER_DIR)/osd/osd_elements.c \
 		$(USER_DIR)/osd/osd_warnings.c \
+		$(USER_DIR)/common/bitarray.c \
 		$(USER_DIR)/common/filter.c \
 		$(USER_DIR)/common/maths.c \
 		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/common/time.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/common/vector.c \
@@ -528,6 +531,7 @@ osd_unittest_SRC := \
 
 osd_unittest_DEFINES := \
 		USE_OSD= \
+		USE_CUSTOM_BOX_NAMES= \
 		USE_GPS= \
 		USE_RTC_TIME= \
 		USE_ADC_INTERNAL=

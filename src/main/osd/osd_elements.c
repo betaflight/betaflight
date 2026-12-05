@@ -169,6 +169,8 @@
 #include "io/gps.h"
 #include "io/vtx.h"
 
+#include "msp/msp_box.h"
+
 #include "osd/osd.h"
 #if ENABLE_OSD_CUSTOM_TEXT
 #include "osd/osd_custom_text.h"
@@ -1233,6 +1235,35 @@ static void osdElementReadyMode(osdElementParms_t *element)
     }
 }
 
+// Lists the active USER1..USER4 modes by name, e.g. "LED CAM".
+STATIC_UNIT_TESTED void osdElementUserModes(osdElementParms_t *element)
+{
+    char *buff = element->buff;
+    unsigned len = 0;
+
+    for (boxId_e boxId = BOXUSER1; boxId <= BOXUSER4; boxId++) {
+        if (!IS_RC_MODE_ACTIVE(boxId)) {
+            continue;
+        }
+
+        int nameLength;
+        const char *name = getBoxName(findBoxByBoxId(boxId), &nameLength);
+
+        // Separator only when the next name has room for at least one character after it
+        if (len > 0) {
+            if (len + 2 > OSD_ELEMENT_BUFFER_LENGTH - 1) {
+                break;
+            }
+            buff[len++] = ' ';
+        }
+        for (int j = 0; j < nameLength && len < OSD_ELEMENT_BUFFER_LENGTH - 1; j++) {
+            buff[len++] = toupper((unsigned char)name[j]);
+        }
+    }
+
+    buff[len] = '\0';
+}
+
 #ifdef USE_POSITION_HOLD
 static void osdElementPosHoldReady(osdElementParms_t *element)
 {
@@ -2204,6 +2235,7 @@ static const uint8_t osdElementDisplayOrder[] = {
     OSD_TOTAL_FLIGHTS,
 #endif
     OSD_AUX_VALUE,
+    OSD_USER_MODES,
 #ifdef USE_OSD_HD
     OSD_SYS_GOGGLE_VOLTAGE,
     OSD_SYS_VTX_VOLTAGE,
@@ -2371,6 +2403,7 @@ const osdElementDrawFn osdElementDrawFunction[OSD_ITEM_COUNT] = {
     [OSD_TOTAL_FLIGHTS]           = osdElementTotalFlights,
 #endif
     [OSD_AUX_VALUE]               = osdElementAuxValue,
+    [OSD_USER_MODES]              = osdElementUserModes,
 #ifdef USE_MSP_DISPLAYPORT
     [OSD_SYS_GOGGLE_VOLTAGE]      = osdElementSys,
     [OSD_SYS_VTX_VOLTAGE]         = osdElementSys,
