@@ -885,19 +885,6 @@ static uint8_t handleSetStandardMode(float standardModeF, uint32_t senderSysid)
     return MAV_RESULT_FAILED;
 }
 
-static uint8_t handleReturnToLaunch(void)
-{
-    if (!ARMING_FLAG(ARMED)) {
-        return MAV_RESULT_TEMPORARILY_REJECTED;
-    }
-#if ENABLE_FLIGHT_PLAN
-    flightPlanNavCancelGuided();
-#endif
-    rcModeClearExternalOverrides();
-    rcModeSetExternalOverride(BOXGPSRESCUE, true);
-    return MAV_RESULT_ACCEPTED;
-}
-
 static uint8_t handleSetHome(const mavlinkCommand_t *cmd)
 {
 #ifdef USE_GPS
@@ -1176,7 +1163,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_DO_SET_STANDARD_MODE:
         return handleSetStandardMode(param[0], cmd->senderSysid);
     case MAV_CMD_NAV_RETURN_TO_LAUNCH:
-        return handleReturnToLaunch();
+        return selectMavCustomMode(BF_MAV_MODE_RTL, cmd->senderSysid);
     case MAV_CMD_DO_SET_HOME:
         return handleSetHome(cmd);
     case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
