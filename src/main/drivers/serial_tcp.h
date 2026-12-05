@@ -51,3 +51,5 @@ void tcpDataOut(tcpPort_t *instance);
 bool tcpIsStart(void);
 bool* tcpGetUsed(void);
 tcpPort_t* tcpGetPool(void);
+
+extern int sitlPortOffset; // Defined in sitl.c, 10 * --instance: added to the TCP port of each UART
