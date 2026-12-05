@@ -52,4 +52,4 @@ bool tcpIsStart(void);
 bool* tcpGetUsed(void);
 tcpPort_t* tcpGetPool(void);
 
-extern int sitlPortOffset; // Defined in sitl.c, set by --port-offset: added to the TCP port of each UART
+extern int sitlPortOffset; // Defined in sitl.c, 10 * --instance: added to the TCP port of each UART
