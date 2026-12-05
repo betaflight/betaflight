@@ -81,11 +81,11 @@ void pgResetFn_telemetryConfig(telemetryConfig_t *telemetryConfig)
     telemetryConfig->disabledSensors = ESC_SENSOR_ALL | SENSOR_CAP_USED;
     telemetryConfig->mavlink_mah_as_heading_divisor = 0;
     telemetryConfig->mavlink_min_txbuff = 35;
-    telemetryConfig->mavlink_extended_status_rate = 2;
+    telemetryConfig->mavlink_extended_status_rate = 1;
     telemetryConfig->mavlink_rc_channels_rate = 1;
-    telemetryConfig->mavlink_position_rate = 2;
+    telemetryConfig->mavlink_position_rate = 1;
     telemetryConfig->mavlink_extra1_rate = 2;
-    telemetryConfig->mavlink_extra2_rate = 2;
+    telemetryConfig->mavlink_extra2_rate = 1;
     telemetryConfig->mavlink_extra3_rate = 1;
     telemetryConfig->crsf_tlm_accgyro = 0;
 #ifdef USE_TELEMETRY_PROVIDERS
