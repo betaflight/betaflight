@@ -148,6 +148,10 @@
 #define USE_BLACKBOX
 #define USE_BLACKBOX_VIRTUAL
 
+// Inactive at the default 1 kHz virtual gyro rate (dyn notch needs >= 2 kHz).
+// Build with EXTRA_FLAGS=-DVIRTUAL_GYRO_SAMPLE_RATE_HZ=4000 to exercise it.
+#define USE_DYN_NOTCH_FILTER
+
 #undef USE_STACK_CHECK // I think SITL don't need this
 #undef USE_DASHBOARD
 #undef USE_TELEMETRY_LTM
