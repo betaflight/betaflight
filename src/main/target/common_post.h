@@ -935,6 +935,15 @@ extern struct linker_symbol __fontdata_end;
 
 ******************************************************/
 
+#if !defined(ENABLE_HX711) && defined(USE_HX711)
+#define ENABLE_HX711 1
+#elif !defined(ENABLE_HX711)
+#define ENABLE_HX711 0
+#endif
+#if ENABLE_HX711 && ENABLE_SIMULATOR
+#error "HX711 needs GPIO and is not supported on SITL"
+#endif
+
 #if !defined(ENABLE_OVERCLOCK_336_MHZ)
 #define ENABLE_OVERCLOCK_336_MHZ 0
 #endif

@@ -150,6 +150,9 @@ typedef enum {
 #ifdef USE_PITOT
     TASK_PITOT,
 #endif
+#if ENABLE_HX711
+    TASK_HX711,
+#endif
 #if defined(USE_BARO) || defined(USE_GPS) || defined(USE_RANGEFINDER) || defined(USE_OPTICALFLOW)
     TASK_POSITION,
 #endif
