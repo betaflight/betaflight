@@ -107,6 +107,7 @@ extern "C" {
     acc_t acc = {};
     gyro_t gyro = {};
     bool mockIsUpright = false;
+    bool mockItermReset = false;
     uint8_t activePidLoopDenom = 1;
 
     float getGpsDataIntervalSeconds(void) { return 0.1f; }
@@ -139,8 +140,8 @@ TEST(ArmingPreventionTest, CalibrationPowerOnGraceAngleThrottleArmSwitch)
 
     // and
     // default channel positions
-    rcData[THROTTLE] = 1400;
-    rcData[4] = 1800;
+    rcData[THROTTLE] = rcUsToNorm(1400);
+    rcData[4] = rcUsToNorm(1800);
 
     // and
     systemConfigMutable()->powerOnArmingGraceTime = 5;
@@ -178,7 +179,7 @@ TEST(ArmingPreventionTest, CalibrationPowerOnGraceAngleThrottleArmSwitch)
     EXPECT_EQ(ARMING_DISABLED_BOOT_GRACE_TIME | ARMING_DISABLED_ARM_SWITCH | ARMING_DISABLED_THROTTLE, getArmingDisableFlags());
 
     // given
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
 
     // when
     updateArmingStatus();
@@ -199,7 +200,7 @@ TEST(ArmingPreventionTest, CalibrationPowerOnGraceAngleThrottleArmSwitch)
     EXPECT_EQ(ARMING_DISABLED_ARM_SWITCH, getArmingDisableFlags());
 
     // given
-    rcData[4] = 1000;
+    rcData[4] = rcUsToNorm(1000);
 
     // when
     // arm guard time elapses
@@ -229,7 +230,7 @@ TEST(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
     rxConfigMutable()->mincheck = 1050;
 
     // and
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
     mockIsUpright = true;
 
     // when
@@ -243,7 +244,7 @@ TEST(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
 
     // given
     // arm channel takes a safe default value from the RX after power on
-    rcData[4] = 1500;
+    rcData[4] = rcUsToNorm(1500);
 
     // and
     // a short time passes while calibration is in progress
@@ -251,7 +252,7 @@ TEST(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
 
     // and
     // during calibration RF link is established and ARM switch is on
-    rcData[4] = 1800;
+    rcData[4] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -275,7 +276,7 @@ TEST(ArmingPreventionTest, ArmingGuardRadioLeftOnAndArmed)
 
     // given
     // arm switch is switched off by user
-    rcData[4] = 1000;
+    rcData[4] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -307,7 +308,7 @@ TEST(ArmingPreventionTest, Prearm)
     rxConfigMutable()->mincheck = 1050;
 
     // given
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
     mockIsUpright = true;
 
     // when
@@ -321,7 +322,7 @@ TEST(ArmingPreventionTest, Prearm)
 
     // given
     // prearm is enabled
-    rcData[5] = 1800;
+    rcData[5] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -350,7 +351,7 @@ TEST(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
     rxConfigMutable()->mincheck = 1050;
 
     // and
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
     mockIsUpright = true;
 
     // and
@@ -359,7 +360,7 @@ TEST(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
 
     // and
     // arm channel has a safe default value
-    rcData[4] = 1100;
+    rcData[4] = rcUsToNorm(1100);
 
     // when
     updateActivatedModes();
@@ -373,7 +374,7 @@ TEST(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
     // given
     // RF link is established and arm switch is turned on on radio
     simulationHaveRx = true;
-    rcData[4] = 1800;
+    rcData[4] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -386,7 +387,7 @@ TEST(ArmingPreventionTest, RadioTurnedOnAtAnyTimeArmed)
 
     // given
     // arm switch turned off by user
-    rcData[4] = 1100;
+    rcData[4] = rcUsToNorm(1100);
 
     // when
     updateActivatedModes();
@@ -417,13 +418,13 @@ TEST(ArmingPreventionTest, In3DModeAllowArmingWhenEnteringThrottleDeadband)
     flight3DConfigMutable()->deadband3d_throttle = 5;
 
     // and
-    rcData[THROTTLE] = 1400;
+    rcData[THROTTLE] = rcUsToNorm(1400);
     mockIsUpright = true;
     simulationHaveRx = true;
 
     // and
     // arm channel has a safe default value
-    rcData[4] = 1100;
+    rcData[4] = rcUsToNorm(1100);
 
     // when
     updateActivatedModes();
@@ -436,7 +437,7 @@ TEST(ArmingPreventionTest, In3DModeAllowArmingWhenEnteringThrottleDeadband)
 
     // given
     // attempt to arm
-    rcData[4] = 1800;
+    rcData[4] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -449,7 +450,7 @@ TEST(ArmingPreventionTest, In3DModeAllowArmingWhenEnteringThrottleDeadband)
 
     // given
     // throttle moved to centre
-    rcData[THROTTLE] = 1496;
+    rcData[THROTTLE] = rcUsToNorm(1496);
 
     // when
     updateActivatedModes();
@@ -486,17 +487,17 @@ TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionAp
 
     // and
     // safe throttle value for 3D mode
-    rcData[THROTTLE] = 1500;
+    rcData[THROTTLE] = rcUsToNorm(1500);
     mockIsUpright = true;
     simulationHaveRx = true;
 
     // and
     // arm channel has a safe default value
-    rcData[4] = 1100;
+    rcData[4] = rcUsToNorm(1100);
 
     // and
     // disable 3D mode is off (i.e. 3D mode is on)
-    rcData[5] = 1100;
+    rcData[5] = rcUsToNorm(1100);
 
     // when
     updateActivatedModes();
@@ -510,7 +511,7 @@ TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionAp
 
     // given
     // disable 3D mode
-    rcData[5] = 1800;
+    rcData[5] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -524,7 +525,7 @@ TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionAp
 
     // given
     // attempt to arm
-    rcData[4] = 1800;
+    rcData[4] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -537,7 +538,7 @@ TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionAp
 
     // given
     // throttle moved low
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -550,7 +551,7 @@ TEST(ArmingPreventionTest, When3DModeDisabledThenNormalThrottleArmingConditionAp
 
     // given
     // arm switch turned off
-    rcData[4] = 1000;
+    rcData[4] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -584,13 +585,13 @@ TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingCondit
     rxConfigMutable()->mincheck = 1050;
 
     // and
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
     mockIsUpright = true;
     simulationHaveRx = true;
 
     // and
     // arm channel has a safe default value
-    rcData[4] = 1100;
+    rcData[4] = rcUsToNorm(1100);
 
     // when
     updateActivatedModes();
@@ -604,7 +605,7 @@ TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingCondit
 
     // given
     // raise throttle to unsafe position
-    rcData[THROTTLE] = 1500;
+    rcData[THROTTLE] = rcUsToNorm(1500);
 
     // when
     updateActivatedModes();
@@ -618,7 +619,7 @@ TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingCondit
 
     // given
     // attempt to arm
-    rcData[4] = 1800;
+    rcData[4] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -631,7 +632,7 @@ TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingCondit
 
     // given
     // throttle moved low
-    rcData[THROTTLE] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -644,7 +645,7 @@ TEST(ArmingPreventionTest, WhenUsingSwitched3DModeThenNormalThrottleArmingCondit
 
     // given
     // arm switch turned off
-    rcData[4] = 1000;
+    rcData[4] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -678,9 +679,9 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
     rxConfigMutable()->mincheck = 1050;
 
     // given
-    rcData[THROTTLE] = 1000;
-    rcData[AUX1] = 1000;
-    rcData[AUX2] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
+    rcData[AUX1] = rcUsToNorm(1000);
+    rcData[AUX2] = rcUsToNorm(1000);
     mockIsUpright = true;
 
     // when
@@ -695,7 +696,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
 
     // given
     // arm
-    rcData[AUX1] = 1800;
+    rcData[AUX1] = rcUsToNorm(1800);
 
     // when
     tryArm();
@@ -710,7 +711,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
 
     // given
     // disarm
-    rcData[AUX1] = 1000;
+    rcData[AUX1] = rcUsToNorm(1000);
 
     // when
     disarm(DISARM_REASON_SYSTEM);
@@ -739,7 +740,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
 
     // given
     // arm
-    rcData[AUX1] = 1800;
+    rcData[AUX1] = rcUsToNorm(1800);
 
     // when
     tryArm();
@@ -754,7 +755,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
 
     // given
     // disarm
-    rcData[AUX1] = 1000;
+    rcData[AUX1] = rcUsToNorm(1000);
 
     // when
     disarm(DISARM_REASON_SYSTEM);
@@ -792,9 +793,9 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
     rxConfigMutable()->mincheck = 1050;
 
     // given
-    rcData[THROTTLE] = 1000;
-    rcData[AUX1] = 1000;
-    rcData[AUX2] = 1800; // Start out with rescue enabled
+    rcData[THROTTLE] = rcUsToNorm(1000);
+    rcData[AUX1] = rcUsToNorm(1000);
+    rcData[AUX2] = rcUsToNorm(1800); // Start out with rescue enabled
     mockIsUpright = true;
 
     // when
@@ -809,7 +810,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
 
     // given
     // arm
-    rcData[AUX1] = 1800;
+    rcData[AUX1] = rcUsToNorm(1800);
 
     // when
     tryArm();
@@ -824,7 +825,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
 
     // given
     // disarm
-    rcData[AUX1] = 1000;
+    rcData[AUX1] = rcUsToNorm(1000);
 
     // when
     disarm(DISARM_REASON_SYSTEM);
@@ -839,7 +840,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
 
     // given
     // disable Rescue
-    rcData[AUX2] = 1000;
+    rcData[AUX2] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -853,7 +854,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
 
     // given
     // arm
-    rcData[AUX1] = 1800;
+    rcData[AUX1] = rcUsToNorm(1800);
 
     // when
     tryArm();
@@ -868,7 +869,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
 
     // given
     // disarm
-    rcData[AUX1] = 1000;
+    rcData[AUX1] = rcUsToNorm(1000);
 
     // when
     disarm(DISARM_REASON_SYSTEM);
@@ -880,6 +881,241 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
     EXPECT_FALSE(isArmingDisabled());
     EXPECT_EQ(0, getArmingDisableFlags());
     EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXGPSRESCUE));
+}
+
+static void setupArmSwitchOnAux1(void)
+{
+    simulationFeatureFlags = 0;
+    simulationTime = 30e6;
+    gyroCalibDone = true;
+    simulationHaveRx = true;
+    mockIsUpright = true;
+
+    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        memset(modeActivationConditionsMutable(i), 0, sizeof(modeActivationCondition_t));
+    }
+    modeActivationConditionsMutable(0)->auxChannelIndex = 0;
+    modeActivationConditionsMutable(0)->modeId = BOXARM;
+    modeActivationConditionsMutable(0)->range.startStep = CHANNEL_VALUE_TO_STEP(1750);
+    modeActivationConditionsMutable(0)->range.endStep = CHANNEL_VALUE_TO_STEP(CHANNEL_RANGE_MAX);
+    rcControlsInit();
+    rxConfigMutable()->mincheck = 1050;
+
+    rcData[THROTTLE] = rcUsToNorm(1000);
+    rcData[AUX1] = rcUsToNorm(1000);
+    disarm(DISARM_REASON_SYSTEM);
+    updateActivatedModes();
+    updateArmingStatus();
+    processRcStickPositions();
+}
+
+static void setArmSwitch(bool on)
+{
+    rcData[AUX1] = rcUsToNorm(on ? 1800 : 1000);
+    updateActivatedModes();
+}
+
+static void runStickPositions(int passes)
+{
+    for (int i = 0; i < passes; i++) {
+        updateArmingStatus();
+        processRcStickPositions();
+    }
+}
+
+TEST(ArmingPreventionTest, SwitchArmAndDisarmUnchanged)
+{
+    setupArmSwitchOnAux1();
+
+    setArmSwitch(true);
+    runStickPositions(1);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(false);
+    runStickPositions(3);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    runStickPositions(1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST(ArmingPreventionTest, RemoteArmSurvivesArmSwitchThatStaysOff)
+{
+    setupArmSwitchOnAux1();
+    EXPECT_FALSE(isArmingDisabled());
+
+    tryArm();
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    runStickPositions(10);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+}
+
+TEST(ArmingPreventionTest, ArmSwitchOnThenOffDisarmsRemoteArm)
+{
+    setupArmSwitchOnAux1();
+    tryArm();
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(true);
+    runStickPositions(1);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(false);
+    runStickPositions(4);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST(ArmingPreventionTest, RemoteArmRightAfterSwitchDisarmSurvives)
+{
+    setupArmSwitchOnAux1();
+
+    setArmSwitch(true);
+    runStickPositions(1);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(false);
+    runStickPositions(4);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+
+    updateArmingStatus();
+    tryArm();
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    runStickPositions(10);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+}
+
+TEST(ArmingPreventionTest, ArmSwitchOffWhileDisarmedClearsLatch)
+{
+    setupArmSwitchOnAux1();
+
+    mockIsUpright = false;
+    setArmSwitch(true);
+    runStickPositions(1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(false);
+    runStickPositions(1);
+    mockIsUpright = true;
+    updateArmingStatus();
+    tryArm();
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    runStickPositions(10);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+}
+
+TEST(ArmingPreventionTest, In3DModeRemoteArmSurvivesArmSwitchThatStaysOff)
+{
+    pidProfile_t pidProfile = {};
+    currentPidProfile = &pidProfile;
+    setupArmSwitchOnAux1();
+    tryArm();
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    simulationFeatureFlags = FEATURE_3D;
+    processRx(simulationTime);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(true);
+    runStickPositions(1);
+    processRx(simulationTime);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    setArmSwitch(false);
+    processRx(simulationTime);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    simulationFeatureFlags = 0;
+    currentPidProfile = nullptr;
+}
+
+static void setupStickArmingWithMotorStop(void)
+{
+    simulationFeatureFlags = FEATURE_MOTOR_STOP;
+    simulationTime = 30e6;
+    gyroCalibDone = true;
+    simulationHaveRx = true;
+    mockIsUpright = true;
+
+    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        memset(modeActivationConditionsMutable(i), 0, sizeof(modeActivationCondition_t));
+    }
+    systemConfigMutable()->enableStickArming = true;
+    armingConfigMutable()->auto_disarm_delay = 5;
+    rcControlsInit();
+    rxConfigMutable()->mincheck = 1050;
+
+    rcData[THROTTLE] = rcUsToNorm(1000);
+    disarm(DISARM_REASON_SYSTEM);
+    flightModeFlags = 0;
+    updateActivatedModes();
+    updateArmingStatus();
+}
+
+TEST(ArmingPreventionTest, SetThrottleRaisedLatchesOnlyWhileArmed)
+{
+    pidProfile_t pidProfile = {};
+    currentPidProfile = &pidProfile;
+    setupStickArmingWithMotorStop();
+
+    setThrottleRaised();
+    EXPECT_FALSE(wasThrottleRaised());
+
+    tryArm();
+    ASSERT_TRUE(ARMING_FLAG(ARMED));
+    setThrottleRaised();
+    processRx(simulationTime);
+    EXPECT_TRUE(wasThrottleRaised());
+
+    disarm(DISARM_REASON_SERIAL_COMMAND);
+    processRx(simulationTime);
+    EXPECT_FALSE(wasThrottleRaised());
+    simulationFeatureFlags = 0;
+    currentPidProfile = nullptr;
+}
+
+TEST(ArmingPreventionTest, ThrottleTimeoutDoesNotDisarmWhileAltitudeHoldFlies)
+{
+    setupStickArmingWithMotorStop();
+    ASSERT_TRUE(isUsingSticksForArming());
+    ASSERT_FALSE(isAirmodeEnabled());
+    tryArm();
+    ASSERT_TRUE(ARMING_FLAG(ARMED));
+
+    simulationTime += 10e6;
+    ENABLE_FLIGHT_MODE(ALT_HOLD_MODE);
+    processRxModes(simulationTime);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+
+    DISABLE_FLIGHT_MODE(ALT_HOLD_MODE);
+    simulationTime += 4e6;
+    processRxModes(simulationTime);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    simulationTime += 2e6;
+    processRxModes(simulationTime);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    simulationFeatureFlags = 0;
+}
+
+TEST(ArmingPreventionTest, AltitudeHoldKeepsTheItermWithTheThrottleLow)
+{
+    pidProfile_t pidProfile = {};
+    currentPidProfile = &pidProfile;
+    setupStickArmingWithMotorStop();
+    tryArm();
+    ASSERT_TRUE(ARMING_FLAG(ARMED));
+
+    processRx(simulationTime);
+    EXPECT_TRUE(mockItermReset);
+
+    ENABLE_FLIGHT_MODE(ALT_HOLD_MODE);
+    processRx(simulationTime);
+    EXPECT_FALSE(mockItermReset);
+
+    DISABLE_FLIGHT_MODE(ALT_HOLD_MODE);
+    disarm(DISARM_REASON_SYSTEM);
+    simulationFeatureFlags = 0;
+    currentPidProfile = nullptr;
 }
 
 TEST(ArmingPreventionTest, ParalyzeOnAtBoot)
@@ -904,9 +1140,9 @@ TEST(ArmingPreventionTest, ParalyzeOnAtBoot)
     rxConfigMutable()->mincheck = 1050;
 
     // given
-    rcData[THROTTLE] = 1000;
-    rcData[AUX1] = 1000;
-    rcData[AUX2] = 1800; // Paralyze on at boot
+    rcData[THROTTLE] = rcUsToNorm(1000);
+    rcData[AUX1] = rcUsToNorm(1000);
+    rcData[AUX2] = rcUsToNorm(1800); // Paralyze on at boot
     mockIsUpright = true;
 
     // when
@@ -954,10 +1190,10 @@ TEST(ArmingPreventionTest, Paralyze)
     rxConfigMutable()->mincheck = 1050;
 
     // given
-    rcData[THROTTLE] = 1000;
-    rcData[AUX1] = 1000;
-    rcData[AUX2] = 1800; // Start out with paralyze enabled
-    rcData[AUX3] = 1000;
+    rcData[THROTTLE] = rcUsToNorm(1000);
+    rcData[AUX1] = rcUsToNorm(1000);
+    rcData[AUX2] = rcUsToNorm(1800); // Start out with paralyze enabled
+    rcData[AUX3] = rcUsToNorm(1000);
     mockIsUpright = true;
 
     // when
@@ -971,7 +1207,7 @@ TEST(ArmingPreventionTest, Paralyze)
 
     // given
     // arm
-    rcData[AUX1] = 1800;
+    rcData[AUX1] = rcUsToNorm(1800);
 
     // when
     tryArm();
@@ -985,7 +1221,7 @@ TEST(ArmingPreventionTest, Paralyze)
 
     // given
     // disarm
-    rcData[AUX1] = 1000;
+    rcData[AUX1] = rcUsToNorm(1000);
 
     // when
     disarm(DISARM_REASON_SYSTEM);
@@ -1012,13 +1248,13 @@ TEST(ArmingPreventionTest, Paralyze)
 
     // given
     // disable paralyze once after the startup timer
-    rcData[AUX2] = 1000;
+    rcData[AUX2] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
 
     // enable paralyze again
-    rcData[AUX2] = 1800;
+    rcData[AUX2] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -1033,7 +1269,7 @@ TEST(ArmingPreventionTest, Paralyze)
 
     // given
     // enable beeper
-    rcData[AUX3] = 1800;
+    rcData[AUX3] = rcUsToNorm(1800);
 
     // when
     updateActivatedModes();
@@ -1044,7 +1280,7 @@ TEST(ArmingPreventionTest, Paralyze)
 
     // given
     // try exiting paralyze mode and ensure arming and pit mode are still disabled
-    rcData[AUX2] = 1000;
+    rcData[AUX2] = rcUsToNorm(1000);
 
     // when
     updateActivatedModes();
@@ -1099,6 +1335,9 @@ extern "C" {
     void failsafeStartMonitoring(void) {}
     void failsafeUpdateState(void) {}
     bool failsafeIsActive(void) { return false; }
+    failsafePhase_e failsafePhase(void) { return FAILSAFE_IDLE; }
+    bool failsafeGcsLossActive(void) { return false; }
+    bool failsafeUsesGpsRescue(void) { return failsafeConfig()->failsafe_procedure == FAILSAFE_PROCEDURE_GPS_RESCUE; }
     bool failsafeIsReceivingRxData(void) { return true; }
     bool rxAreFlightChannelsValid(void) { return false; }
     void pidResetIterm(void) {}
@@ -1134,9 +1373,10 @@ extern "C" {
     float scaleRangef(float, float, float, float, float) { return 0.0f; }
     bool crashRecoveryModeActive(void) { return false; }
     int32_t getEstimatedAltitudeCm(void) { return 0; }
+    uint8_t gnssGetMinSats(void) { return 4; }
     bool gpsIsHealthy(void) { return false; }
     float getCosTiltAngle(void) { return 0.0f; }
-    void pidSetItermReset(bool) {}
+    void pidSetItermReset(bool reset) { mockItermReset = reset; }
     void applyAccelerometerTrimsDelta(rollAndPitchTrims_t*) {}
     bool isFixedWing(void) { return false; }
     void compassStartCalibration(void) {}

@@ -24,10 +24,10 @@
 #include "common/time.h"
 #include "common/vector.h"
 
+#include "pg/autopilot.h"
+
 
 #ifndef USE_WING
-
-#define AP_HOVER_THROTTLE_DEFAULT 1275U
 
 extern float autopilotAngle[RP_AXIS_COUNT]; // degrees
 
@@ -50,10 +50,23 @@ void autopilotSetNavHeadingOverride(bool valid, float headingDeg); // mission pr
 vector2_t autopilotGetPositionErrorCm(void); // EF: where the position controller holds the craft to, relative to it
 void initPositionHold(void);
 void positionControlReanchor(void);
+void autopilotSetSensorsOkStatus(bool ok); // latches the SensorsNotOk failure bit until sensors recover
 uint16_t autopilotGetEffectiveHoverThrottlePwm(void);
 void autopilotCaptureHoverThrottleForAltHold(void);
 void autopilotClearAltHoldHoverThrottle(void);
 bool isBelowLandingAltitude(void);
+
+typedef struct {
+    float touchdownRateCmS;   // descent rate at and below the low end of the landing profile
+    float maxRateCmS;         // descent rate at and above the high end, linear between
+} landingProfile_t;
+
+// A descent meant to end on the ground. The owner calls this every cycle; later calls carry the
+// landing on, whoever makes them. A pause, another altitudeControl() call or a reset ends it, and
+// the next call starts again from startAltitudeCm.
+void autopilotLand(const landingProfile_t *profile, float startAltitudeCm, timeUs_t taskIntervalUs);
+bool autopilotIsLanding(void);
+float autopilotLandingTargetAltitudeCm(void);
 float getAutopilotThrottle(void);
 void autopilotSetYawTarget(float headingDeg);
 
