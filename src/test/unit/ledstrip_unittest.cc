@@ -339,6 +339,42 @@ TEST(LedStripTest, simpleRendererRejectsBlinkOverride)
     EXPECT_FALSE(ledStripProfileUsesSimpleRenderer(beacon));
 }
 
+TEST(LedStripTest, simpleRendererIgnoresBlinkOverrideWithoutBlinkOverlay)
+{
+    ledStripStatusModeConfig_t *race = ledStripProfileConfigMutable(LED_PROFILE_RACE);
+    const ledConfig_t solid = LED_MOV_FUNCTION(LED_FUNCTION_COLOR) | LED_MOV_COLOR(COLOR_ORANGE);
+
+    for (int i = 0; i < LED_STRIP_MAX_LENGTH; i++) {
+        race->ledConfigs[i] = solid;
+    }
+    race->profile_blink_pattern = LED_BLINK_PATTERN_BEACON;
+    race->profile_blink_flash_ms = 50;
+
+    EXPECT_TRUE(ledStripProfileUsesSimpleRenderer(race));
+}
+
+TEST(LedStripTest, syncUpdatesBeaconColorWithBlinkOverride)
+{
+    ledStripConfigMutable()->ledstrip_beacon_color = COLOR_RED;
+    ledStripStatusModeConfig_t *beacon = ledStripProfileConfigMutable(LED_PROFILE_BEACON);
+    const ledConfig_t blinkLed = LED_MOV_FUNCTION(LED_FUNCTION_COLOR) | LED_MOV_COLOR(COLOR_WHITE)
+        | LED_MOV_OVERLAY(LED_FLAG_OVERLAY(LED_OVERLAY_BLINK));
+
+    for (int i = 0; i < LED_STRIP_MAX_LENGTH; i++) {
+        beacon->ledConfigs[i] = blinkLed;
+    }
+    beacon->profile_blink_pattern = LED_BLINK_PATTERN_BEACON;
+    beacon->profile_brightness = 40;
+
+    syncSimpleLedProfilesFromConfig();
+
+    EXPECT_FALSE(ledStripProfileUsesSimpleRenderer(beacon));
+    EXPECT_EQ(COLOR_RED, ledGetColor(&beacon->ledConfigs[0]));
+    EXPECT_TRUE(ledGetOverlayBit(&beacon->ledConfigs[0], LED_OVERLAY_BLINK));
+    EXPECT_EQ(LED_BLINK_PATTERN_BEACON, beacon->profile_blink_pattern);
+    EXPECT_EQ(40, beacon->profile_brightness);
+}
+
 TEST(LedStripTest, syncSimpleProfilesKeepsOverrides)
 {
     ledStripConfigMutable()->ledstrip_race_color = COLOR_RED;
@@ -372,6 +408,33 @@ TEST(LedStripTest, blackRaceLayoutIsNotEmpty)
 
     EXPECT_TRUE(ledStripProfileUsesSimpleRenderer(race));
     EXPECT_NE(0u, race->ledConfigs[0]);
+}
+
+TEST(LedStripTest, profileBrightnessRange)
+{
+    EXPECT_TRUE(ledStripProfileBrightnessIsValid(LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER));
+    EXPECT_TRUE(ledStripProfileBrightnessIsValid(LED_STRIP_PROFILE_BRIGHTNESS_OFF));
+    EXPECT_TRUE(ledStripProfileBrightnessIsValid(LED_STRIP_BRIGHTNESS_MIN));
+    EXPECT_TRUE(ledStripProfileBrightnessIsValid(LED_STRIP_BRIGHTNESS_MAX));
+    EXPECT_FALSE(ledStripProfileBrightnessIsValid(2));
+    EXPECT_FALSE(ledStripProfileBrightnessIsValid(4));
+    EXPECT_FALSE(ledStripProfileBrightnessIsValid(101));
+}
+
+TEST(LedStripTest, profileBlinkTimingRange)
+{
+    EXPECT_TRUE(ledStripProfileBlinkFlashOrGapIsValid(0));
+    EXPECT_TRUE(ledStripProfileBlinkFlashOrGapIsValid(LED_BLINK_FLASH_MS_MIN));
+    EXPECT_TRUE(ledStripProfileBlinkFlashOrGapIsValid(LED_BLINK_FLASH_MS_MAX));
+    EXPECT_FALSE(ledStripProfileBlinkFlashOrGapIsValid(1));
+    EXPECT_FALSE(ledStripProfileBlinkFlashOrGapIsValid(19));
+    EXPECT_EQ(0, ledStripProfileBlinkFlashOrGapCliValue(19));
+    EXPECT_EQ(LED_BLINK_FLASH_MS_MIN, ledStripProfileBlinkFlashOrGapCliValue(LED_BLINK_FLASH_MS_MIN));
+
+    EXPECT_TRUE(ledStripProfileBlinkPauseIsValid(0));
+    EXPECT_TRUE(ledStripProfileBlinkPauseIsValid(LED_BLINK_PAUSE_MS_MIN_ALTERNATE));
+    EXPECT_FALSE(ledStripProfileBlinkPauseIsValid(99));
+    EXPECT_EQ(0, ledStripProfileBlinkPauseCliValue(50));
 }
 
 TEST(LedStripTest, loadMasterConfigVersion3)

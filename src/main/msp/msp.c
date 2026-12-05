@@ -334,7 +334,11 @@ static bool sbufReadLedStripProfileConfig(sbuf_t *src, ledStripStatusModeConfig_
         return false;
     }
     if (sbufBytesRemaining(src) >= 1) {
-        profile->profile_brightness = sbufReadU8(src);
+        const uint8_t brightness = sbufReadU8(src);
+        if (!ledStripProfileBrightnessIsValid(brightness)) {
+            return false;
+        }
+        profile->profile_brightness = brightness;
     } else {
         profile->profile_brightness = LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER;
     }
@@ -384,17 +388,29 @@ static bool sbufReadLedStripProfileConfig(sbuf_t *src, ledStripStatusModeConfig_
         profile->profile_blink_pattern = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     }
     if (sbufBytesRemaining(src) >= 2) {
-        profile->profile_blink_flash_ms = sbufReadU16(src);
+        const uint16_t flashMs = sbufReadU16(src);
+        if (!ledStripProfileBlinkFlashOrGapIsValid(flashMs)) {
+            return false;
+        }
+        profile->profile_blink_flash_ms = flashMs;
     } else {
         profile->profile_blink_flash_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     }
     if (sbufBytesRemaining(src) >= 2) {
-        profile->profile_blink_gap_ms = sbufReadU16(src);
+        const uint16_t gapMs = sbufReadU16(src);
+        if (!ledStripProfileBlinkFlashOrGapIsValid(gapMs)) {
+            return false;
+        }
+        profile->profile_blink_gap_ms = gapMs;
     } else {
         profile->profile_blink_gap_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     }
     if (sbufBytesRemaining(src) >= 2) {
-        profile->profile_blink_pause_ms = sbufReadU16(src);
+        const uint16_t pauseMs = sbufReadU16(src);
+        if (!ledStripProfileBlinkPauseIsValid(pauseMs)) {
+            return false;
+        }
+        profile->profile_blink_pause_ms = pauseMs;
     } else {
         profile->profile_blink_pause_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     }

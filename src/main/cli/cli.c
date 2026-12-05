@@ -1122,17 +1122,15 @@ static bool cliLedStripProfileOverrideAllowed(const char *name, uint32_t value)
     }
 
     if (strstr(name, "_brightness")) {
-        return value == LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER
-            || value == LED_STRIP_PROFILE_BRIGHTNESS_OFF
-            || (value >= LED_STRIP_BRIGHTNESS_MIN && value <= LED_STRIP_BRIGHTNESS_MAX);
+        return ledStripProfileBrightnessIsValid(value);
     }
 
     if (strstr(name, "_blink_flash_ms") || strstr(name, "_blink_gap_ms")) {
-        return value == 0 || (value >= LED_BLINK_FLASH_MS_MIN && value <= 300);
+        return ledStripProfileBlinkFlashOrGapIsValid(value);
     }
 
     if (strstr(name, "_blink_pause_ms")) {
-        return value == 0 || (value >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE && value <= 2000);
+        return ledStripProfileBlinkPauseIsValid(value);
     }
 
     return true;
@@ -2382,23 +2380,29 @@ static bool printLedStripProfileDump(
 
     {
         const char *format = "set ledstrip_profile_%u_blink_flash_ms = %u";
-        const bool equalsDefault = profileCopy->profile_blink_flash_ms == profileCurrent->profile_blink_flash_ms;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_blink_flash_ms);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_blink_flash_ms);
+        const uint16_t currentFlash = ledStripProfileBlinkFlashOrGapCliValue(profileCurrent->profile_blink_flash_ms);
+        const uint16_t copyFlash = ledStripProfileBlinkFlashOrGapCliValue(profileCopy->profile_blink_flash_ms);
+        const bool equalsDefault = copyFlash == currentFlash;
+        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, currentFlash);
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, copyFlash);
     }
 
     {
         const char *format = "set ledstrip_profile_%u_blink_gap_ms = %u";
-        const bool equalsDefault = profileCopy->profile_blink_gap_ms == profileCurrent->profile_blink_gap_ms;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_blink_gap_ms);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_blink_gap_ms);
+        const uint16_t currentGap = ledStripProfileBlinkFlashOrGapCliValue(profileCurrent->profile_blink_gap_ms);
+        const uint16_t copyGap = ledStripProfileBlinkFlashOrGapCliValue(profileCopy->profile_blink_gap_ms);
+        const bool equalsDefault = copyGap == currentGap;
+        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, currentGap);
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, copyGap);
     }
 
     {
         const char *format = "set ledstrip_profile_%u_blink_pause_ms = %u";
-        const bool equalsDefault = profileCopy->profile_blink_pause_ms == profileCurrent->profile_blink_pause_ms;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_blink_pause_ms);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_blink_pause_ms);
+        const uint16_t currentPause = ledStripProfileBlinkPauseCliValue(profileCurrent->profile_blink_pause_ms);
+        const uint16_t copyPause = ledStripProfileBlinkPauseCliValue(profileCopy->profile_blink_pause_ms);
+        const bool equalsDefault = copyPause == currentPause;
+        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, currentPause);
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, copyPause);
     }
 
     if (!profileNameEqualsDefault || !(dumpMask & DO_DIFF)) {
@@ -6264,6 +6268,11 @@ bool cliSetSettingByName(const char *cmdline)
                 if (v < min || v > max) {
                     return false;
                 }
+#ifdef USE_LED_STRIP_STATUS_MODE
+                if (!cliLedStripProfileOverrideAllowed(val->name, (uint32_t)v)) {
+                    return false;
+                }
+#endif
                 switch (val->type & VALUE_TYPE_MASK) {
                 case VAR_UINT8:
                     *(uint8_t *)ptr = v;
