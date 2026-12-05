@@ -48,6 +48,7 @@ const int TEST_UPDATE_OSD_TIME = 30;
 extern "C" {
     extern task_t * unittest_scheduler_selectedTask;
     extern uint8_t unittest_scheduler_selectedTaskDynPrio;
+    extern uint8_t unittest_scheduler_selectedTaskDynamicPriority;
     timeDelta_t unittest_scheduler_taskRequiredTimeUs;
     bool taskGyroRan = false;
     bool taskFilterRan = false;
@@ -465,6 +466,49 @@ TEST(SchedulerUnittest, TestPriorityBump)
     scheduler();
     EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
     EXPECT_EQ(11000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
+}
+
+TEST(SchedulerUnittest, TestTaskAgePeriods)
+{
+    // disable all tasks except TASK_ATTITUDE, which is time driven with a 10000us period
+    for (int taskId = 0; taskId < TASK_COUNT; ++taskId) {
+        setTaskEnabled(static_cast<taskId_e>(taskId), false);
+    }
+    setTaskEnabled(TASK_ATTITUDE, true);
+    tasks[TASK_ATTITUDE].dynamicPriority = 0;
+
+    // one microsecond short of a period: not due, age 0
+    simulatedTime = 100000;
+    tasks[TASK_ATTITUDE].lastExecutedAtUs = simulatedTime - 9999;
+    scheduler();
+    EXPECT_EQ(0, tasks[TASK_ATTITUDE].taskAgePeriods);
+    EXPECT_EQ(0, tasks[TASK_ATTITUDE].dynamicPriority);
+    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+
+    // last run is less than a period in the future: age 0
+    tasks[TASK_ATTITUDE].lastExecutedAtUs = simulatedTime + 9999;
+    scheduler();
+    EXPECT_EQ(0, tasks[TASK_ATTITUDE].taskAgePeriods);
+    EXPECT_EQ(0, tasks[TASK_ATTITUDE].dynamicPriority);
+    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+
+    // last run is two and a half periods in the future (the clock restarted, or the task last ran more
+    // than 2^31 us ago): the division gives -2, which the unsigned age holds as a very old task, so it runs
+    tasks[TASK_ATTITUDE].lastExecutedAtUs = simulatedTime + 25000;
+    scheduler();
+    EXPECT_EQ(static_cast<uint16_t>(-2), tasks[TASK_ATTITUDE].taskAgePeriods);
+    EXPECT_EQ(&tasks[TASK_ATTITUDE], unittest_scheduler_selectedTask);
+
+    // exactly one period: due, and it runs
+    tasks[TASK_ATTITUDE].lastExecutedAtUs = simulatedTime - 10000;
+    scheduler();
+    EXPECT_EQ(&tasks[TASK_ATTITUDE], unittest_scheduler_selectedTask);
+
+    // three and a half periods: age 3
+    tasks[TASK_ATTITUDE].lastExecutedAtUs = simulatedTime - 35000;
+    scheduler();
+    EXPECT_EQ(&tasks[TASK_ATTITUDE], unittest_scheduler_selectedTask);
+    EXPECT_EQ(1 + TASK_PRIORITY_MEDIUM * 3, unittest_scheduler_selectedTaskDynamicPriority);
 }
 
 TEST(SchedulerUnittest, TestGyroTask)
