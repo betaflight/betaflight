@@ -215,16 +215,45 @@ PG_DECLARE(ledStripConfig_t, ledStripConfig);
 #if defined(USE_LED_STRIP_STATUS_MODE)
 #define LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER 0
 #define LED_STRIP_PROFILE_BRIGHTNESS_OFF 1 // dimmer bottom; driver output 0
+
+static inline bool ledStripProfileBrightnessIsValid(uint8_t brightness)
+{
+    return brightness == LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER
+        || brightness == LED_STRIP_PROFILE_BRIGHTNESS_OFF
+        || (brightness >= LED_STRIP_BRIGHTNESS_MIN && brightness <= LED_STRIP_BRIGHTNESS_MAX);
+}
 #define LED_STRIP_PROFILE_OVERLAY_USE_MASTER 0
 #define LED_LARSON_FREQ_DEFAULT 15
 #define LED_BLINK_PERIOD_MS_DEFAULT 500
 #define LED_BLINK_ON_MS_DEFAULT 250
 #define LED_BLINK_FLASH_MS_DEFAULT 120
 #define LED_BLINK_FLASH_MS_MIN 20
+#define LED_BLINK_FLASH_MS_MAX 300
 #define LED_BLINK_PAUSE_MS_MIN 200
 #define LED_BLINK_PAUSE_MS_MIN_ALTERNATE 100
+#define LED_BLINK_PAUSE_MS_MAX 2000
 #define LED_BLINK_GAP_MS_DEFAULT 120
 #define LED_BLINK_PAUSE_MS_DEFAULT 2000
+
+static inline bool ledStripProfileBlinkFlashOrGapIsValid(uint16_t value)
+{
+    return value == 0 || (value >= LED_BLINK_FLASH_MS_MIN && value <= LED_BLINK_FLASH_MS_MAX);
+}
+
+static inline bool ledStripProfileBlinkPauseIsValid(uint16_t value)
+{
+    return value == 0 || (value >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE && value <= LED_BLINK_PAUSE_MS_MAX);
+}
+
+static inline uint16_t ledStripProfileBlinkFlashOrGapCliValue(uint16_t value)
+{
+    return ledStripProfileBlinkFlashOrGapIsValid(value) ? value : 0;
+}
+
+static inline uint16_t ledStripProfileBlinkPauseCliValue(uint16_t value)
+{
+    return ledStripProfileBlinkPauseIsValid(value) ? value : 0;
+}
 
 typedef struct ledStripStatusModeConfig_s {
     ledConfig_t ledConfigs[LED_STRIP_MAX_LENGTH];
