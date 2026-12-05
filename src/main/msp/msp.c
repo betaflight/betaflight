@@ -290,14 +290,16 @@ static bool sbufReadLedStripProfileConfig(sbuf_t *src, ledStripStatusModeConfig_
         color->s = sbufReadU8(src);
         color->v = sbufReadU8(src);
     }
-    const int modeColorEntries = LED_MODE_COUNT * LED_DIRECTION_COUNT + LED_SPECIAL_COLOR_COUNT + 1;
+    const int modeColorEntries = LED_STRIP_PROFILE_MODE_COLOR_ENTRY_COUNT;
     if (sbufBytesRemaining(src) < modeColorEntries * 3) {
         return false;
     }
+    uint64_t seenDest = 0;
     for (int entry = 0; entry < modeColorEntries; entry++) {
         const ledModeIndex_e modeIdx = sbufReadU8(src);
         const int funIdx = sbufReadU8(src);
         const int colorIndex = sbufReadU8(src);
+        int destIndex = -1;
         if (colorIndex < 0 || colorIndex >= LED_CONFIGURABLE_COLOR_COUNT) {
             return false;
         }
@@ -305,20 +307,31 @@ static bool sbufReadLedStripProfileConfig(sbuf_t *src, ledStripStatusModeConfig_
             if (funIdx < 0 || funIdx >= LED_DIRECTION_COUNT) {
                 return false;
             }
+            destIndex = modeIdx * LED_DIRECTION_COUNT + funIdx;
             profile->modeColors[modeIdx].color[funIdx] = colorIndex;
         } else if (modeIdx == LED_SPECIAL) {
             if (funIdx < 0 || funIdx >= LED_SPECIAL_COLOR_COUNT) {
                 return false;
             }
+            destIndex = LED_MODE_COUNT * LED_DIRECTION_COUNT + funIdx;
             profile->specialColors.color[funIdx] = colorIndex;
         } else if (modeIdx == LED_AUX_CHANNEL) {
             if (funIdx != 0) {
                 return false;
             }
+            destIndex = LED_MODE_COUNT * LED_DIRECTION_COUNT + LED_SPECIAL_COLOR_COUNT;
             profile->ledstrip_aux_channel = colorIndex;
         } else {
             return false;
         }
+        const uint64_t destBit = 1ULL << destIndex;
+        if (seenDest & destBit) {
+            return false;
+        }
+        seenDest |= destBit;
+    }
+    if (seenDest != ((1ULL << modeColorEntries) - 1)) {
+        return false;
     }
     if (sbufBytesRemaining(src) >= 1) {
         profile->profile_brightness = sbufReadU8(src);
@@ -4667,7 +4680,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             int funIdx = sbufReadU8(src);
             int color = sbufReadU8(src);
 
-            if (!setModeColor(modeIdx, funIdx, color)) {
+            if (!setModeColorForProfile(LED_PROFILE_STATUS, modeIdx, funIdx, color)) {
                 return MSP_RESULT_ERROR;
             }
         }
@@ -4830,9 +4843,19 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                     return MSP_RESULT_ERROR;
             }
 
-            const unsigned textLength = MIN(textSpace, sbufReadU8(src));
+            if (sbufBytesRemaining(src) < 1) {
+                return MSP_RESULT_ERROR;
+            }
+            const unsigned declaredLength = sbufReadU8(src);
+            if (sbufBytesRemaining(src) < (int)declaredLength) {
+                return MSP_RESULT_ERROR;
+            }
+            const unsigned textLength = MIN(textSpace, declaredLength);
             textVar[textLength] = '\0';
             sbufReadData(src, textVar, textLength);
+            if (declaredLength > textLength) {
+                sbufAdvance(src, declaredLength - textLength);
+            }
 
 #ifdef USE_OSD
             if (textType == MSP2TEXT_PILOT_NAME || textType == MSP2TEXT_CRAFT_NAME) {
