@@ -39,6 +39,15 @@
 
 */
 
+// Platforms with custom internal ADC calibration supply the conversion functions.
+#ifndef PLATFORM_TRAIT_ADC_INTERNAL_CONVERSION
+#define PLATFORM_TRAIT_ADC_INTERNAL_CONVERSION 0
+#endif
+
+#ifndef SDIO_WRITE_CACHE_ATTRIBUTES
+#define SDIO_WRITE_CACHE_ATTRIBUTES
+#endif
+
 #ifndef PLATFORM_NO_LIBC
 #define PLATFORM_NO_LIBC 1
 #endif
@@ -268,6 +277,9 @@
 #ifndef USE_RANGEFINDER_UPT1
 #define USE_RANGEFINDER_UPT1
 #endif
+#ifndef USE_RANGEFINDER_PB04
+#define USE_RANGEFINDER_PB04
+#endif
 
 #endif // USE_RANGEFINDER
 
@@ -279,6 +291,9 @@
 #ifndef USE_OPTICALFLOW_UPT1
 #define USE_OPTICALFLOW_UPT1
 #endif
+#ifndef USE_OPTICALFLOW_PB04
+#define USE_OPTICALFLOW_PB04
+#endif
 
 #endif // USE_OPTICALFLOW
 
@@ -289,6 +304,38 @@
 #endif
 
 #endif // USE_PITOT
+
+// SPI RX: only MCUs with existing on-board SPI receiver boards opt in via
+// ENABLE_RX_SPI in target.h. New boards must use a UART receiver, so new
+// platforms should not enable it. Board configs and cloud builds still select
+// SPI RX explicitly with USE_RX_SPI / USE_RX_CC2500 / USE_RX_EXPRESSLRS.
+#if !defined(ENABLE_RX_SPI)
+#if defined(USE_RX_SPI) || defined(USE_RX_CC2500) || defined(USE_RX_EXPRESSLRS)
+#define ENABLE_RX_SPI 1
+#else
+#define ENABLE_RX_SPI 0
+#endif
+#endif
+
+// No board uses the SX127x (900 MHz ExpressLRS) SPI receiver, so it is left out
+// of generic builds unless a target opts in via ENABLE_RX_SX127X in target.h.
+#if !defined(ENABLE_RX_SX127X)
+#if defined(USE_RX_SX127X)
+#define ENABLE_RX_SX127X 1
+#else
+#define ENABLE_RX_SX127X 0
+#endif
+#endif
+
+#if ENABLE_RX_SPI && !defined(CLOUD_BUILD) && !defined(USE_CONFIG) && !defined(SITL) && !defined(USE_RX_SPI)
+#define USE_RX_SPI
+#define USE_RX_CC2500
+#define USE_RX_EXPRESSLRS
+#define USE_RX_SX1280
+#if ENABLE_RX_SX127X
+#define USE_RX_SX127X
+#endif
+#endif
 
 #if defined(USE_RX_CC2500)
 
@@ -771,15 +818,21 @@
 #endif
 #endif // USE_OPTICALFLOW_UPT1
 
+#if defined(USE_OPTICALFLOW_PB04)
+#ifndef USE_RANGEFINDER_PB04
+#define USE_RANGEFINDER_PB04
+#endif
+#endif // USE_OPTICALFLOW_PB04
+
 // Bottom-up: individual rangefinder drivers → USE_RANGEFINDER
-#if defined(USE_RANGEFINDER_HCSR04) || defined(USE_RANGEFINDER_TF) || defined(USE_RANGEFINDER_MT) || defined(USE_RANGEFINDER_NOOPLOOP) || defined(USE_RANGEFINDER_UPT1)
+#if defined(USE_RANGEFINDER_HCSR04) || defined(USE_RANGEFINDER_TF) || defined(USE_RANGEFINDER_MT) || defined(USE_RANGEFINDER_NOOPLOOP) || defined(USE_RANGEFINDER_UPT1) || defined(USE_RANGEFINDER_PB04)
 #ifndef USE_RANGEFINDER
 #define USE_RANGEFINDER
 #endif
 #endif // USE_RANGEFINDER_XXX
 
 // Bottom-up: individual opticalflow drivers → USE_OPTICALFLOW
-#if defined(USE_OPTICALFLOW_MT) || defined(USE_OPTICALFLOW_UPT1)
+#if defined(USE_OPTICALFLOW_MT) || defined(USE_OPTICALFLOW_UPT1) || defined(USE_OPTICALFLOW_PB04)
 #ifndef USE_OPTICALFLOW
 #define USE_OPTICALFLOW
 #endif
@@ -909,6 +962,10 @@ extern struct linker_symbol __fontdata_end;
 
 ******************************************************/
 
+#if !defined(ENABLE_OVERCLOCK_336_MHZ)
+#define ENABLE_OVERCLOCK_336_MHZ 0
+#endif
+
 #if !defined(ENABLE_SERIAL_SKIP_CHECK_TX)
 #define ENABLE_SERIAL_SKIP_CHECK_TX 0
 #endif
@@ -998,12 +1055,30 @@ extern struct linker_symbol __fontdata_end;
 #endif
 #endif
 
+#if !defined(ENABLE_TELEMETRY_MAVLINK_PARAM)
+#if defined(USE_TELEMETRY_MAVLINK)
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 1
+#else
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 0
+#endif
+#endif
+
 // Remote arming over MAVLink is opt-in at compile time for safety. The disarm
 // path is always compiled in when commands are enabled; only the arm path is
 // gated. When enabled, arming still routes through tryArm() and honours every
 // arming-disable flag — there is no bypass.
 #if !defined(ENABLE_REMOTE_ARM)
 #define ENABLE_REMOTE_ARM 0
+#endif
+
+// GCS-loss failsafe over MAVLink is opt-in at compile time.
+#if !defined(ENABLE_MAVLINK_GCS_FAILSAFE) || !defined(USE_TELEMETRY_MAVLINK)
+#undef ENABLE_MAVLINK_GCS_FAILSAFE
+#define ENABLE_MAVLINK_GCS_FAILSAFE 0
+#endif
+
+#if defined(USE_MAVLINK_GCS_CONTROL) && !(defined(USE_SERIALRX_MAVLINK) && defined(USE_TELEMETRY_MAVLINK) && ENABLE_FLIGHT_PLAN)
+#error "USE_MAVLINK_GCS_CONTROL needs MAVLink serial RX, MAVLink telemetry and the flight plan, which this target removes"
 #endif
 
 #if !defined(ENABLE_RX_UDP)

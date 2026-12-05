@@ -42,6 +42,7 @@ bool cliMode = false;
 #include "build/version.h"
 
 #include "cli/settings.h"
+#include "cli/settings_value.h"
 
 #include "cms/cms.h"
 
@@ -555,23 +556,6 @@ static void cliPrintErrorLinef(const char *cmdName, const char *format, ...)
     cliPrintInternal(cliErrorWriter, "\r\n");
 }
 
-static void getMinMax(const clivalue_t *var, int *min, int *max)
-{
-    switch (var->type & VALUE_TYPE_MASK) {
-    case VAR_UINT8:
-    case VAR_UINT16:
-        *min = var->config.minmaxUnsigned.min;
-        *max = var->config.minmaxUnsigned.max;
-
-        break;
-    default:
-        *min = var->config.minmax.min;
-        *max = var->config.minmax.max;
-
-        break;
-    }
-}
-
 // Returns the full required length (excluding NUL), copying up to bufLen-1 bytes.
 // If return value >= bufLen, the output was truncated.
 // Returns -1 if the value is corrupted (e.g., NULL lookup entry).
@@ -761,13 +745,13 @@ static void printValuePointer(const char *cmdName, const clivalue_t *var, const 
                     cliPrintf(" 0 %u", var->config.u32Max);
                 }
             } else {
-                int min;
-                int max;
-                getMinMax(var, &min, &max);
+                int64_t min;
+                int64_t max;
+                settingGetRange(var, &min, &max);
                 if ((value < min) || (value > max)) {
                     valueIsCorrupted = true;
                 } else if (full) {
-                    cliPrintf(" %d %d", min, max);
+                    cliPrintf(" %d %d", (int)min, (int)max);
                 }
             }
             break;
@@ -1376,7 +1360,7 @@ RAM_CODE static void cliAux(const char *cmdName, char *cmdline)
     } else {
         ptr = cmdline;
         i = atoi(ptr++);
-        if (i < MAX_MODE_ACTIVATION_CONDITION_COUNT) {
+        if (i >= 0 && i < MAX_MODE_ACTIVATION_CONDITION_COUNT) {
             modeActivationCondition_t *mac = modeActivationConditionsMutable(i);
             uint8_t validArgumentCount = 0;
             ptr = nextArg(ptr);
@@ -1941,7 +1925,7 @@ RAM_CODE static void cliAdjustmentRange(const char *cmdName, char *cmdline)
     } else {
         ptr = cmdline;
         int i = atoi(ptr++);
-        if (i < MAX_ADJUSTMENT_RANGE_COUNT) {
+        if (i >= 0 && i < MAX_ADJUSTMENT_RANGE_COUNT) {
             adjustmentRange_t *ar = adjustmentRangesMutable(i);
             uint8_t validArgumentCount = 0;
 
@@ -3323,6 +3307,11 @@ RAM_CODE static void cliFlashInfo(const char *cmdName, char *cmdline)
 
     const flashGeometry_t *layout = flashGetGeometry();
 
+    if (layout->totalSize == 0) {
+        cliPrintLine("Flash not available (no flash chip detected)");
+        return;
+    }
+
     cliPrintLinef("Flash type=%s, sectors=%u, sectorSize=%u, pagesPerSector=%u, pageSize=%u, totalSize=%u JEDEC ID=0x%08x",
             flashTypeGetName(layout->flashType), layout->sectors, layout->sectorSize, layout->pagesPerSector,
             layout->pageSize, layout->totalSize, layout->jedecId);
@@ -3506,7 +3495,7 @@ RAM_CODE static void cliVtx(const char *cmdName, char *cmdline)
 #endif
         ptr = cmdline;
         int i = atoi(ptr++);
-        if (i < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT) {
+        if (i >= 0 && i < MAX_CHANNEL_ACTIVATION_CONDITION_COUNT) {
             vtxChannelActivationCondition_t *cac = &vtxConfigMutable()->vtxChannelActivationConditions[i];
             uint8_t validArgumentCount = 0;
             ptr = nextArg(ptr);
@@ -5547,9 +5536,9 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
                 } else {
                     int value = atoi(eqptr);
 
-                    int min;
-                    int max;
-                    getMinMax(val, &min, &max);
+                    int64_t min;
+                    int64_t max;
+                    settingGetRange(val, &min, &max);
 
                     if (value >= min && value <= max) {
                         cliSetVar(val, value);
@@ -5937,6 +5926,37 @@ int cliGetSettingInfoByName(const char *name, int offset, char *buf, int bufLen,
     return w.written;
 }
 
+// Parse an optionally signed decimal number into its sign and a 32-bit
+// magnitude. Rejects empty input, any non-digit character and magnitudes
+// above UINT32_MAX, so callers can range-check without overflow. This
+// avoids pulling the 64-bit C library strtoll/strtoull into the image.
+static bool cliParseDecimal32(const char *str, bool *negative, uint32_t *magnitude)
+{
+    *negative = false;
+    if (*str == '-' || *str == '+') {
+        *negative = (*str == '-');
+        str++;
+    }
+    if (*str == '\0') {
+        return false;
+    }
+
+    uint32_t value = 0;
+    for (; *str; str++) {
+        if (*str < '0' || *str > '9') {
+            return false;
+        }
+        const uint32_t digit = *str - '0';
+        if (value > (UINT32_MAX - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+
+    *magnitude = value;
+    return true;
+}
+
 bool cliSetSettingByName(const char *cmdline)
 {
     if (!cmdline) {
@@ -5999,35 +6019,33 @@ bool cliSetSettingByName(const char *cmdline)
 
     switch (val->type & VALUE_MODE_MASK) {
     case MODE_DIRECT: {
-            char *endptr;
+            bool negative;
+            uint32_t magnitude;
             if ((val->type & VALUE_TYPE_MASK) == VAR_UINT32) {
-                if (*valStr == '-') {
+                if (!cliParseDecimal32(valStr, &negative, &magnitude) || negative) {
                     return false;
                 }
-                unsigned long long v = strtoull(valStr, &endptr, 10);
-                if (endptr == valStr || *endptr != '\0') {
+                if (magnitude > val->config.u32Max) {
                     return false;
                 }
-                if (v > val->config.u32Max) {
-                    return false;
-                }
-                *(uint32_t *)ptr = (uint32_t)v;
+                *(uint32_t *)ptr = magnitude;
             } else if ((val->type & VALUE_TYPE_MASK) == VAR_INT32) {
-                long long v = strtoll(valStr, &endptr, 10);
-                if (endptr == valStr || *endptr != '\0') {
+                if (!cliParseDecimal32(valStr, &negative, &magnitude)) {
                     return false;
                 }
-                if (v > val->config.d32Max || v < -val->config.d32Max) {
+                // d32Max is a positive int32_t, so a magnitude within it also fits int32_t
+                if (magnitude > (uint32_t)val->config.d32Max) {
                     return false;
                 }
-                *(int32_t *)ptr = (int32_t)v;
+                *(int32_t *)ptr = negative ? -(int32_t)magnitude : (int32_t)magnitude;
             } else {
+                char *endptr;
                 long v = strtol(valStr, &endptr, 10);
                 if (endptr == valStr || *endptr != '\0') {
                     return false;
                 }
-                int min, max;
-                getMinMax(val, &min, &max);
+                int64_t min, max;
+                settingGetRange(val, &min, &max);
                 if (v < min || v > max) {
                     return false;
                 }
