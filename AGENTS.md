@@ -116,11 +116,11 @@ Do these checks before you open a pull request. All checks must pass with no new
 
 | Check | Command |
 |-------|---------|
-| Unit tests | `make test`. CI runs `make EXTRA_FLAGS=-Werror test-all`, which also runs the tests for each target. |
+| Checks and unit tests | `make test`. CI runs the same command. It runs the static checks (`make checks`), the PG ID check, all unit tests and the CH32 regression tests. The CH32 tests need `gcc` and `python3` on the host. |
 | Build an MCU target | `make TARGET=<MCU>`, for example `make TARGET=STM32F405` |
 | Build a board | `make CONFIG=<board>`, for example `make CONFIG=MATEKF411`. The board comes from the `src/config` submodule. Run `make configs` first if the submodule is empty. |
 | Representative CI subset | `make preview`. It builds the targets in `PREVIEW_TARGETS` in the `Makefile` and runs `make test`. `make targets` shows the list. If you change a platform that is not in the list, build it with `make TARGET=<MCU>`. |
-| Static checks | `make checks`. CI runs `make EXTRA_FLAGS=-Werror checks`. |
+| Static checks only | `make checks` |
 | Simulator | `make TARGET=SITL` |
 
 - **Build what you change.** Build at least one target for each MCU family that the change affects.
