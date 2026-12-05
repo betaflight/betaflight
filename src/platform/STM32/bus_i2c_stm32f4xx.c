@@ -415,8 +415,8 @@ void i2c_ev_handler(i2cDevice_e device)
             ev_state->index++;                                                    // to show job is complete
     }
     else if (SReg_1 & I2C_SR1_TXE) {                                  // Byte transmitted EV8 / EV8_1
-        if (ev_state->index != -1 && state->reading) {                            // a read never sends data bytes:
-            I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                    // ignore a late TXE, wait for BTF to restart
+        if (ev_state->index != -1 && state->reading) {                            // safety net, a read never sends data bytes. Suspected cause: DR written
+            I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                    // before ITBUFEN was cleared (now cleared first below); wait for BTF
         }
         else if (ev_state->index != -1) {                                         // we dont have a subaddress to send
             I2Cx->DR = state->write_p[ev_state->index++];
@@ -425,9 +425,9 @@ void i2c_ev_handler(i2cDevice_e device)
         }
         else {
             ev_state->index++;
-            I2Cx->DR = state->reg;                                             // send the subaddress
             if (state->reading || !(state->bytes))                                      // if receiving or sending 0 bytes, flush now
-                I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                // disable TXE to allow the buffer to flush
+                I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                // before DR, so TXE cannot re-enter for this byte
+            I2Cx->DR = state->reg;                                             // send the subaddress
         }
     }
     if (ev_state->index == state->bytes + 1) {                                           // we have completed the current job
@@ -455,7 +455,6 @@ void i2cInit(i2cDevice_e device)
     I2C_TypeDef *I2Cx = (I2C_TypeDef *)hw->reg;
 
     memset(&pDev->state, 0, sizeof(pDev->state));
-    memset(&i2c_ev_state[device], 0, sizeof(i2c_ev_state[device]));
 
     NVIC_InitTypeDef nvic;
     I2C_InitTypeDef i2cInit;
