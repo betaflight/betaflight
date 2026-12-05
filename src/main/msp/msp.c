@@ -4895,7 +4895,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             return MSP_RESULT_ERROR;
         }
         *ledStripProfileConfigMutable(profileIndex) = profileConfig;
-        if (profileIndex == ledStripConfig()->ledstrip_profile) {
+        if (sbufBytesRemaining(src) >= 1) {
+            setLedProfile(sbufReadU8(src));
+        } else if (profileIndex == ledStripConfig()->ledstrip_profile) {
             syncActiveLedProfileConfig();
         }
         break;
