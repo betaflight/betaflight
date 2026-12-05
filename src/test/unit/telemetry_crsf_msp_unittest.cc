@@ -236,7 +236,7 @@ TEST(CrossFireMSPTest, WriteResponseTest)
 //                                  |   crsf                     | msp
 //                                  sync size type to   from stts flag idlo idhi szlo szhi 0    1
 const uint8_t crsfMspV2Request[] = {0x00,0x0C,0x7A,0xC8,0xEA,0x50,0x00,0x01,0x71,0x03,0x00,0x11,0x22};
-const uint8_t crsfMspV2TooBig[] =  {0x00,0x0C,0x7A,0xC8,0xEA,0x50,0x00,0x01,0x71,0x00,0x01,0x11,0x22};
+const uint8_t crsfMspV2TooBig[] =  {0x00,0x0C,0x7A,0xC8,0xEA,0x50,0x00,0x01,0x71,0x00,0x00,0x11,0x22};
 //                                  sync size type to   from stts size fn   szlo szhi 0    1    2
 const uint8_t crsfJumboRequest[] = {0x00,0x0C,0x7A,0xC8,0xEA,0x30,0xFF,0x70,0x04,0x00,0x11,0x22,0x33};
 
@@ -263,9 +263,12 @@ TEST(CrossFireMSPTest, MspV2RequestTooBigTest)
     crsfFrame = *(const crsfFrame_t*)framePtr;
     crsfFrameDone = true;
     uint8_t *frameStart = (uint8_t *)&crsfFrame.frame.payload + 2;
+    // MSPv2 size LE at bytes 4-5. LED profile inBuf is larger than the old 256-byte fixture.
+    const uint16_t tooBig = MSP_TLM_INBUF_SIZE + 1;
+    frameStart[4] = tooBig & 0xff;
+    frameStart[5] = tooBig >> 8;
     bool handled = handleMspFrame(frameStart, CRSF_FRAME_RX_MSP_FRAME_SIZE, NULL);
     EXPECT_TRUE(handled);
-    // 0x0100 exceeds MSP_TLM_INBUF_SIZE, so an error response is sent
     EXPECT_EQ(-10, responsePacket.result); // TELEMETRY_MSP_RES_ERROR
     EXPECT_EQ(0x7101, responsePacket.cmd);
     EXPECT_EQ(3, sbufReadU8(&responsePacket.buf)); // TELEMETRY_MSP_REQUEST_IS_TOO_BIG
