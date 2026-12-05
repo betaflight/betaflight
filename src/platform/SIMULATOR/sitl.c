@@ -202,10 +202,12 @@ static void gpxTrackClose(void)
     }
 }
 
-#define PORT_PWM_RAW    9001    // Out
-#define PORT_PWM        9002    // Out
-#define PORT_STATE      9003    // In
-#define PORT_RC         9004    // In
+int sitlPortOffset = 0; // 10 * --instance, also used by serial_tcp.c
+#define PORT_PWM_RAW    (9001 + sitlPortOffset)    // Out
+#define PORT_PWM        (9002 + sitlPortOffset)    // Out
+#define PORT_STATE      (9003 + sitlPortOffset)    // In
+#define PORT_RC         (9004 + sitlPortOffset)    // In
+#define INSTANCE_MAX    99                         // Ports shift by 10 per instance, wider than either block (8 TCP, 4 UDP)
 
 int targetParseArgs(int argc, char * argv[])
 {
@@ -218,6 +220,7 @@ int targetParseArgs(int argc, char * argv[])
 #ifdef CONFIG_IN_FILE
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
+            printf("  --instance <n>     Add 10 * n to all UDP and TCP ports, to run multiple instances\n");
             printf("  --gpx              Write GPS track to sitl_track.gpx\n");
             printf("  --help, -h         Show this help message\n");
             exit(0);
@@ -228,6 +231,16 @@ int targetParseArgs(int argc, char * argv[])
         } else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
             strncpy(simulator_ip, argv[++i], sizeof(simulator_ip) - 1);
             simulator_ip[sizeof(simulator_ip) - 1] = '\0';
+        } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i];
+            char *end;
+            const long instance = strtol(arg, &end, 10);
+            const bool isNumber = end != arg && *end == '\0';
+            if (!isNumber || instance < 0 || instance > INSTANCE_MAX) {
+                fprintf(stderr, "[SITL] Invalid instance: %s (must be 0 to %d)\n", arg, INSTANCE_MAX);
+                exit(1);
+            }
+            sitlPortOffset = 10 * instance;
         } else if (strcmp(argv[i], "--gpx") == 0) {
             gpxEnabled = true;
         } else {
