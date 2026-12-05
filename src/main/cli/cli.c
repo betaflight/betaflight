@@ -1114,6 +1114,29 @@ static void cliSyncSimpleLedProfilesFromMasterColors(const char *name)
         syncActiveLedProfileConfig();
     }
 }
+
+static bool cliLedStripProfileOverrideAllowed(const char *name, uint32_t value)
+{
+    if (strncmp(name, "ledstrip_profile_", 17) != 0) {
+        return true;
+    }
+
+    if (strstr(name, "_brightness")) {
+        return value == LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER
+            || value == LED_STRIP_PROFILE_BRIGHTNESS_OFF
+            || (value >= LED_STRIP_BRIGHTNESS_MIN && value <= LED_STRIP_BRIGHTNESS_MAX);
+    }
+
+    if (strstr(name, "_blink_flash_ms") || strstr(name, "_blink_gap_ms")) {
+        return value == 0 || (value >= LED_BLINK_FLASH_MS_MIN && value <= 300);
+    }
+
+    if (strstr(name, "_blink_pause_ms")) {
+        return value == 0 || (value >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE && value <= 2000);
+    }
+
+    return true;
+}
 #endif
 
 static bool cliSetVarWithHook(const clivalue_t *var, uint32_t value)
@@ -1125,6 +1148,12 @@ static bool cliSetVarWithHook(const clivalue_t *var, uint32_t value)
         setLedProfile((uint8_t)value);
         return true;
     }
+
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if (!cliLedStripProfileOverrideAllowed(var->name, value)) {
+        return false;
+    }
+#endif
 
     cliSetVar(var, value);
 
@@ -2387,11 +2416,9 @@ static bool printLedStripProfileDump(
 
 static void printLedStripProfileRestore(dumpFlags_t dumpMask)
 {
-    const uint8_t activeProfileCopy = ledStripConfig_Copy.ledstrip_profile;
-    const uint8_t activeProfileDefault = ledStripConfig()->ledstrip_profile;
-    const bool equalsDefault = activeProfileCopy == activeProfileDefault;
+    UNUSED(dumpMask);
 
-    cliDumpPrintLinef(dumpMask, equalsDefault, "set ledstrip_profile = %s", ledStripProfileCliName(activeProfileCopy));
+    cliDumpPrintLinef(0, false, "set ledstrip_profile = %s", ledStripProfileCliName(ledStripConfig_Copy.ledstrip_profile));
 }
 
 RAM_CODE static void cliLed(const char *cmdName, char *cmdline)
