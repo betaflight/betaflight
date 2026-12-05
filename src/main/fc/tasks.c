@@ -38,6 +38,9 @@
 #include "drivers/accgyro/accgyro.h"
 #include "drivers/camera_control.h"
 #include "drivers/compass/compass.h"
+#if ENABLE_HX711
+#include "drivers/hx711.h"
+#endif
 #include "drivers/sensor.h"
 #include "drivers/serial.h"
 #include "drivers/serial_usb_vcp.h"
@@ -198,6 +201,15 @@ static void taskBatteryAlerts(timeUs_t currentTimeUs)
 static void taskUpdateAccelerometer(timeUs_t currentTimeUs)
 {
     accUpdate(currentTimeUs);
+}
+#endif
+
+#if ENABLE_HX711
+static void taskHx711Update(timeUs_t currentTimeUs)
+{
+    UNUSED(currentTimeUs);
+
+    hx711Update();
 }
 #endif
 
@@ -520,6 +532,9 @@ task_attribute_t task_attributes[TASK_COUNT] = {
 #ifdef USE_PITOT
     [TASK_PITOT] = DEFINE_TASK("PITOT", NULL, NULL, taskUpdatePitot, TASK_PERIOD_HZ(TASK_PITOT_RATE_HZ), TASK_PRIORITY_LOW),
 #endif
+#if ENABLE_HX711
+    [TASK_HX711] = DEFINE_TASK("HX711", NULL, NULL, taskHx711Update, TASK_PERIOD_HZ(100), TASK_PRIORITY_LOW),
+#endif
 #ifdef USE_CRSF_V3
     [TASK_SPEED_NEGOTIATION] = DEFINE_TASK("SPEED_NEGOT'N", NULL, NULL, speedNegotiationProcess, TASK_PERIOD_HZ(100), TASK_PRIORITY_LOW),
 #endif
@@ -626,6 +641,10 @@ void tasksInit(void)
     if (sensors(SENSOR_OPTICALFLOW)) {
         setTaskEnabled(TASK_OPTICALFLOW, featureIsEnabled(FEATURE_OPTICALFLOW));
     }
+#endif
+
+#if ENABLE_HX711
+    setTaskEnabled(TASK_HX711, hx711IsConfigured());
 #endif
 
     setTaskEnabled(TASK_RX, true);
