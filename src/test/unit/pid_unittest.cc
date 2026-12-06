@@ -85,6 +85,19 @@ extern "C" {
     #include "sensors/gyro.h"
     #include "sensors/acceleration.h"
 
+#if ENABLE_PSAS
+    #include "config/config_psas.h"
+    #include "fc/rc_modes.h"
+    #include "flight/psas.h"
+
+    psasProfile_t *currentPsasProfile;
+    gpsSolutionData_t gpsSol;
+
+    uint8_t getCurrentPsasProfileIndex(void) { return 0; }
+    bool IS_RC_MODE_ACTIVE(boxId_e) { return false; }
+    float getStickDeflectionWithCurves(int axis) { return simulatedRcDeflection[axis]; }
+#endif // ENABLE_PSAS
+
     acc_t acc;
     gyro_t gyro;
     attitudeEulerAngles_t attitude;
@@ -239,6 +252,12 @@ void resetTest(void)
 {
     loopIter = 0;
     pidRuntime.tpaFactor = 1.0f;
+#if ENABLE_PSAS
+    pidRuntime.tpaFactorYaw = 1.0f;
+    for (float &factor : pidRuntime.tpaFactorSterm) {
+        factor = 1.0f;
+    }
+#endif // ENABLE_PSAS
     simulatedMotorMixRange = 0.0f;
 
     pidStabilisationState(PID_STABILISATION_OFF);
@@ -1397,3 +1416,54 @@ TEST(pidControllerTest, testTpaSpeedAdvancedMaxSpeedIsDiveSpeed)
     EXPECT_NEAR(diveSpeed, pidRuntime.tpaSpeed.maxSpeed, 0.01f * pidRuntime.tpaSpeed.maxSpeed);
 }
 #endif
+
+#if ENABLE_PSAS
+// The first PID frame uses the current filtered gyro sample and setpoint. The next frame restores normal updates.
+TEST(pidControllerTest, FirstFrameAfterPsasExitResumesWithoutDtermSpike)
+{
+    resetTest();
+    simulatedFixedWing = true;
+    pidProfile->rateAccelLimit = 10;
+    pidProfile->dterm_lpf1_static_hz = 20;
+    pidProfile->dterm_lpf1_type = FILTER_PT1;
+    pidInit(pidProfile);
+    ENABLE_ARMING_FLAG(ARMED);
+    pidStabilisationState(PID_STABILISATION_ON);
+
+    currentPsasProfile = psasProfilesMutable(0);
+    psasInit(currentPsasProfile);
+    ASSERT_GT(pidRuntime.maxVelocity[FD_ROLL], 0.0f);
+
+    // Let the rate limiter settle at the centered stick before entering PSAS.
+    for (int loop = 0; loop < 20; ++loop) {
+        pidController(pidProfile, currentTestTime());
+    }
+    ASSERT_FLOAT_EQ(pidGetPreviousSetpoint(FD_ROLL), 0.0f);
+
+    flightModeFlags = PSAS_MODE;
+    gyro.gyroADCf[FD_ROLL] = 80.0f;
+    gyro.gyroADCf[FD_PITCH] = -40.0f;
+    gyro.gyroADCf[FD_YAW] = 30.0f;
+    simulatedSetpointRate[FD_ROLL] = 120.0f;
+    pidController(pidProfile, currentTestTime());
+    EXPECT_LT(psasData.roll.damping, 0.0f);
+    EXPECT_FLOAT_EQ(pidData[FD_ROLL].Sum, 0.0f);
+
+    flightModeFlags = 0;
+    pidController(pidProfile, currentTestTime());
+    EXPECT_GT(pidData[FD_ROLL].P, 0.0f);
+    for (int axis = FD_ROLL; axis <= FD_YAW; ++axis) {
+        SCOPED_TRACE(axis);
+        EXPECT_FLOAT_EQ(pidData[axis].D, 0.0f);
+    }
+    EXPECT_FLOAT_EQ(pidGetPreviousSetpoint(FD_ROLL), 120.0f);
+
+    gyro.gyroADCf[FD_ROLL] = 100.0f;
+    simulatedSetpointRate[FD_ROLL] = 180.0f;
+    pidController(pidProfile, currentTestTime());
+    EXPECT_LT(pidData[FD_ROLL].D, 0.0f);
+    EXPECT_FLOAT_EQ(pidGetPreviousSetpoint(FD_ROLL), 120.0f + pidRuntime.maxVelocity[FD_ROLL]);
+
+    resetTest();
+}
+#endif // ENABLE_PSAS
