@@ -128,6 +128,39 @@ typedef struct
 
 #define MCU_TYPE_NAME "UNIT_TEST"
 
+#define PLATFORM_CUSTOM_BASEPRI_NB
+
+extern uint8_t atomic_BASEPRI;
+
+static inline uint32_t __get_BASEPRI(void)
+{
+    return atomic_BASEPRI;
+}
+
+static inline void __set_BASEPRI_nb(uint32_t basePri)
+{
+    atomic_BASEPRI = basePri;
+}
+
+static inline void __set_BASEPRI_MAX_nb(uint32_t basePri)
+{
+    if (basePri && (atomic_BASEPRI == 0 || atomic_BASEPRI > basePri)) {
+        atomic_BASEPRI = basePri;
+    }
+}
+
+static inline void __set_BASEPRI(uint32_t basePri)
+{
+    __set_BASEPRI_nb(basePri);
+    asm volatile ("" : : : "memory");
+}
+
+static inline void __set_BASEPRI_MAX(uint32_t basePri)
+{
+    __set_BASEPRI_MAX_nb(basePri);
+    asm volatile ("" : : : "memory");
+}
+
 #include "target.h"
 
 #include "target/common_defaults_post.h"

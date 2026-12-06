@@ -88,6 +88,8 @@ TEST(SensorGyro, Calibrate)
     pgResetAll();
     gyroInit();
     gyroSetTargetLooptime(1);
+    // the virtual gyro skips calibration, so present it as a physical one
+    gyroDevPtr->gyroHardware = GYRO_DEFAULT;
     virtualGyroSet(gyroDevPtr, 5, 6, 7);
     const bool read = gyroDevPtr->readFn(gyroDevPtr);
     EXPECT_TRUE(read);
@@ -123,6 +125,7 @@ TEST(SensorGyro, Update)
     gyroConfigMutable()->gyro_soft_notch_hz_2 = 0;
     gyroInit();
     gyroSetTargetLooptime(1);
+    gyroDevPtr->gyroHardware = GYRO_DEFAULT;
     gyroDevPtr->readFn = virtualGyroRead;
     gyroStartCalibration(false);
     EXPECT_FALSE(gyroIsCalibrationComplete());
