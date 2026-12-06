@@ -7357,7 +7357,9 @@ static void printResourceClaim(printFn *printValue, dumpFlags_t dumpMask, bool e
     // single-instance owners claim with index 0
     const bool ownClaim = actual->owner == owner && (resourceTable[resourceIdx].maxIndex == 0 || actual->index == RESOURCE_INDEX(index));
     // softserial RX on the TX pin reuses the TX timer, which stays owned by TX
-    const bool sharedTxClaim = owner == OWNER_SOFTSERIAL_RX && actual->owner == OWNER_SOFTSERIAL_TX && actual->index == RESOURCE_INDEX(index);
+    // only this pin's own slot counts: a TX on another pin of the same channel is a real conflict
+    const resourceOwner_t *pinSlot = timerGetOwner(timer);
+    const bool sharedTxClaim = owner == OWNER_SOFTSERIAL_RX && pinSlot->owner == OWNER_SOFTSERIAL_TX && pinSlot->index == RESOURCE_INDEX(index);
     if (actual->owner == OWNER_FREE || ownClaim || sharedTxClaim) {
         return;
     }
