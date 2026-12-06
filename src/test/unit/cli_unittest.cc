@@ -67,10 +67,17 @@ extern "C" {
     int cliGetSettingIndex(char *name, uint8_t length);
     void *cliGetValuePointer(const clivalue_t *value);
 
+    typedef struct unitTest32_s {
+        uint32_t u32;
+        int32_t i32;
+    } unitTest32_t;
+
     const clivalue_t valueTable[] = {
         { .name = "array_unit_test",   .type = VAR_INT8  | MODE_ARRAY  | MASTER_VALUE, .config = { .array = { .length = 3}},                     .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "str_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, 0 }},                      .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "wos_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, STRING_FLAGS_WRITEONCE }}, .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
+        { .name = "u32_unit_test",     .type = VAR_UINT32 | MODE_DIRECT | MASTER_VALUE, .config = { .u32Max = UINT32_MAX },                     .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, u32) },
+        { .name = "i32_unit_test",     .type = VAR_INT32  | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = 1000000 },                        .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, i32) },
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
     const lookupTableEntry_t lookupTables[] = {};
@@ -110,6 +117,7 @@ extern "C" {
     PG_REGISTER(vtxConfig_t, vtxConfig, PG_VTX_CONFIG, 0);
 
     PG_REGISTER_WITH_RESET_FN(int8_t, unitTestData, PG_RESERVED_FOR_TESTING_1, 0);
+    PG_REGISTER(unitTest32_t, unitTest32Data, PG_RESERVED_FOR_TESTING_2, 0);
 }
 
 #include "unittest_macros.h"
@@ -728,6 +736,53 @@ TEST(CLIUnittest, TestCliVtxRejectsMalformedIndex)
 {
     expectMalformedIndexRejected("vtx", " 1 1 1 0 1700 2100", &vtxConfigMutable()->vtxChannelActivationConditions[0].auxChannelIndex);
 }
+
+// mmix stored any value fastA2F produced, including infinity and 1e30, which
+// would feed the mixer and made printing the mix undefined behaviour (ftoa
+// converts value * 1000 to int32_t). Weights must be finite and within +/-10,
+// and a rejected command must leave the motor's mix unchanged.
+TEST(CLIUnittest, TestCliMmixRejectsOutOfRangeWeights)
+{
+    char buf[64];
+    cliExecuteCommand("mmix 0 1.0 -1.0 1.0 -1.0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle);
+
+    const char *const bad[] = {
+        "mmix 0 1e30 0 0 0",
+        "mmix 0 0 -10.5 0 0",
+        "mmix 0 0 0 0 55555555555555555555555555555555555555555555555555.0",
+    };
+    for (const char *cmd : bad) {
+        cliOutputReset();
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "WEIGHT NOT BETWEEN")) << cmd;
+        EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->roll) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->yaw) << cmd;
+    }
+
+    cliExecuteCommand("mmix 0 10 -10 0.5 0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(10.0f, customMotorMixer(0)->throttle);
+    EXPECT_FLOAT_EQ(-10.0f, customMotorMixer(0)->roll);
+}
+// processCharacter() strips a comment by terminating the line in place, so the
+// comment text stays in the buffer after the NUL. checkCommand() stepped one past
+// that NUL for a command with no arguments and handed the comment to the command
+// as its arguments: 'rxfail #0 h' set channel 0 to hold, 'defaults #nosave' read
+// "nosave". A comment must never act as an argument.
+TEST(CLIUnittest, TestCliCommentIsNotParsedAsArguments)
+{
+    char buf[64];
+    rxFailsafeChannelConfigsMutable(0)->mode = RX_FAILSAFE_MODE_AUTO;
+
+    cliExecuteCommand("rxfail #0 h", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+
+    // The comment's text reached the mode parser, where strchr() matched the
+    // terminator and indexed past the mode table.
+    cliExecuteCommand("rxfail #0    ", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+}
 #endif
 
 // Verifies cliSetSettingByName sets an array value and round-trips via get.
@@ -798,6 +853,68 @@ TEST(CLIUnittest, TestSetSettingByNameEmptyValue)
 {
     bool result = cliSetSettingByName("array_unit_test = ");
     EXPECT_FALSE(result);
+}
+
+static uint32_t getUnitTestU32(void)
+{
+    const uint16_t index = cliGetSettingIndex((char *)"u32_unit_test", 13);
+    return *(uint32_t *)cliGetValuePointer(&valueTable[index]);
+}
+
+static int32_t getUnitTestI32(void)
+{
+    const uint16_t index = cliGetSettingIndex((char *)"i32_unit_test", 13);
+    return *(int32_t *)cliGetValuePointer(&valueTable[index]);
+}
+
+// Verifies cliSetSettingByName accepts the full uint32 range and rejects
+// values that do not fit, without wrapping or saturating.
+TEST(CLIUnittest, TestSetSettingByNameUint32)
+{
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = 4294967295"));
+    EXPECT_EQ(4294967295u, getUnitTestU32());
+
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = 0"));
+    EXPECT_EQ(0u, getUnitTestU32());
+
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = +7"));
+    EXPECT_EQ(7u, getUnitTestU32());
+
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 99999999999999999999"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = -1"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 12a"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 0x10"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 1 2"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = +"));
+    EXPECT_EQ(7u, getUnitTestU32());
+}
+
+// Verifies cliSetSettingByName enforces +/-d32Max for int32 settings and
+// rejects values that overflow 32 bits.
+TEST(CLIUnittest, TestSetSettingByNameInt32)
+{
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = 1000000"));
+    EXPECT_EQ(1000000, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = -1000000"));
+    EXPECT_EQ(-1000000, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = +5"));
+    EXPECT_EQ(5, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = -0"));
+    EXPECT_EQ(0, getUnitTestI32());
+
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 1000001"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -1000001"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 99999999999999999999"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = --5"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 5-"));
+    EXPECT_EQ(0, getUnitTestI32());
 }
 
 // Verifies cliSetSettingByName handles extra whitespace around '='.
