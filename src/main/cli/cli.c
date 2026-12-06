@@ -7347,18 +7347,20 @@ static void printResourceClaim(printFn *printValue, dumpFlags_t dumpMask, bool e
     if (!timer) {
         return;
     }
-    // the pin's own slot can be free while another slot or bitbang DShot holds the same channel
-    const timerHardware_t *claimant = timerGetAllocatedByNumberAndChannel(timerGetTIMNumber(timer), timer->channel);
-    if (!claimant) {
-        return;
+    // the pin's own slot decides; when it is free, another slot or bitbang DShot can still hold the same channel
+    const resourceOwner_t *pinSlot = timerGetOwner(timer);
+    const resourceOwner_t *actual = pinSlot;
+    if (pinSlot->owner == OWNER_FREE) {
+        const timerHardware_t *claimant = timerGetAllocatedByNumberAndChannel(timerGetTIMNumber(timer), timer->channel);
+        if (!claimant) {
+            return;
+        }
+        actual = timerGetOwner(claimant);
     }
-    const resourceOwner_t *actual = timerGetOwner(claimant);
     const resourceOwner_e owner = resourceTable[resourceIdx].owner;
     // single-instance owners claim with index 0
     const bool ownClaim = actual->owner == owner && (resourceTable[resourceIdx].maxIndex == 0 || actual->index == RESOURCE_INDEX(index));
     // softserial RX on the TX pin reuses the TX timer, which stays owned by TX
-    // only this pin's own slot counts: a TX on another pin of the same channel is a real conflict
-    const resourceOwner_t *pinSlot = timerGetOwner(timer);
     const bool sharedTxClaim = owner == OWNER_SOFTSERIAL_RX && pinSlot->owner == OWNER_SOFTSERIAL_TX && pinSlot->index == RESOURCE_INDEX(index);
     if (actual->owner == OWNER_FREE || ownClaim || sharedTxClaim) {
         return;
