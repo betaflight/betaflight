@@ -52,6 +52,14 @@ extern "C" {
 
     extern int16_t blackboxIInterval;
     extern int16_t blackboxPInterval;
+    extern int32_t blackboxSInterval;
+    extern int32_t blackboxSlowFrameIterationTimer;
+    void blackboxLogIteration(timeUs_t currentTimeUs);
+    bool blackboxShouldLogPFrame(void);
+    bool blackboxShouldLogIFrame(void);
+    bool blackboxShouldLogGpsHomeFrame(void);
+    bool writeSlowFrameIfNeeded(void);
+    void blackboxAdvanceIterationTimers(void);
     bool testBlackboxConditionUncached(flightLogFieldCondition_e condition);
 }
 
