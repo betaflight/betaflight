@@ -384,7 +384,7 @@ static void logErrorToPacketLog(void)
 static void gpsNewData(uint8_t c);
 static void gpsHandleFrameComplete(void);
 #ifdef USE_GPS_NMEA
-static bool gpsNewFrameNMEA(char c);
+STATIC_UNIT_TESTED bool gpsNewFrameNMEA(char c);
 #endif
 #ifdef USE_GPS_UBLOX
 static bool gpsNewFrameUBLOX(uint8_t data);
@@ -406,6 +406,15 @@ static void gpsSetBaudRate(uint32_t baudRate)
     if (serialGetBaudRate(gpsPort) != baudRate) {
         serialSetBaudRate(gpsPort, baudRate);
     }
+}
+
+uint8_t gnssGetMinSats(void)
+{
+#ifdef USE_GPS_RESCUE
+    return gpsRescueConfig()->minSats;
+#else
+    return GPS_MIN_SAT_COUNT;
+#endif
 }
 
 void gpsInit(void)
@@ -1320,7 +1329,7 @@ static void gpsConfigureHardware(void)
 static void updateGpsIndicator(timeUs_t currentTimeUs)
 {
     static uint32_t GPSLEDTime;
-    if (cmp32(currentTimeUs, GPSLEDTime) >= 0 && STATE(GPS_FIX) && (gpsSol.numSat >= gpsRescueConfig()->minSats)) {
+    if (cmp32(currentTimeUs, GPSLEDTime) >= 0 && STATE(GPS_FIX) && (gpsSol.numSat >= gnssGetMinSats())) {
         GPSLEDTime = currentTimeUs + 150000;
         LED1_TOGGLE;
     }
@@ -1653,7 +1662,7 @@ void gpsUpdate(timeUs_t currentTimeUs)
         }
         // while disarmed, beep when requirements for a home fix are met
         // ?? should we also beep if home fix requirements first appear after arming?
-        if (!hasBeeped && STATE(GPS_FIX) && gpsSol.numSat >= gpsRescueConfig()->minSats) {
+        if (!hasBeeped && STATE(GPS_FIX) && gpsSol.numSat >= gnssGetMinSats()) {
             beeper(BEEPER_READY_BEEP);
             hasBeeped = true;
         }
@@ -1829,9 +1838,18 @@ static uint32_t grab_fields(char *src, uint8_t mult)
     return isneg ? -tmp : tmp;    // handle negative altitudes
 }
 
+typedef enum {
+    NMEA_FIX_MODE_UNKNOWN = 0,
+    NMEA_FIX_MODE_NONE = 1,
+    NMEA_FIX_MODE_2D = 2,
+    NMEA_FIX_MODE_3D = 3,
+} nmeaFixMode_e;
+
 typedef struct gpsDataNmea_s {
     int32_t latitude;
     int32_t longitude;
+    uint8_t fixQuality;
+    uint8_t fixMode;
     uint8_t numSat;
     int32_t altitudeCm;
     uint16_t speed;
@@ -1842,6 +1860,11 @@ typedef struct gpsDataNmea_s {
     uint32_t time;
     uint32_t date;
 } gpsDataNmea_t;
+
+#define NMEA_FIX_MODE_TIMEOUT_MS 2000
+
+STATIC_UNIT_TESTED uint8_t nmeaFixMode = NMEA_FIX_MODE_UNKNOWN;
+static timeMs_t nmeaFixModeTimeMs;
 
 static void parseFieldNmea(gpsDataNmea_t *data, char *str, uint8_t gpsFrame, uint8_t idx)
 {
@@ -1868,7 +1891,7 @@ static void parseFieldNmea(gpsDataNmea_t *data, char *str, uint8_t gpsFrame, uin
             if (str[0] == 'W') data->longitude *= -1;
             break;
         case 6:
-            gpsSetFixState(str[0] > '0');
+            data->fixQuality = grab_fields(str, 0);
             break;
         case 7:
             data->numSat = grab_fields(str, 0);
@@ -1946,6 +1969,9 @@ static void parseFieldNmea(gpsDataNmea_t *data, char *str, uint8_t gpsFrame, uin
 
     case FRAME_GSA:
         switch (idx) {
+        case 2:
+            data->fixMode = grab_fields(str, 0);
+            break;
         case 15:
             data->pdop = grab_fields(str, 2);  // pDOP * 100
             break;
@@ -1970,6 +1996,11 @@ static bool writeGpsSolutionNmea(gpsSolutionData_t *sol, const gpsDataNmea_t *da
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_NMEA_GGA;
 #endif
+        if (cmpTimeMs(millis(), nmeaFixModeTimeMs) > NMEA_FIX_MODE_TIMEOUT_MS) {
+            nmeaFixMode = NMEA_FIX_MODE_UNKNOWN;
+        }
+        // Receivers that do not send GSA only report the GGA quality
+        gpsSetFixState(data->fixQuality > 0 && (nmeaFixMode == NMEA_FIX_MODE_UNKNOWN || nmeaFixMode == NMEA_FIX_MODE_3D));
         if (STATE(GPS_FIX)) {
             sol->llh.lat = data->latitude;
             sol->llh.lon = data->longitude;
@@ -1986,6 +2017,8 @@ static bool writeGpsSolutionNmea(gpsSolutionData_t *sol, const gpsDataNmea_t *da
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_NMEA_GSA;
 #endif
+        nmeaFixMode = data->fixMode;
+        nmeaFixModeTimeMs = millis();
         sol->dop.pdop = data->pdop;
         sol->dop.hdop = data->hdop;
         sol->dop.vdop = data->vdop;
@@ -2018,7 +2051,7 @@ static bool writeGpsSolutionNmea(gpsSolutionData_t *sol, const gpsDataNmea_t *da
     }
 }
 
-static bool gpsNewFrameNMEA(char c)
+STATIC_UNIT_TESTED bool gpsNewFrameNMEA(char c)
 {
     static gpsDataNmea_t gps_msg;
     static char string[16];
@@ -2986,7 +3019,7 @@ void GPS_reset_home_position(void)
 // runs, if GPS is defined, on arming via tryArm() in core.c, and on gyro cal via processRcStickPositions() in rc_controls.c
 {
     if (!STATE(GPS_FIX_HOME) || !gpsConfig()->gps_set_home_point_once) {
-        if (STATE(GPS_FIX) && gpsSol.numSat >= gpsRescueConfig()->minSats) {
+        if (STATE(GPS_FIX) && gpsSol.numSat >= gnssGetMinSats()) {
             // those checks are always true for tryArm, but may not be true for gyro cal
             GPS_home_llh = gpsSol.llh;
             GPS_calc_longitude_scaling(gpsSol.llh.lat);
