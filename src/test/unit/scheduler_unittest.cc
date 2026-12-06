@@ -46,8 +46,8 @@ const int TEST_UPDATE_OSD_TIME = 30;
 #define TASK_PERIOD_HZ(hz) (1000000 / (hz))
 
 extern "C" {
-    extern task_t * unittest_scheduler_selectedTask;
-    extern uint8_t unittest_scheduler_selectedTaskDynPrio;
+    extern task_t *currentTask;
+    extern uint32_t lastTargetCycles;
     timeDelta_t unittest_scheduler_taskRequiredTimeUs;
     bool taskGyroRan = false;
     bool taskFilterRan = false;
@@ -115,6 +115,16 @@ extern "C" {
     {
         return &tasks[taskId];
     }
+}
+
+static task_t *selectedTask;
+
+static void runScheduler(void)
+{
+    lastTargetCycles = clockMicrosToCycles(tasks[TASK_GYRO].lastExecutedAtUs);
+    currentTask = NULL;
+    scheduler();
+    selectedTask = (currentTask && currentTask->attribute->staticPriority != TASK_PRIORITY_REALTIME) ? currentTask : NULL;
 }
 
 TEST(SchedulerUnittest, SetupTasks)
@@ -306,8 +316,8 @@ TEST(SchedulerUnittest, TestScheduleEmptyQueue)
     queueClear();
     simulatedTime = 4000;
     // run the with an empty queue
-    scheduler();
-    EXPECT_EQ(NULL, unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(NULL, selectedTask);
 }
 
 TEST(SchedulerUnittest, TestSingleTask)
@@ -322,9 +332,9 @@ TEST(SchedulerUnittest, TestSingleTask)
     tasks[TASK_ACCEL].lastStatsAtUs = 1000;
     simulatedTime = 2050;
     // run the scheduler and check the task has executed
-    scheduler();
-    EXPECT_NE(unittest_scheduler_selectedTask, static_cast<task_t*>(0));
-    EXPECT_EQ(unittest_scheduler_selectedTask, &tasks[TASK_ACCEL]);
+    runScheduler();
+    EXPECT_NE(selectedTask, static_cast<task_t*>(0));
+    EXPECT_EQ(selectedTask, &tasks[TASK_ACCEL]);
     EXPECT_EQ(1050, tasks[TASK_ACCEL].taskLatestDeltaTimeUs);
     EXPECT_EQ(2050, tasks[TASK_ACCEL].lastExecutedAtUs);
     EXPECT_EQ(TEST_UPDATE_ACCEL_TIME, tasks[TASK_ACCEL].totalExecutionTimeUs);
@@ -348,9 +358,9 @@ TEST(SchedulerUnittest, TestTwoTasks)
     tasks[TASK_ATTITUDE].lastExecutedAtUs = tasks[TASK_ACCEL].lastExecutedAtUs - TEST_UPDATE_ATTITUDE_TIME;
     EXPECT_EQ(0, tasks[TASK_ATTITUDE].taskAgePeriods);
     // run the scheduler
-    scheduler();
+    runScheduler();
     // no tasks should have run, since neither task's desired time has elapsed
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     // NOTE:
     // TASK_ACCEL    desiredPeriodUs is 1000 microseconds
@@ -358,32 +368,32 @@ TEST(SchedulerUnittest, TestTwoTasks)
     // 500 microseconds later
     simulatedTime += 500;
     // no tasks should run, since neither task's desired time has elapsed
-    scheduler();
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     // 500 microseconds later, TASK_ACCEL desiredPeriodUs has elapsed
     simulatedTime += 500;
     // TASK_ACCEL should now run
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(5000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
-    scheduler();
+    runScheduler();
     // TASK_ACCEL should run again
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
 
-    scheduler();
+    runScheduler();
     // No task should have run
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     simulatedTime = startTime + 10500; // TASK_ACCEL and TASK_ATTITUDE desiredPeriodUss have elapsed
     // of the two TASK_ACCEL should run first
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     // and finally TASK_ATTITUDE should now run
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ATTITUDE], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ATTITUDE], selectedTask);
 }
 
 TEST(SchedulerUnittest, TestPriorityBump)
@@ -406,9 +416,9 @@ TEST(SchedulerUnittest, TestPriorityBump)
     tasks[TASK_DISPATCH].anticipatedExecutionTime = TEST_DISPATCH_TIME << TASK_EXEC_TIME_SHIFT;
 
     // run the scheduler
-    scheduler();
+    runScheduler();
     // no tasks should have run, since neither task's desired time has elapsed
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     // NOTE:
     // TASK_ACCEL    desiredPeriodUs is 1000 microseconds
@@ -416,54 +426,54 @@ TEST(SchedulerUnittest, TestPriorityBump)
     // 500 microseconds later
     simulatedTime += 500;
     // no tasks should run, since neither task's desired time has elapsed
-    scheduler();
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     // 500 microseconds later, 1000 desiredPeriodUs has elapsed
     simulatedTime += 500;
     // TASK_ACCEL should now run as there is not enough time to run the higher priority TASK_DISPATCH
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(5000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
     // TASK_ACCEL should now run as there is not enough time to run the higher priority TASK_DISPATCH
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(6000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
     // TASK_ACCEL should now run as there is not enough time to run the higher priority TASK_DISPATCH
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(7000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
     // TASK_ACCEL should now run as there is not enough time to run the higher priority TASK_DISPATCH
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(8000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
     // TASK_ACCEL should now run as there is not enough time to run the higher priority TASK_DISPATCH
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(9000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 
     // TASK_DISPATCH has aged whilst not being run
     EXPECT_EQ(5, tasks[TASK_DISPATCH].taskAgePeriods);
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
     // TASK_TASK_DISPATCH should now run as the scheduler is on its eighth loop. Note that this is affected by prior test count.
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_DISPATCH], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_DISPATCH], selectedTask);
     EXPECT_EQ(10000 + TEST_DISPATCH_TIME, simulatedTime);
     // TASK_DISPATCH still hasn't been executed
     EXPECT_EQ(6, tasks[TASK_DISPATCH].taskAgePeriods);
 
     simulatedTime += 1000 - TEST_DISPATCH_TIME;
     // TASK_ACCEL should now run again as there is not enough time to run the higher priority TASK_DISPATCH
-    scheduler();
-    EXPECT_EQ(&tasks[TASK_ACCEL], unittest_scheduler_selectedTask);
+    runScheduler();
+    EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(11000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
 }
 
@@ -489,9 +499,9 @@ TEST(SchedulerUnittest, TestGyroTask)
     resetGyroTaskTestFlags();
 
     // run the scheduler
-    scheduler();
+    runScheduler();
     // no tasks should have run
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
     // also the gyro, filter and PID task indicators should be false
     EXPECT_FALSE(taskGyroRan);
     EXPECT_FALSE(taskFilterRan);
@@ -506,14 +516,14 @@ TEST(SchedulerUnittest, TestGyroTask)
     resetGyroTaskTestFlags();
 
     // run the scheduler
-    scheduler();
+    runScheduler();
 
     // the gyro task indicator should be true and the TASK_FILTER and TASK_PID indicators should be false
     EXPECT_TRUE(taskGyroRan);
     EXPECT_FALSE(taskFilterRan);
     EXPECT_FALSE(taskPidRan);
     // expect that no other tasks other than TASK_GYRO should have run
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     /* Test the gyro task running and triggering the filtering task */
     // set the TASK_GYRO last executed time to be one period earlier
@@ -525,13 +535,13 @@ TEST(SchedulerUnittest, TestGyroTask)
     taskFilterReady = true;
 
     // run the scheduler
-    scheduler();
+    runScheduler();
     // the gyro and filter task indicators should be true and TASK_PID indicator should be false
     EXPECT_TRUE(taskGyroRan);
     EXPECT_TRUE(taskFilterRan);
     EXPECT_FALSE(taskPidRan);
     // expect that no other tasks other tasks should have run
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 
     /* Test the gyro task running and triggering the PID task */
     // set the TASK_GYRO last executed time to be one period earlier
@@ -543,12 +553,12 @@ TEST(SchedulerUnittest, TestGyroTask)
     taskPidReady = true;
 
     // run the scheduler
-    scheduler();
+    runScheduler();
     // the gyro and PID task indicators should be true and TASK_FILTER indicator should be false
     EXPECT_TRUE(taskGyroRan);
     EXPECT_FALSE(taskFilterRan);
     EXPECT_TRUE(taskPidRan);
     // expect that no other tasks other tasks should have run
-    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<task_t*>(0), selectedTask);
 }
 

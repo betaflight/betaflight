@@ -1,4 +1,5 @@
 checks: check-target-independence \
+	check-hosted-independence \
 	check-fastdata-usage-correctness \
 	check-platform-included \
 	check-stale-submodule-paths
@@ -12,6 +13,19 @@ check-target-independence:
 			exit 1; \
 		fi; \
 	done
+
+check-hosted-independence:
+	$(V1) FOUND=$$(find src/main -type f ! -path src/main/build/build_config.h -exec awk ' \
+		FNR == 1 { buf = "" } \
+		{ if (buf == "") start = FNR; line = $$0; cont = sub(/\\$$/, "", line); buf = buf line } \
+		cont { next } \
+		buf ~ /^[[:space:]]*#[[:space:]]*(if|ifdef|ifndef|elif)[^[:alnum:]_](.*[^[:alnum:]_])?(UNIT_TEST|ENABLE_SIMULATOR|SIMULATOR_BUILD|SITL)([^[:alnum:]_]|$$)/ { print FILENAME ":" start ": " buf } \
+		{ buf = "" }' {} +); \
+	if [ "$${FOUND}" != "" ]; then \
+		echo "Unit test or simulator conditionals found in src/main, use a capability flag set by the platform instead:"; \
+		echo "$${FOUND}"; \
+		exit 1; \
+	fi
 
 check-fastdata-usage-correctness:
 	$(V1) NON_TRIVIALLY_INITIALIZED=$$(grep -Ern "\W?FAST_DATA_ZERO_INIT\W.*=.*" src/main/ | grep -Ev "=\s*(false|NULL|0(\.0*f?)?)\s*[,;]"); \

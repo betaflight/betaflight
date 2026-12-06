@@ -92,7 +92,7 @@ arming_prevention_unittest_DEFINES := \
             USE_GPS_RESCUE=
 
 atomic_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(TEST_DIR)/atomic_unittest_c.c
 
 beeper_unittest_SRC := \
@@ -243,7 +243,7 @@ bus_i2c_busdev_unittest_DEFINES := \
 		I2CDEV_COUNT=3
 
 bus_spi_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/drivers/bus_spi.c \
 		$(USER_DIR)/drivers/accgyro/accgyro_mpu.c
 
@@ -471,7 +471,7 @@ maths_unittest_SRC := \
 
 
 motor_output_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/drivers/dshot.c
 
 motor_output_unittest_DEFINES := \
@@ -662,7 +662,9 @@ scheduler_unittest_SRC := \
 		$(TEST_DIR)/scheduler_stubs.c
 
 scheduler_unittest_DEFINES := \
-		USE_OSD=
+		USE_OSD= \
+		SCHEDULER_GYRO_SPIN_WAIT=0 \
+		TASK_QUEUE_RESERVE=1
 
 serial_feature_map_unittest_SRC := \
 		$(USER_DIR)/io/serial_feature_map.c
@@ -766,7 +768,7 @@ telemetry_crsf_unittest_DEFINES := \
 
 telemetry_crsf_msp_unittest_SRC := \
 		$(USER_DIR)/rx/crsf.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/common/printf.c \
@@ -1223,7 +1225,7 @@ rx_spi_expresslrs_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
 		$(USER_DIR)/rx/expresslrs.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 
 rx_spi_expresslrs_unittest_DEFINES := \
 		USE_RX_SPI= \
@@ -1235,7 +1237,7 @@ rx_spi_expresslrs_v4_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
 		$(USER_DIR)/rx/expresslrs.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 
 rx_spi_expresslrs_v4_unittest_DEFINES := \
 		USE_RX_SPI= \
@@ -1254,7 +1256,7 @@ rx_spi_expresslrs_telemetry_unittest_SRC := \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/rx/expresslrs_telemetry.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/telemetry/msp_shared.c \
 
 rx_spi_expresslrs_telemetry_unittest_DEFINES := \
@@ -1331,6 +1333,7 @@ COMMON_FLAGS = \
 	-Wall -Wextra  \
 	$(OPTIMIZE) \
 	-DUNIT_TEST \
+	-DHOSTED_BUILD \
 	-isystem $(GTEST_DIR)/inc \
 	-MMD -MP \
 	-pipe

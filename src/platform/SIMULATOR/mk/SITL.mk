@@ -5,6 +5,8 @@ PLATFORM_SDK := none
 # Default output is an exe file
 DEFAULT_OUTPUT := exe
 
+TARGET_FLAGS += -DHOSTED_BUILD
+
 INCLUDE_DIRS := \
         $(INCLUDE_DIRS) \
         $(TARGET_PLATFORM_DIR) \
