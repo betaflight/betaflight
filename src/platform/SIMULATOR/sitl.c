@@ -202,12 +202,13 @@ static void gpxTrackClose(void)
     }
 }
 
-int sitlPortOffset = 0; // 10 * --instance, also used by serial_tcp.c
+int sitlPortOffset = 0; // INSTANCE_PORT_STRIDE * --instance, also used by serial_tcp.c
 #define PORT_PWM_RAW    (9001 + sitlPortOffset)    // Out
 #define PORT_PWM        (9002 + sitlPortOffset)    // Out
 #define PORT_STATE      (9003 + sitlPortOffset)    // In
 #define PORT_RC         (9004 + sitlPortOffset)    // In
-#define INSTANCE_MAX    99                         // Ports shift by 10 per instance, wider than either block (8 TCP, 4 UDP)
+#define INSTANCE_PORT_STRIDE 10    // per-instance port shift, wider than either block (8 TCP, 4 UDP)
+#define INSTANCE_MAX         99
 
 int targetParseArgs(int argc, char * argv[])
 {
@@ -220,7 +221,7 @@ int targetParseArgs(int argc, char * argv[])
 #ifdef CONFIG_IN_FILE
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
-            printf("  --instance <n>     Add 10 * n to all UDP and TCP ports, to run multiple instances\n");
+            printf("  --instance <n>     Add %d * n to all UDP and TCP ports, to run multiple instances\n", INSTANCE_PORT_STRIDE);
             printf("  --gpx              Write GPS track to sitl_track.gpx\n");
             printf("  --help, -h         Show this help message\n");
             exit(0);
@@ -240,7 +241,7 @@ int targetParseArgs(int argc, char * argv[])
                 fprintf(stderr, "[SITL] Invalid instance: %s (must be 0 to %d)\n", arg, INSTANCE_MAX);
                 exit(1);
             }
-            sitlPortOffset = 10 * instance;
+            sitlPortOffset = INSTANCE_PORT_STRIDE * instance;
         } else if (strcmp(argv[i], "--gpx") == 0) {
             gpxEnabled = true;
         } else {

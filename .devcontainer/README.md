@@ -380,4 +380,4 @@ Then connect the Betaflight App to `ws://127.0.0.1:6761`.
 | 6761 | TCP | WebSocket proxy for Betaflight App |
 
 To run several SITL instances, start each one from its own directory (SITL saves its settings to `eeprom.bin` in the working directory) with `--instance <n>`, e.g. 0, 1, 2.
-Instance n adds 10 * n to the SITL's UDP ports 9001-9004 and TCP ports 5761-5768 (UART1-8); set the same `<instance>` in the BetaflightPlugin of each Gazebo drone.
+Instance n adds INSTANCE_PORT_STRIDE * n to the SITL's UDP ports 9001-9004 and TCP ports 5761-5768 (UART1-8); set the same `<instance>` in the BetaflightPlugin of each Gazebo drone.
