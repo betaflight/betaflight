@@ -698,6 +698,53 @@ TEST(CLIUnittest, TestCliAdjrangeRejectsNegativeIndex)
     memset(adjustmentRangesMutable(29), 0, sizeof(adjustmentRange_t));
     EXPECT_FALSE(cliMode);
 }
+
+// mmix stored any value fastA2F produced, including infinity and 1e30, which
+// would feed the mixer and made printing the mix undefined behaviour (ftoa
+// converts value * 1000 to int32_t). Weights must be finite and within +/-10,
+// and a rejected command must leave the motor's mix unchanged.
+TEST(CLIUnittest, TestCliMmixRejectsOutOfRangeWeights)
+{
+    char buf[64];
+    cliExecuteCommand("mmix 0 1.0 -1.0 1.0 -1.0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle);
+
+    const char *const bad[] = {
+        "mmix 0 1e30 0 0 0",
+        "mmix 0 0 -10.5 0 0",
+        "mmix 0 0 0 0 55555555555555555555555555555555555555555555555555.0",
+    };
+    for (const char *cmd : bad) {
+        cliOutputReset();
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "WEIGHT NOT BETWEEN")) << cmd;
+        EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->roll) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->yaw) << cmd;
+    }
+
+    cliExecuteCommand("mmix 0 10 -10 0.5 0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(10.0f, customMotorMixer(0)->throttle);
+    EXPECT_FLOAT_EQ(-10.0f, customMotorMixer(0)->roll);
+}
+// processCharacter() strips a comment by terminating the line in place, so the
+// comment text stays in the buffer after the NUL. checkCommand() stepped one past
+// that NUL for a command with no arguments and handed the comment to the command
+// as its arguments: 'rxfail #0 h' set channel 0 to hold, 'defaults #nosave' read
+// "nosave". A comment must never act as an argument.
+TEST(CLIUnittest, TestCliCommentIsNotParsedAsArguments)
+{
+    char buf[64];
+    rxFailsafeChannelConfigsMutable(0)->mode = RX_FAILSAFE_MODE_AUTO;
+
+    cliExecuteCommand("rxfail #0 h", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+
+    // The comment's text reached the mode parser, where strchr() matched the
+    // terminator and indexed past the mode table.
+    cliExecuteCommand("rxfail #0    ", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+}
 #endif
 
 // Verifies cliSetSettingByName sets an array value and round-trips via get.

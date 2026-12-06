@@ -1264,6 +1264,23 @@ TEST_F(MavlinkTelemetryTest, ReturnToLaunchNeedsArmed)
     EXPECT_EQ(overrideMask, 1u << BOXGPSRESCUE);
 }
 
+TEST_F(MavlinkTelemetryTest, ReturnToLaunchFromTheGcsRequestsFailsafeRecovery)
+{
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_NAV_RETURN_TO_LAUNCH), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(recoveryRequests, 0);
+
+    mavlink_message_t msg;
+    gcsHeartbeat(&msg, GCS_SYS, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    EXPECT_EQ(ackResultFor(MAV_CMD_NAV_RETURN_TO_LAUNCH), MAV_RESULT_ACCEPTED);
+#if ENABLE_REMOTE_ARM
+    EXPECT_EQ(recoveryRequests, 1);
+#else
+    EXPECT_EQ(recoveryRequests, 0);
+#endif
+}
+
 TEST_F(MavlinkTelemetryTest, SetHomeCurrentNeedsFix)
 {
     EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_HOME, 1), MAV_RESULT_TEMPORARILY_REJECTED);
