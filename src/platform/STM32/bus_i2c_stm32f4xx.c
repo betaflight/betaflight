@@ -317,6 +317,7 @@ static void i2c_er_handler(i2cDevice_e device)
         }
     }
     I2Cx->SR1 &= ~(I2C_SR1_BERR | I2C_SR1_ARLO | I2C_SR1_AF | I2C_SR1_OVR);     // reset all the error bits to clear the interrupt
+    memset(&i2c_ev_state[device], 0, sizeof(i2c_ev_state[device]));             // the aborted job must not leave subaddress_sent set for the next one
     state->busy = 0;
 }
 
@@ -414,16 +415,19 @@ void i2c_ev_handler(i2cDevice_e device)
             ev_state->index++;                                                    // to show job is complete
     }
     else if (SReg_1 & I2C_SR1_TXE) {                                  // Byte transmitted EV8 / EV8_1
-        if (ev_state->index != -1) {                                              // we dont have a subaddress to send
+        if (ev_state->index != -1 && state->reading) {                            // a read sends only the register address: a TXE here is stale
+            I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                    // mask TXE and wait for BTF to restart
+        }
+        else if (ev_state->index != -1) {                                         // we dont have a subaddress to send
             I2Cx->DR = state->write_p[ev_state->index++];
             if (state->bytes == ev_state->index)                                         // we have sent all the data
                 I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                // disable TXE to allow the buffer to flush
         }
         else {
             ev_state->index++;
-            I2Cx->DR = state->reg;                                             // send the subaddress
             if (state->reading || !(state->bytes))                                      // if receiving or sending 0 bytes, flush now
-                I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                // disable TXE to allow the buffer to flush
+                I2C_ITConfig(I2Cx, I2C_IT_BUF, DISABLE);                // before DR, so TXE cannot re-enter for this byte
+            I2Cx->DR = state->reg;                                             // send the subaddress
         }
     }
     if (ev_state->index == state->bytes + 1) {                                           // we have completed the current job
