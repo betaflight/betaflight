@@ -96,9 +96,9 @@
 
 //#define HOTT_DEBUG
 
-#define HOTT_MESSAGE_PREPARATION_FREQUENCY_5_HZ ((1000 * 1000) / 5)
+#define HOTT_MESSAGE_PREPARATION_FREQUENCY_10_HZ ((1000 * 1000) / 10)
 #define HOTT_RX_SCHEDULE 4000
-#define HOTT_TX_DELAY_US 3000
+#define HOTT_TX_DELAY_US 1000
 #define MILLISECONDS_IN_A_SECOND 1000
 
 static uint32_t rxSchedule = HOTT_RX_SCHEDULE;
@@ -212,8 +212,21 @@ void hottPrepareGPSResponse(HOTT_GPS_MSG_t *hottGPSMessage)
 {
     hottGPSMessage->gps_satelites = gpsSol.numSat;
 
+    // Report climb rate regardless of GPS fix
+    const int32_t climbrate = getEstimatedVario();
+    const uint16_t encoded_climbrate = (uint16_t)(30000 + climbrate);
+    hottGPSMessage->climbrate_L = (uint8_t)(encoded_climbrate & 0x00FFU);
+    hottGPSMessage->climbrate_H = (uint8_t)(encoded_climbrate >> 8);
+    uint16_t encoded_climbrate3s = (uint16_t)(3 * climbrate / 100 + HOTT_EAM_OFFSET_M3S);
+    if (climbrate > 4500)
+        encoded_climbrate3s = 255;
+    else if (climbrate < -4000)
+        encoded_climbrate3s = 0;
+    hottGPSMessage->climbrate3s = (uint8_t)(encoded_climbrate3s);
     if (!STATE(GPS_FIX)) {
         hottGPSMessage->gps_fix_char = GPS_FIX_CHAR_NONE;
+        hottGPSMessage->home_direction = 0;
+        hottGPSMessage->flight_direction = 0;
         return;
     }
 
@@ -306,17 +319,11 @@ static inline void hottEAMUpdateAltitude(HOTT_EAM_MSG_t *hottEAMMessage)
 static inline void hottEAMUpdateClimbrate(HOTT_EAM_MSG_t *hottEAMMessage)
 {
     const int32_t vario = getEstimatedVario();
-	const uint16_t encoded_climbrate = (uint16_t)(30000 + vario);
-    hottEAMMessage->climbrate_L = (uint8_t)(encoded_climbrate & 0x00FFU);
-    hottEAMMessage->climbrate_H = (uint8_t)(encoded_climbrate >> 8);
-    uint16_t encoded_climbrate3s = (uint16_t)(3 * vario / 100 + HOTT_EAM_OFFSET_M3S);
-    if (vario > 4500)  {
-        encoded_climbrate3s = 255;
-        }
-    else if (vario < -4000)  {
-        encoded_climbrate3s = 0;
-    }
-    hottEAMMessage->climbrate3s = (uint8_t)(encoded_climbrate3s);
+    const uint16_t encodedClimbrate = (uint16_t)(30000 + vario);
+    hottEAMMessage->climbrate_L = (uint8_t)(encodedClimbrate & 0x00FFU);
+    hottEAMMessage->climbrate_H = (uint8_t)(encodedClimbrate >> 8);
+    // The unit is m/3s. The value 120 is 0 m/3s.
+    hottEAMMessage->climbrate3s = (uint8_t)constrain(3 * vario / 100 + HOTT_EAM_OFFSET_M3S, 0, UINT8_MAX);
 }
 #endif
 
@@ -660,7 +667,7 @@ static void hottSendTelemetryData(void)
 
 static inline bool shouldPrepareHoTTMessages(uint32_t currentMicros)
 {
-    return currentMicros - lastMessagesPreparedAt >= HOTT_MESSAGE_PREPARATION_FREQUENCY_5_HZ;
+    return currentMicros - lastMessagesPreparedAt >= HOTT_MESSAGE_PREPARATION_FREQUENCY_10_HZ;
 }
 
 static inline bool shouldCheckForHoTTRequest(void)
@@ -694,7 +701,7 @@ void handleHoTTTelemetry(timeUs_t currentTimeUs)
         return;
     }
 
-    if (shouldPrepareHoTTMessages(currentTimeUs)) {
+    if (!hottIsSending && shouldPrepareHoTTMessages(currentTimeUs)) {
         hottPrepareMessages();
         lastMessagesPreparedAt = currentTimeUs;
     }
