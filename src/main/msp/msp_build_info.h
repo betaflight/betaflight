@@ -23,8 +23,8 @@
  * WARNING: This is an auto-generated file, please do not edit directly!
  *
  * Generator    : `src/utils/make-build-info.py`
- * Source       : https://build.betaflight.com/api/options/2026.12
- * Input hash   : ec29b3428a61184bf200bff590fc476f
+ * Source       : https://build.betaflight.com/api/options/2027.6
+ * Input hash   : 1cc556042f4ed554d70cb565f0595f27
  */
 
 #pragma once
@@ -69,6 +69,7 @@
 #define BUILD_OPTION_LED_STRIP                  16413
 #define BUILD_OPTION_LED_STRIP_64               16414
 #define BUILD_OPTION_MAG                        16415
+#define BUILD_OPTION_MAVLINK_GCS_CONTROL        16432
 #define BUILD_OPTION_OPTICALFLOW                16428
 #define BUILD_OPTION_OSD_SD                     16416
 #define BUILD_OPTION_OSD_HD                     16417

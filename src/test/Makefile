@@ -46,6 +46,8 @@ althold_unittest_SRC := \
 
 althold_unittest_DEFINES := \
 		USE_ALTITUDE_HOLD= \
+		USE_POSITION_HOLD= \
+		ENABLE_FLIGHT_PLAN=1
 
 autopilot_wing_unittest_SRC := \
 		$(USER_DIR)/flight/autopilot_wing.c \
@@ -233,6 +235,13 @@ accgyro_spi_lsm6dsv16x_unittest_DEFINES = \
 #		$(USER_DIR)/sensors/battery.c \
 #		$(USER_DIR)/common/maths.c
 
+bus_i2c_busdev_unittest_SRC := \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c
+
+bus_i2c_busdev_unittest_DEFINES := \
+		USE_I2C= \
+		I2CDEV_COUNT=3
+
 bus_spi_unittest_SRC := \
 		$(USER_DIR)/build/atomic.c \
 		$(USER_DIR)/drivers/bus_spi.c \
@@ -273,6 +282,7 @@ blackbox_encoding_unittest_SRC :=  \
 
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
+		$(USER_DIR)/cli/settings_value.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/streambuf.c \
@@ -307,6 +317,9 @@ common_filter_unittest_SRC := \
 debug_annotations_unittest_SRC := \
 		$(USER_DIR)/build/debug.c
 
+dshot_bitbang_frame_unittest_SRC := \
+		$(USER_DIR)/common/time.c
+
 dyn_notch_filter_unittest_SRC := \
         $(USER_DIR)/flight/dyn_notch_filter.c \
         $(USER_DIR)/common/filter.c \
@@ -325,11 +338,15 @@ flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/fc/rc_modes.c \
 		$(USER_DIR)/fc/runtime_config.c \
 		$(USER_DIR)/flight/failsafe.c \
-		$(USER_DIR)/pg/autopilot.c
+		$(USER_DIR)/pg/autopilot.c \
+		$(USER_DIR)/pg/mavlink_gcs.c
 
 flight_failsafe_unittest_DEFINES := \
+		USE_ALTITUDE_HOLD= \
 		USE_GPS_RESCUE= \
-		ENABLE_FLIGHT_PLAN=1
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_FLIGHT_PLAN=1 \
+		ENABLE_MAVLINK_GCS_FAILSAFE=1
 
 flight_failsafe_wing_unittest_SRC := \
 		$(USER_DIR)/common/bitarray.c \
@@ -397,6 +414,20 @@ flight_mixer_wing_unittest_DEFINES := \
 gps_conversion_unittest_SRC := \
 		$(USER_DIR)/common/gps_conversion.c
 
+gps_nmea_unittest_SRC := \
+		$(USER_DIR)/io/gps.c \
+		$(USER_DIR)/common/gps_conversion.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/gps.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+gps_nmea_unittest_DEFINES := \
+		USE_GPS= \
+		USE_GPS_NMEA=
+
 
 dronecan_gnss_unittest_SRC := \
 		$(TEST_DIR)/dronecan_gnss_libcanard.c
@@ -463,6 +494,11 @@ msp_serial_unittest_DEFINES := \
 		USE_MSP_DISPLAYPORT= \
 		USE_RANGEFINDER_MT= \
 		USE_OPTICALFLOW_MT=
+
+msp_serial_no_bootloader_unittest_SRC := $(msp_serial_unittest_SRC)
+msp_serial_no_bootloader_unittest_DEFINES := \
+		$(msp_serial_unittest_DEFINES) \
+		PLATFORM_SUPPORTS_SOFTWARE_BOOTLOADER=0
 
 msp_reboot_unittest_SRC := \
 		$(USER_DIR)/fc/runtime_config.c \
@@ -535,7 +571,12 @@ rc_unittest_SRC := \
 		$(USER_DIR)/pg/pg.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/filter.c \
 		$(USER_DIR)/common/maths.c
+
+rc_unittest_DEFINES := \
+		USE_FEEDFORWARD \
+		USE_RC_SMOOTHING_FILTER
 
 rc_controls_unittest_SRC := \
 		$(USER_DIR)/fc/rc_controls.c \
@@ -561,6 +602,21 @@ rx_crsf_unittest_SRC := \
 rx_ibus_unittest_SRC := \
 		$(USER_DIR)/rx/ibus.c
 
+
+rx_mavlink_unittest_SRC := \
+		$(USER_DIR)/rx/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+rx_mavlink_unittest_DEFINES := \
+		USE_SERIALRX_MAVLINK= \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_REMOTE_ARM=1 \
+		ENABLE_FLIGHT_PLAN=1 \
+		ENABLE_MAVLINK_GCS_FAILSAFE=1 \
+		USE_RX_LINK_QUALITY_INFO= \
+		USE_RX_RSSI_DBM= \
+		USE_RX_RSNR=
 
 rx_msp_override_unittest_SRC := \
 		$(USER_DIR)/rx/msp.c
@@ -666,10 +722,28 @@ sensor_gyro_init_unittest_SRC := $(filter-out $(USER_DIR)/drivers/accgyro/accgyr
 sensor_gyro_init_unittest_DEFINES := \
 		GYRO_COUNT=2
 
+settings_value_unittest_SRC := \
+		$(USER_DIR)/cli/settings_value.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+sitl_attitude_unittest_SRC := \
+		$(TEST_DIR)/sitl_attitude_unittest_c.c
+
+sitl_attitude_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
 sitl_gyro_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
+sitl_rate_unittest_SRC := \
+		$(TEST_DIR)/sitl_rate_unittest_c.c
+
+sitl_rate_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
 telemetry_crsf_unittest_SRC := \
@@ -715,12 +789,101 @@ telemetry_hott_unittest_SRC := \
 		$(USER_DIR)/common/gps_conversion.c
 
 
+telemetry_frsky_hub_unittest_SRC := \
+		$(USER_DIR)/telemetry/frsky_hub.c
+
+telemetry_frsky_hub_unittest_DEFINES := \
+		USE_TELEMETRY= \
+		USE_TELEMETRY_FRSKY_HUB=
+
+
 telemetry_ibus_unittest_SRC := \
 		$(USER_DIR)/telemetry/ibus_shared.c \
 		$(USER_DIR)/telemetry/ibus.c
 
+telemetry_mavlink_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=1 \
+		ENABLE_REMOTE_ARM=0
+
+telemetry_mavlink_param_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_param_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink_param.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/cli/settings_value.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+telemetry_mavlink_param_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=1
+
+telemetry_mavlink_remote_arm_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_remote_arm_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_remote_arm_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
+		ENABLE_REMOTE_ARM=1
+
+telemetry_mavlink_link_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_link_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_link_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		USE_SERIALRX_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
+		ENABLE_REMOTE_ARM=0
+
+telemetry_mavlink_guided_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_guided_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_guided_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
+		ENABLE_REMOTE_ARM=1 \
+		ENABLE_FLIGHT_PLAN=1 \
+		USE_POSITION_HOLD=
+
+telemetry_mavlink_mission_unittest_C_FLAGS := -ffast-math
+
 telemetry_mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/pg/autopilot.c
 
@@ -732,8 +895,12 @@ telemetry_mavlink_mission_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=1
 
+telemetry_mavlink_mission_wing_unittest_C_FLAGS := -ffast-math
+
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/pg/autopilot.c
 
@@ -825,10 +992,14 @@ pid_unittest_SRC :=  \
 
 pid_unittest_DEFINES := \
 		USE_ITERM_RELAX= \
+		USE_WING= \
 		USE_RC_SMOOTHING_FILTER= \
 		USE_LAUNCH_CONTROL= \
 		USE_FEEDFORWARD= \
 		USE_ADVANCED_TPA= \
+		USE_GPS_RESCUE= \
+		ENABLE_FLIGHT_PLAN=1 \
+		ENABLE_RESCUE_PLAN=1
 
 position_rescue_geometry_unittest_SRC := \
 		$(USER_DIR)/common/maths.c
@@ -892,7 +1063,8 @@ position_estimator_unittest_DEFINES := \
 		USE_GPS= \
 		USE_BARO= \
 		USE_RANGEFINDER= \
-		USE_OPTICALFLOW=
+		USE_OPTICALFLOW= \
+		USE_POSITION_HOLD=
 
 position_nav_unittest_SRC := \
 		$(USER_DIR)/flight/position_nav.c \
@@ -901,6 +1073,8 @@ position_nav_unittest_SRC := \
 
 position_nav_unittest_DEFINES := \
 		USE_WING=
+
+flight_plan_nav_unittest_C_FLAGS := -ffast-math
 
 flight_plan_nav_unittest_SRC := \
 		$(USER_DIR)/flight/flight_plan_nav.c \
@@ -916,6 +1090,8 @@ flight_plan_nav_unittest_DEFINES := \
 		USE_FLIGHT_PLAN= \
 		USE_ALTITUDE_HOLD= \
 		ENABLE_FLIGHT_PLAN=1
+
+flight_plan_nav_wing_unittest_C_FLAGS := -ffast-math
 
 flight_plan_nav_wing_unittest_SRC := \
 		$(USER_DIR)/flight/flight_plan_nav.c \
@@ -946,6 +1122,23 @@ flight_plan_capture_unittest_DEFINES := \
 		USE_GPS= \
 		USE_FLIGHT_PLAN= \
 		ENABLE_FLIGHT_PLAN=1
+
+gps_rescue_multirotor_unittest_SRC := \
+		$(USER_DIR)/flight/gps_rescue_multirotor.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/vector.c \
+		$(USER_DIR)/pg/autopilot.c \
+		$(USER_DIR)/pg/gps_rescue_multirotor.c \
+		$(USER_DIR)/pg/pg.c
+
+gps_rescue_multirotor_unittest_DEFINES := \
+		USE_GPS= \
+		USE_GPS_RESCUE=
+
+flight_plan_rescue_unittest_C_FLAGS := -ffast-math
 
 flight_plan_rescue_unittest_SRC := \
 		$(USER_DIR)/flight/flight_plan_nav.c \
@@ -980,8 +1173,12 @@ osd_nav_map_unittest_DEFINES := \
 		USE_OSD= \
 		USE_OSD_NAV_MAP=
 
+mavlink_mission_unittest_C_FLAGS := -ffast-math
+
 mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/autopilot.c \
 		$(USER_DIR)/pg/flight_plan.c
 
@@ -994,6 +1191,9 @@ mavlink_mission_unittest_DEFINES := \
 
 rcdevice_unittest_DEFINES := \
 		USE_RCDEVICE=
+
+usb_vcp_tx_drain_unittest_SRC := \
+		$(TEST_DIR)/usb_vcp_tx_drain_test_support.c
 
 vtx_unittest_SRC := \
 		$(USER_DIR)/fc/core.c \
@@ -1079,8 +1279,32 @@ vtx_msp_unittest_DEFINES := \
 		USE_VTX_TABLE= \
 		USE_VTX_MSP=
 
+um32_uart_bidir_unittest_SRC := \
+        $(TEST_DIR)/um32_uart_bidir_test.c \
+        $(USER_DIR)/drivers/serial_impl.c
+
+um32_uart_bidir_unittest_INCLUDE_DIRS := \
+        $(TEST_DIR)/um32_uart_bidir \
+        ../platform/UM32/include
+
+um32_uart_bidir_unittest_DEFINES = \
+        $(if $(findstring nopulldown,$1),USE_SMARTAUDIO_NOPULLDOWN=) \
+        $(if $(findstring no_board_bias,$1),UM32_UART_BIDIR_NO_BOARD_PULLUP=)
+
+um32_adc_unittest_SRC := \
+        $(TEST_DIR)/um32_adc_test.c \
+        $(USER_DIR)/drivers/dma.c \
+        $(USER_DIR)/drivers/resource.c
+
+um32_adc_unittest_INCLUDE_DIRS := \
+        $(TEST_DIR)/um32_adc \
+        ../platform/common/stm32
+
 pwl_unittest_SRC := \
 		$(USER_DIR)/common/pwl.c
+
+uvarint_unittest_SRC := \
+		$(USER_DIR)/common/uvarint.c
 
 # Please tweak the following variable definitions as needed by your
 # project, except GTEST_HEADERS, which you can use in your own targets
@@ -1199,6 +1423,7 @@ TESTS_TARGET_SPECIFIC = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),
 
 TESTS = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),,$(test)))
 TESTS += $(addprefix accgyro_spi_lsm6dsv16x_unittest.,16x 32x 320x)
+TESTS += $(addprefix um32_uart_bidir_unittest.,nopulldown no_board_bias no_board_bias_nopulldown)
 TESTS_ALL = $(TESTS)
 
 # All Google Test headers.  Usually you shouldn't change this
@@ -1293,11 +1518,19 @@ $(OBJECT_DIR)/gtest_main.a : $(OBJECT_DIR)/gtest-all.o $(OBJECT_DIR)/gtest_main.
 # includes in test dir must override includes in user dir, unless the user
 # specifies a list of endorsed directories in ${target}_INCLUDE_DIRS.
 MAVLINK_LIB_DIR := $(ROOT)/lib/modules/mavlink
+CH32_LIB_DIR := $(ROOT)/lib/modules/CH32H41x
 
 # The MAVLink library is a submodule the firmware Makefile hydrates on demand;
 # hydrate it here too so tests built from this directory find its headers.
 $(MAVLINK_LIB_DIR)/.git:
 	git -C $(ROOT) submodule update --init -- lib/modules/mavlink
+
+$(CH32_LIB_DIR)/.git:
+	git -C $(ROOT) submodule update --init --checkout -- lib/modules/CH32H41x
+
+.PHONY: test-ch32
+test-ch32: | $(CH32_LIB_DIR)/.git
+	$(V1) python3 -B ch32h415/regression.py
 
 test_include_dirs  = $1 $(TEST_DIR) $(USER_DIR) $(MAVLINK_LIB_DIR)
 test_cflags	   = $(addprefix -I,$(call test_include_dirs,$1))

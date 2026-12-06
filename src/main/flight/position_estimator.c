@@ -1466,7 +1466,12 @@ bool positionEstimatorIsHeadingRequired(void)
 #endif
 
     // If optical flow is active and spatial tracking is healthy, heading is optional
-    if (sensors(SENSOR_OPTICALFLOW) && positionEstimatorIsValidXY()) {
+#if defined(USE_POSITION_HOLD) && !defined(USE_WING)
+    const bool flowFeedsXY = posHoldConfig()->positionSource != POSHOLD_SOURCE_GPS_ONLY;
+#else
+    const bool flowFeedsXY = true;
+#endif
+    if (flowFeedsXY && sensors(SENSOR_OPTICALFLOW) && positionEstimatorIsValidXY()) {
         return false;
     }
 
