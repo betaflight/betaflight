@@ -1333,6 +1333,7 @@ COMMON_FLAGS = \
 	-Wall -Wextra  \
 	$(OPTIMIZE) \
 	-DUNIT_TEST \
+	-DHOSTED_BUILD \
 	-isystem $(GTEST_DIR)/inc \
 	-MMD -MP \
 	-pipe
