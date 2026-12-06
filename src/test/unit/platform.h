@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #define USE_PARAMETER_GROUPS
+#define USE_IMU_CALC
 
 #define IOCFG_OUT_PP         0
 #define IOCFG_OUT_OD         0

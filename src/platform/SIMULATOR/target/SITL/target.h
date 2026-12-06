@@ -97,6 +97,7 @@
 
 #define USE_GYRO
 #define USE_VIRTUAL_GYRO
+#define VIRTUAL_GYRO_SCALE GYRO_SCALE_2000DPS
 
 #define USE_MAG
 #define USE_VIRTUAL_MAG
@@ -133,6 +134,8 @@
 // SITL is for testing: let a ground station arm and fly it over MAVLink, and
 // test the GCS-loss failsafe. Arming still passes every arming check.
 #define ENABLE_REMOTE_ARM 1
+// a simulator can safely arm with the MSP link up
+#define ENABLE_MSP_ARMING_DISABLE 0
 #define ENABLE_MAVLINK_GCS_FAILSAFE 1
 #define USE_SERIALRX
 #define USE_SERIALRX_MAVLINK
@@ -149,6 +152,9 @@
 #define USE_BLACKBOX_VIRTUAL
 
 #undef USE_STACK_CHECK // I think SITL don't need this
+#undef USE_GYRO_OVERFLOW_CHECK
+#undef USE_YAW_SPIN_RECOVERY
+#undef USE_GYRO_REGISTER_DUMP
 #undef USE_DASHBOARD
 #undef USE_TELEMETRY_LTM
 #undef USE_ADC

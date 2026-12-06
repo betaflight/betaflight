@@ -128,7 +128,10 @@ static int32_t gyroCyclesNow;
 
 static timeMs_t lastFailsafeCheckMs = 0;
 
-// No need for a linked list for the queue, since items are only inserted at startup
+#ifndef SCHEDULER_MEASURE_SYSTEM_LOAD
+#define SCHEDULER_MEASURE_SYSTEM_LOAD 1
+#endif
+
 #ifndef SCHEDULER_GYRO_SPIN_WAIT
 #define SCHEDULER_GYRO_SPIN_WAIT 1
 #endif
@@ -136,6 +139,8 @@ static timeMs_t lastFailsafeCheckMs = 0;
 #ifndef TASK_QUEUE_RESERVE
 #define TASK_QUEUE_RESERVE 0
 #endif
+
+// No need for a linked list for the queue, since items are only inserted at startup
 STATIC_UNIT_TESTED FAST_DATA_ZERO_INIT task_t* taskQueueArray[TASK_COUNT + 1 + TASK_QUEUE_RESERVE]; // extra item for NULL pointer at end of queue
 
 STATIC_UNIT_TESTED void queueClear(void)
@@ -209,16 +214,12 @@ void taskSystemLoad(timeUs_t currentTimeUs)
 
     // Calculate system load
     if (deltaTime) {
-        averageSystemLoadPercent = 100 * taskTotalExecutionTime / deltaTime;
+        averageSystemLoadPercent = SCHEDULER_MEASURE_SYSTEM_LOAD ? 100 * taskTotalExecutionTime / deltaTime : 0;
         taskTotalExecutionTime = 0;
         lastExecutedAtUs = currentTimeUs;
     } else {
         schedulerIgnoreTaskExecTime();
     }
-
-#if ENABLE_SIMULATOR
-    averageSystemLoadPercent = 0;
-#endif
 }
 
 uint32_t getCpuPercentageLate(void)
