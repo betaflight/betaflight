@@ -1055,12 +1055,30 @@ extern struct linker_symbol __fontdata_end;
 #endif
 #endif
 
+#if !defined(ENABLE_TELEMETRY_MAVLINK_PARAM)
+#if defined(USE_TELEMETRY_MAVLINK)
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 1
+#else
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 0
+#endif
+#endif
+
 // Remote arming over MAVLink is opt-in at compile time for safety. The disarm
 // path is always compiled in when commands are enabled; only the arm path is
 // gated. When enabled, arming still routes through tryArm() and honours every
 // arming-disable flag — there is no bypass.
 #if !defined(ENABLE_REMOTE_ARM)
 #define ENABLE_REMOTE_ARM 0
+#endif
+
+// GCS-loss failsafe over MAVLink is opt-in at compile time.
+#if !defined(ENABLE_MAVLINK_GCS_FAILSAFE) || !defined(USE_TELEMETRY_MAVLINK)
+#undef ENABLE_MAVLINK_GCS_FAILSAFE
+#define ENABLE_MAVLINK_GCS_FAILSAFE 0
+#endif
+
+#if defined(USE_MAVLINK_GCS_CONTROL) && !(defined(USE_SERIALRX_MAVLINK) && defined(USE_TELEMETRY_MAVLINK) && ENABLE_FLIGHT_PLAN)
+#error "USE_MAVLINK_GCS_CONTROL needs MAVLink serial RX, MAVLink telemetry and the flight plan, which this target removes"
 #endif
 
 #if !defined(ENABLE_RX_UDP)
