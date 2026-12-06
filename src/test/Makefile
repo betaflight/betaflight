@@ -429,6 +429,14 @@ gps_nmea_unittest_DEFINES := \
 		USE_GPS_NMEA=
 
 
+radar_unittest_SRC := \
+		$(USER_DIR)/io/radar.c \
+		$(USER_DIR)/common/maths.c
+
+radar_unittest_DEFINES := \
+		USE_RADAR=
+
+
 dronecan_gnss_unittest_SRC := \
 		$(TEST_DIR)/dronecan_gnss_libcanard.c
 
