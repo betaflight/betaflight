@@ -88,7 +88,7 @@
 #define EEPROM_SIZE     8192
 
 #ifndef DEFAULT_PID_PROCESS_DENOM
-#define DEFAULT_PID_PROCESS_DENOM       4
+#define DEFAULT_PID_PROCESS_DENOM       2
 #endif
 
 // C5's bus options (I2C / I3C-as-I2C) are slow per-byte at the moment;
