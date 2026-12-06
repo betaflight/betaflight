@@ -64,6 +64,8 @@ extern "C" {
 
 extern "C" {
     void addGPSCoordinates(HOTT_GPS_MSG_t *hottGPSMessage, int32_t latitude, int32_t longitude);
+    void hottEncodeClimbrate(int32_t vario, uint8_t *climbrateL, uint8_t *climbrateH, uint8_t *climbrate3s);
+    extern int16_t testVario;
 }
 // See http://en.wikipedia.org/wiki/Geographic_coordinate_conversion
 
@@ -160,6 +162,108 @@ TEST(TelemetryHottTest, PrepareGPSMessage_Altitude1m)
 }
 */
 
+TEST(TelemetryHottTest, PrepareGPSMessage_Directions)
+{
+    // given
+    HOTT_GPS_MSG_t *hottGPSMessage = getGPSMessageForTest();
+    stateFlags = GPS_FIX;
+    gpsSol.numSat = 10;
+
+    // direction to home and ground course are degrees * 10, HoTT sends 2 degree steps
+    GPS_directionToHome = 3000; // 300 degrees, more than fits a byte in whole degrees
+    gpsSol.groundCourse = 900;  // 90 degrees
+
+    // when
+    hottPrepareGPSResponse(hottGPSMessage);
+
+    // then
+    EXPECT_EQ(hottGPSMessage->home_direction, 150);
+    EXPECT_EQ(hottGPSMessage->flight_direction, 45);
+
+    // given
+    GPS_directionToHome = 3590; // 359 degrees
+    gpsSol.groundCourse = 3599;
+
+    // when
+    hottPrepareGPSResponse(hottGPSMessage);
+
+    // then
+    EXPECT_EQ(hottGPSMessage->home_direction, 179);
+    EXPECT_EQ(hottGPSMessage->flight_direction, 179);
+}
+
+TEST(TelemetryHottTest, PrepareGPSMessage_NoFixClearsDirections)
+{
+    // given a message that was last sent with a fix
+    HOTT_GPS_MSG_t *hottGPSMessage = getGPSMessageForTest();
+    stateFlags = GPS_FIX;
+    gpsSol.numSat = 10;
+    GPS_directionToHome = 3000;
+    gpsSol.groundCourse = 900;
+    hottPrepareGPSResponse(hottGPSMessage);
+
+    // when the fix is lost
+    stateFlags = 0;
+    hottPrepareGPSResponse(hottGPSMessage);
+
+    // then
+    EXPECT_EQ(hottGPSMessage->gps_fix_char, '-');
+    EXPECT_EQ(hottGPSMessage->home_direction, 0);
+    EXPECT_EQ(hottGPSMessage->flight_direction, 0);
+}
+
+static void expectClimbrate(int32_t vario, uint16_t climbrate, uint8_t climbrate3s)
+{
+    uint8_t climbrateL = 0;
+    uint8_t climbrateH = 0;
+    uint8_t encoded3s = 0;
+
+    hottEncodeClimbrate(vario, &climbrateL, &climbrateH, &encoded3s);
+
+    EXPECT_EQ(climbrateH << 8 | climbrateL, climbrate) << "vario " << vario;
+    EXPECT_EQ(encoded3s, climbrate3s) << "vario " << vario;
+}
+
+TEST(TelemetryHottTest, EncodeClimbrate)
+{
+    // vario in cm/s; climbrate in 0.01 m/s, 30000 = 0 m/s; climbrate3s in m/3s, 120 = 0 m/3s
+    expectClimbrate(0, 30000, 120);
+    expectClimbrate(100, 30100, 123);    // 1 m/s = 3 m/3s
+    expectClimbrate(-100, 29900, 117);
+    expectClimbrate(4500, 34500, 255);   // highest value that fits the byte
+    expectClimbrate(-4000, 26000, 0);    // lowest value that fits the byte
+    expectClimbrate(6000, 36000, 255);   // limited, does not wrap
+    expectClimbrate(-5000, 25000, 0);    // limited, does not wrap
+}
+
+TEST(TelemetryHottTest, PrepareGPSMessage_ClimbrateWithAndWithoutFix)
+{
+    // given
+    HOTT_GPS_MSG_t *hottGPSMessage = getGPSMessageForTest();
+    testVario = 200; // 2 m/s
+    stateFlags = GPS_FIX;
+    gpsSol.numSat = 10;
+
+    // when
+    hottPrepareGPSResponse(hottGPSMessage);
+
+    // then
+    EXPECT_EQ(hottGPSMessage->climbrate_H << 8 | hottGPSMessage->climbrate_L, 30200);
+    EXPECT_EQ(hottGPSMessage->climbrate3s, 126);
+
+    // given the fix is lost, the climb rate is still reported
+    stateFlags = 0;
+    testVario = -300; // -3 m/s
+
+    // when
+    hottPrepareGPSResponse(hottGPSMessage);
+
+    // then
+    EXPECT_EQ(hottGPSMessage->climbrate_H << 8 | hottGPSMessage->climbrate_L, 29700);
+    EXPECT_EQ(hottGPSMessage->climbrate3s, 111);
+    testVario = 0;
+}
+
 // STUBS
 
 extern "C" {
@@ -182,7 +286,8 @@ uint32_t fixedMillis = 0;
 baro_t baro;
 
 int32_t getEstimatedAltitudeCm() { return 0; }
-int16_t getEstimatedVario() { return 0; }
+int16_t testVario = 0;
+int16_t getEstimatedVario() { return testVario; }
 
 uint32_t millis(void)
 {

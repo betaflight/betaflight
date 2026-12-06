@@ -180,6 +180,19 @@ static void initialiseMessages(void)
 #endif
 }
 
+#ifdef USE_VARIO
+// Climb rate as used by the GPS and EAM messages.
+// vario is in cm/s. climbrateL/H: 0.01 m/s steps, 30000 = 0 m/s.
+// climbrate3s: m/3s, 120 = 0 m/3s, limited to the byte range (-40 to +45 m/s).
+STATIC_UNIT_TESTED void hottEncodeClimbrate(int32_t vario, uint8_t *climbrateL, uint8_t *climbrateH, uint8_t *climbrate3s)
+{
+    const uint16_t climbrate = 30000 + vario;
+    *climbrateL = climbrate & 0x00FF;
+    *climbrateH = climbrate >> 8;
+    *climbrate3s = constrain(3 * vario / 100 + HOTT_EAM_OFFSET_M3S, 0, UINT8_MAX);
+}
+#endif
+
 #ifdef USE_GPS
 STATIC_UNIT_TESTED void addGPSCoordinates(HOTT_GPS_MSG_t *hottGPSMessage, int32_t latitude, int32_t longitude)
 {
@@ -213,16 +226,8 @@ void hottPrepareGPSResponse(HOTT_GPS_MSG_t *hottGPSMessage)
     hottGPSMessage->gps_satelites = gpsSol.numSat;
 
     // Report climb rate regardless of GPS fix
-    const int32_t climbrate = getEstimatedVario();
-    const uint16_t encoded_climbrate = (uint16_t)(30000 + climbrate);
-    hottGPSMessage->climbrate_L = (uint8_t)(encoded_climbrate & 0x00FFU);
-    hottGPSMessage->climbrate_H = (uint8_t)(encoded_climbrate >> 8);
-    uint16_t encoded_climbrate3s = (uint16_t)(3 * climbrate / 100 + HOTT_EAM_OFFSET_M3S);
-    if (climbrate > 4500)
-        encoded_climbrate3s = 255;
-    else if (climbrate < -4000)
-        encoded_climbrate3s = 0;
-    hottGPSMessage->climbrate3s = (uint8_t)(encoded_climbrate3s);
+    hottEncodeClimbrate(getEstimatedVario(), &hottGPSMessage->climbrate_L, &hottGPSMessage->climbrate_H, &hottGPSMessage->climbrate3s);
+
     if (!STATE(GPS_FIX)) {
         hottGPSMessage->gps_fix_char = GPS_FIX_CHAR_NONE;
         hottGPSMessage->home_direction = 0;
@@ -318,12 +323,7 @@ static inline void hottEAMUpdateAltitude(HOTT_EAM_MSG_t *hottEAMMessage)
 #ifdef USE_VARIO
 static inline void hottEAMUpdateClimbrate(HOTT_EAM_MSG_t *hottEAMMessage)
 {
-    const int32_t vario = getEstimatedVario();
-    const uint16_t encodedClimbrate = (uint16_t)(30000 + vario);
-    hottEAMMessage->climbrate_L = (uint8_t)(encodedClimbrate & 0x00FFU);
-    hottEAMMessage->climbrate_H = (uint8_t)(encodedClimbrate >> 8);
-    // The unit is m/3s. The value 120 is 0 m/3s.
-    hottEAMMessage->climbrate3s = (uint8_t)constrain(3 * vario / 100 + HOTT_EAM_OFFSET_M3S, 0, UINT8_MAX);
+    hottEncodeClimbrate(getEstimatedVario(), &hottEAMMessage->climbrate_L, &hottEAMMessage->climbrate_H, &hottEAMMessage->climbrate3s);
 }
 #endif
 
