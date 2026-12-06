@@ -7719,6 +7719,7 @@ static void printPeripheralDmaoptDetails(dmaoptEntry_t *entry, int index, const 
                 printValue(dumpMask, equalsDefault,
                     "# %s %d: " DMASPEC_FORMAT_STRING,
                     entry->device, uiIndex, DMA_CODE_CONTROLLER(dmaCode), DMA_CODE_STREAM(dmaCode), DMA_CODE_CHANNEL(dmaCode));
+                // The claim line shows the owners from this boot. Print it after the current value only, not after the default value.
                 if (printValue == cliDumpPrintLinef) {
                     printDmaoptClaim(entry, index, uiIndex, dmaChannelSpec, dumpMask, equalsDefault);
                 }
