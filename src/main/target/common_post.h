@@ -756,11 +756,6 @@
 #endif
 #endif
 
-#if ENABLE_SIMULATOR || defined(UNIT_TEST)
-// This feature uses 'arm_math.h', which does not exist for x86.
-#undef USE_DYN_NOTCH_FILTER
-#endif
-
 #ifndef USE_CMS
 #undef USE_CMS_FAILSAFE_MENU
 #endif
