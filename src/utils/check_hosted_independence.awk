@@ -1,8 +1,17 @@
 # check_hosted_independence.awk
 # Usage: awk -f check_hosted_independence.awk files...
 # Prints preprocessor conditionals that test UNIT_TEST, ENABLE_SIMULATOR,
-# SIMULATOR_BUILD or SITL. Continued lines are joined and comments ignored.
-# build/build_config.h keeps its #ifdef UNIT_TEST for STATIC_UNIT_TESTED.
+# SIMULATOR_BUILD or SITL, and HOSTED_BUILD outside the build configuration
+# headers. Continued lines are joined and comments ignored.
+# src/main/build/build_config.h keeps its #ifdef UNIT_TEST for STATIC_UNIT_TESTED.
+
+BEGIN {
+    hosted["src/main/platform.h"] = 1
+    hosted["src/main/target/common_pre.h"] = 1
+    hosted["src/main/target/common_post.h"] = 1
+    hosted["src/main/common/utils.h"] = 1
+    hosted["src/main/blackbox/blackbox_virtual.h"] = 1
+}
 
 FNR == 1 { buf = ""; incomment = 0 }
 
@@ -45,7 +54,10 @@ FNR == 1 { buf = ""; incomment = 0 }
     buf = ""
 
     if (code !~ /^[ \t]*#[ \t]*(if|ifdef|ifndef|elif)[^A-Za-z0-9_]/) next
-    if (code !~ /[^A-Za-z0-9_](UNIT_TEST|ENABLE_SIMULATOR|SIMULATOR_BUILD|SITL)([^A-Za-z0-9_]|$)/) next
-    if (FILENAME ~ /(^|\/)build\/build_config\.h$/ && code ~ /^[ \t]*#[ \t]*ifdef[ \t]+UNIT_TEST[ \t]*$/) next
+    if (code ~ /[^A-Za-z0-9_](UNIT_TEST|ENABLE_SIMULATOR|SIMULATOR_BUILD|SITL)([^A-Za-z0-9_]|$)/) {
+        if (FILENAME == "src/main/build/build_config.h" && code ~ /^[ \t]*#[ \t]*ifdef[ \t]+UNIT_TEST[ \t]*$/) next
+    } else if (code !~ /[^A-Za-z0-9_]HOSTED_BUILD([^A-Za-z0-9_]|$)/ || (FILENAME in hosted)) {
+        next
+    }
     print FILENAME ":" start ": " text
 }

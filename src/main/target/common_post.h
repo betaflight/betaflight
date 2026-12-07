@@ -1046,6 +1046,8 @@ extern struct linker_symbol __fontdata_end;
 
 #if !defined(ENABLE_MSP_ARMING_DISABLE)
 #define ENABLE_MSP_ARMING_DISABLE 1
+#elif !ENABLE_MSP_ARMING_DISABLE && !defined(HOSTED_BUILD)
+#error "ENABLE_MSP_ARMING_DISABLE 0 needs a hosted build"
 #endif
 
 // GCS-loss failsafe over MAVLink is opt-in at compile time.

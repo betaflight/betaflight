@@ -15,9 +15,9 @@ check-target-independence:
 	done
 
 check-hosted-independence:
-	$(V1) FOUND=$$(find src/main -type f -exec awk -f src/utils/check_hosted_independence.awk {} +); \
+	$(V1) FOUND=$$(find src/main -type f -exec awk -f src/utils/check_hosted_independence.awk {} +) || exit 1; \
 	if [ "$${FOUND}" != "" ]; then \
-		echo "Unit test or simulator conditionals found in src/main, use a capability flag set by the platform instead:"; \
+		echo "Unit test, simulator or misplaced HOSTED_BUILD conditionals found in src/main, use a capability flag set by the platform instead:"; \
 		echo "$${FOUND}"; \
 		exit 1; \
 	fi

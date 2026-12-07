@@ -136,6 +136,8 @@
 #define ENABLE_REMOTE_ARM 1
 // a simulator can safely arm with the MSP link up
 #define ENABLE_MSP_ARMING_DISABLE 0
+// the host CPU load is not a flight controller load
+#define SCHEDULER_MEASURE_SYSTEM_LOAD 0
 #define ENABLE_MAVLINK_GCS_FAILSAFE 1
 #define USE_SERIALRX
 #define USE_SERIALRX_MAVLINK

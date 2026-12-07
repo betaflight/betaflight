@@ -463,7 +463,7 @@ TEST(SchedulerUnittest, TestPriorityBump)
     // TASK_DISPATCH has aged whilst not being run
     EXPECT_EQ(5, tasks[TASK_DISPATCH].taskAgePeriods);
     simulatedTime += 1000 - TEST_UPDATE_ACCEL_TIME;
-    // TASK_TASK_DISPATCH should now run as the scheduler is on its eighth loop. Note that this is affected by prior test count.
+    // TASK_DISPATCH should now run as ageing has shrunk its anticipated execution time enough to fit
     runScheduler();
     EXPECT_EQ(&tasks[TASK_DISPATCH], selectedTask);
     EXPECT_EQ(10000 + TEST_DISPATCH_TIME, simulatedTime);
