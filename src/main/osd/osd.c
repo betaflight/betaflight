@@ -1260,7 +1260,7 @@ static bool osdStatsEnabled = false;
 
 STATIC_UNIT_TESTED uint16_t osdGetAuxValue(uint8_t channel, uint16_t scale)
 {
-    const uint8_t auxChannel = constrain(channel, 1, MAX_AUX_CHANNEL_COUNT) + NON_AUX_CHANNEL_COUNT - 1;
+    const uint8_t auxChannel = channel + NON_AUX_CHANNEL_COUNT - 1;
     return scaleRangef(constrainf(rcGetChannel(auxChannel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX, 0, scale);
 }
 

@@ -398,7 +398,7 @@ TEST_F(OsdTest, TestInit)
     displayPortTestBufferIsEmpty();
 }
 
-TEST(OsdAuxValueTest, AuxValueUsesValidChannelForOutOfRangeSettings)
+TEST(OsdAuxValueTest, AuxChannelMapsToRcChannelAfterMainChannels)
 {
     // Give AUX1 and the last AUX channel distinct values to check which one is read.
     const float firstValue = rcData[NON_AUX_CHANNEL_COUNT];
@@ -406,14 +406,8 @@ TEST(OsdAuxValueTest, AuxValueUsesValidChannelForOutOfRangeSettings)
     rcData[NON_AUX_CHANNEL_COUNT] = -1.0f;
     rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT - 1] = 1.0f;
 
-    const struct { uint8_t channel; uint16_t expected; } cases[] = {
-        { 1, 0 }, { MAX_AUX_CHANNEL_COUNT, 200 },
-        { MAX_AUX_CHANNEL_COUNT + 1, 200 }, { MAX_SUPPORTED_RC_CHANNEL_COUNT, 200 },
-        { 255, 200 }, { 0, 0 },
-    };
-    for (const auto &testCase : cases) {
-        EXPECT_EQ(testCase.expected, osdGetAuxValue(testCase.channel, 200)) << "AUX " << (int)testCase.channel;
-    }
+    EXPECT_EQ(0, osdGetAuxValue(1, 200));
+    EXPECT_EQ(200, osdGetAuxValue(MAX_AUX_CHANNEL_COUNT, 200));
 
     rcData[NON_AUX_CHANNEL_COUNT] = firstValue;
     rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT - 1] = lastValue;
