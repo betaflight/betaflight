@@ -48,6 +48,10 @@ static const lidarTFInfo_t devInfos[] = {
     { .rfType = RANGEFINDER_TFMINI, .rangeMin = 40, .rangeMax = 1200},
     { .rfType = RANGEFINDER_TF02,   .rangeMin = 40, .rangeMax = 2200},
     { .rfType = RANGEFINDER_TFNOVA, .rangeMin = 10, .rangeMax = 1400},
+    { .rfType = RANGEFINDER_TF02PRO, .rangeMin = 10, .rangeMax = 4000},
+    { .rfType = RANGEFINDER_TFMINIS, .rangeMin = 10, .rangeMax = 1200},
+    { .rfType = RANGEFINDER_TFLUNA, .rangeMin = 20, .rangeMax = 800},
+    { .rfType = RANGEFINDER_TFS20L, .rangeMin = 20, .rangeMax = 2000}
 };
 
 #define TF_FRAME_LENGTH    6             // Excluding sync bytes (0x59) x 2 and checksum
@@ -110,6 +114,78 @@ static const lidarTFInfo_t devInfos[] = {
 // 2. If distance is 14m (1400cm), then OoR.
 
 #define TF_NOVA_FRAME_CONFIDENCE 5
+
+//
+// Benewake TF02-Pro frame format
+// Byte Off Description
+// 1    -   SYNC
+// 2    -   SYNC
+// 3    0   Measured distance (LSB)
+// 4    1   Measured distance (MSB)
+// 5    2   Signal strength (LSB)
+// 6    3   Signal strength (MSB)
+// 7    4   Chip Temperature (LSB)
+// 8    5   Chip Temperature (MSB)
+// 9    -   Checksum (Unsigned 8-bit sum of bytes 0~7)
+//
+// Credibility
+// 1. If Signal Strength == 65535, then its over-exposure and unreliable data
+// 2. If distance is more than 40m (4000cm), then OoR.
+
+//
+// Benewake TFmini-S frame format
+// Byte Off Description
+// 1    -   SYNC
+// 2    -   SYNC
+// 3    0   Measured distance (LSB)
+// 4    1   Measured distance (MSB)
+// 5    2   Signal strength (LSB)
+// 6    3   Signal strength (MSB)
+// 7    4   Chip Temperature (LSB)
+// 8    5   Chip Temperature (MSB)
+// 9    -   Checksum (Unsigned 8-bit sum of bytes 0~7)
+//
+// Credibility
+// 1. If Signal Strength < 100 then Measured Distance == 65535 (-1), data is unreliable
+// 2. If Signal Strength == 65535 (-1) then Measured Distance == 65534 (-2), data is unreliable
+// 3. If Measured Distance == 65532 (-4) and Signal Strength == other value then, data is unreliable
+// Under the above all three conditions, its OoR or unreliable.
+
+//
+// Benewake TFLuna frame format
+// Byte Off Description
+// 1    -   SYNC
+// 2    -   SYNC
+// 3    0   Measured distance (LSB)
+// 4    1   Measured distance (MSB)
+// 5    2   Signal strength (LSB)
+// 6    3   Signal strength (MSB)
+// 7    4   Chip Temperature (LSB)
+// 8    5   Chip Temperature (MSB)
+// 9    -   Checksum (Unsigned 8-bit sum of bytes 0~7)
+//
+// Credibility
+// 1. If Signal Strength < 100 or Signal Strength == 65535 (Overexposure) then Measured Distance == 0, data is unreliable
+// 2. Any distance value lower than 20cm or greater than 800cm might be unreliable.
+// 3. Normally, Signal Strength should not be above 30000. When it is above 32768, it indicates that TF-Luna
+//    has detected an ambient light overexposure, for instance, when it faces the sun in outside.
+// 4. Under the above all three conditions, its OoR or unreliable.
+
+//
+// Benewake TFS20-L frame format
+// Byte Off Description
+// 1    -   SYNC
+// 2    -   SYNC
+// 3    0   Measured distance (LSB)
+// 4    1   Measured distance (MSB)
+// 5    2   Signal strength (LSB)
+// 6    3   Signal strength (MSB)
+// 7    4   Chip Temperature (LSB)
+// 8    5   Chip Temperature (MSB)
+// 9    -   Checksum (Unsigned 8-bit sum of bytes 0~7)
+//
+// 1. If Signal Strength < 100 or Signal Strength == 65535 or Measured Distance == 0 or == 65535, data is unreliable
+// 2. Any distance value lower than 20cm or greater than 2000cm might be unreliable.
 
 #define TF_DETECTION_CONE_DECIDEGREES 900  // TODO
 
@@ -203,6 +279,26 @@ static int tfProcessFrame(const uint8_t* frame, int len)
             return RANGEFINDER_OUT_OF_RANGE;
         }
         break;
+    case RANGEFINDER_TF02PRO:
+        if (strength == 65535 || distance >= 4000) {
+            return RANGEFINDER_OUT_OF_RANGE;
+        }
+        break;
+    case RANGEFINDER_TFMINIS:
+        if ( (strength < 100 && distance == 65535) || (strength == 65535 && distance == 65534) || distance == 65532) {
+            return RANGEFINDER_OUT_OF_RANGE;
+        }
+        break;
+    case RANGEFINDER_TFLUNA:
+        if ( (strength < 100 && distance == 65535) || (strength == 65535 && distance == 0) || strength < 100) {
+            return RANGEFINDER_OUT_OF_RANGE;
+        }
+        break;
+    case RANGEFINDER_TFS20L:
+        if ( (strength < 100) || (strength == 65535) || (distance == 0) || (distance == 65535)) {
+            return RANGEFINDER_OUT_OF_RANGE;
+        }
+        break;
     default:
         return RANGEFINDER_HARDWARE_FAILURE;  // internal error
     }
@@ -238,7 +334,7 @@ static void lidarTFUpdate(rangefinderDev_t *dev)
             break;
 
         case TF_FRAME_STATE_READING_PAYLOAD:
-            tfFrame[tfReceivePosition++] = c;
+            tfFrame[tfReceivePosition++] = c; // Read single byte
             if (tfReceivePosition == TF_FRAME_LENGTH) {
                 tfFrameState = TF_FRAME_STATE_WAIT_CKSUM;
             }
@@ -252,7 +348,7 @@ static void lidarTFUpdate(rangefinderDev_t *dev)
 
             if (c == cksum) {
                 lidarTFValue = tfProcessFrame(tfFrame, TF_FRAME_LENGTH);
-                lastFrameReceivedMs = timeNowMs;
+                lastFrameReceivedMs = timeNowMs; // Record arrival time (ms) of the latest frame
             } else {
                 // Checksum error. Simply ignore the current frame.
                 ++lidarTFerrors;
@@ -268,7 +364,7 @@ static void lidarTFUpdate(rangefinderDev_t *dev)
     // If valid frame hasn't been received for more than a timeout, try reinit.
     if (cmp32(timeNowMs, lastFrameReceivedMs) > TF_TIMEOUT_MS
         && cmp32(timeNowMs, lastReconfMs) > 500) {
-        lidarTFConfig(dev, devInfo);
+        lidarTFConfig(dev, devInfo); // Only called for TF02
         lastReconfMs = timeNowMs;    // delay sensor reconf
     }
 }
@@ -302,6 +398,7 @@ bool lidarTFDetect(rangefinderDev_t *dev, rangefinderType_e rfType)
     dev->delayMs = TF_TASK_PERIOD_MS;
     dev->maxRangeCm = inf->rangeMax;
 
+     // Used in computing rangefinderMaxAltWithTiltCm and maxTiltCos
     dev->detectionConeDeciDegrees = TF_DETECTION_CONE_DECIDEGREES;
     dev->detectionConeExtendedDeciDegrees = TF_DETECTION_CONE_DECIDEGREES;
 
