@@ -438,7 +438,7 @@ static void bbTimebaseSetup(bbPort_t *bbPort, motorProtocolTypes_e dshotProtocol
     uint32_t inputFreq = outputFreq * 5 * 2 * DSHOT_BITBANG_TELEMETRY_OVER_SAMPLE / 24;
     bbPort->inputARR = timerclock / inputFreq - 1;
 
-    // Backstop for bbTelemetryWait(): capture window plus 25% margin.
+    // Capture backstop for bbDeferFrame(): capture window plus 25% margin.
     // DShot600: ~62 us -> ~78 us, DShot300: ~124 us -> ~155 us.
     // Called per port group, so the last group wins; harmless only because all
     // groups share one protocol. Make this and dshotFrameUs per port if that ends.
@@ -589,13 +589,6 @@ static NOINLINE bool bbDeferFrame(void)
     return false;
 }
 
-static bool bbTelemetryWait(void)
-{
-    // Nothing waits here any more: bbUpdateInit() has already decided whether
-    // this update goes out.
-    return bbFrameDeferred;
-}
-
 static void bbUpdateInit(void)
 {
     // Decided out of line, see bbDeferFrame().
@@ -718,9 +711,9 @@ static void bbWrite(uint8_t motorIndex, float value)
 }
 
 // Count the port groups whose last frame failed in debug[2], so that a log that
-// keeps it at zero shows the bitbang DMA ran clean: a capture that timed out in
-// bbTelemetryWait(), a DMA transfer error, or an output frame that never
-// completed. Runs before the command gating in bbUpdateComplete(), as
+// keeps it at zero shows the bitbang DMA ran clean: a capture that timed out
+// (marked in bbDeferFrame()), a DMA transfer error, or an output frame that
+// never completed. Runs before the command gating in bbUpdateComplete(), as
 // bbDecodeTelemetry() clears telemetryAborted whether or not a frame is sent.
 // Each failure counts once, however many updates the port takes to recover.
 static void bbCheckLastFrame(void)
@@ -874,7 +867,7 @@ static const motorVTable_t bbVTable = {
     .enable = bbEnableMotors,
     .disable = bbDisableMotors,
     .isMotorEnabled = bbIsMotorEnabled,
-    .telemetryWait = bbTelemetryWait,
+    .telemetryWait = NULL, // nothing waits: bbUpdateInit() defers the update instead
     .decodeTelemetry = bbDecodeTelemetry,
     .updateInit = bbUpdateInit,
     .write = bbWrite,
