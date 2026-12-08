@@ -22,6 +22,7 @@
 #include "gtest/gtest.h"
 
 extern "C" {
+#include "platform.h"
 #include "build/atomic.h"
 }
 

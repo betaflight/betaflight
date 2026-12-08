@@ -46,6 +46,7 @@ althold_unittest_SRC := \
 
 althold_unittest_DEFINES := \
 		USE_ALTITUDE_HOLD= \
+		USE_POSITION_HOLD= \
 		ENABLE_FLIGHT_PLAN=1
 
 autopilot_wing_unittest_SRC := \
@@ -91,7 +92,7 @@ arming_prevention_unittest_DEFINES := \
             USE_GPS_RESCUE=
 
 atomic_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(TEST_DIR)/atomic_unittest_c.c
 
 beeper_unittest_SRC := \
@@ -242,7 +243,7 @@ bus_i2c_busdev_unittest_DEFINES := \
 		I2CDEV_COUNT=3
 
 bus_spi_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/drivers/bus_spi.c \
 		$(USER_DIR)/drivers/accgyro/accgyro_mpu.c
 
@@ -281,6 +282,7 @@ blackbox_encoding_unittest_SRC :=  \
 
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
+		$(USER_DIR)/cli/settings_value.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/streambuf.c \
@@ -336,11 +338,15 @@ flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/fc/rc_modes.c \
 		$(USER_DIR)/fc/runtime_config.c \
 		$(USER_DIR)/flight/failsafe.c \
-		$(USER_DIR)/pg/autopilot.c
+		$(USER_DIR)/pg/autopilot.c \
+		$(USER_DIR)/pg/mavlink_gcs.c
 
 flight_failsafe_unittest_DEFINES := \
+		USE_ALTITUDE_HOLD= \
 		USE_GPS_RESCUE= \
-		ENABLE_FLIGHT_PLAN=1
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_FLIGHT_PLAN=1 \
+		ENABLE_MAVLINK_GCS_FAILSAFE=1
 
 flight_failsafe_wing_unittest_SRC := \
 		$(USER_DIR)/common/bitarray.c \
@@ -465,7 +471,7 @@ maths_unittest_SRC := \
 
 
 motor_output_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/drivers/dshot.c
 
 motor_output_unittest_DEFINES := \
@@ -565,7 +571,12 @@ rc_unittest_SRC := \
 		$(USER_DIR)/pg/pg.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/filter.c \
 		$(USER_DIR)/common/maths.c
+
+rc_unittest_DEFINES := \
+		USE_FEEDFORWARD \
+		USE_RC_SMOOTHING_FILTER
 
 rc_controls_unittest_SRC := \
 		$(USER_DIR)/fc/rc_controls.c \
@@ -591,6 +602,21 @@ rx_crsf_unittest_SRC := \
 rx_ibus_unittest_SRC := \
 		$(USER_DIR)/rx/ibus.c
 
+
+rx_mavlink_unittest_SRC := \
+		$(USER_DIR)/rx/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+rx_mavlink_unittest_DEFINES := \
+		USE_SERIALRX_MAVLINK= \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_REMOTE_ARM=1 \
+		ENABLE_FLIGHT_PLAN=1 \
+		ENABLE_MAVLINK_GCS_FAILSAFE=1 \
+		USE_RX_LINK_QUALITY_INFO= \
+		USE_RX_RSSI_DBM= \
+		USE_RX_RSNR=
 
 rx_msp_override_unittest_SRC := \
 		$(USER_DIR)/rx/msp.c
@@ -636,7 +662,9 @@ scheduler_unittest_SRC := \
 		$(TEST_DIR)/scheduler_stubs.c
 
 scheduler_unittest_DEFINES := \
-		USE_OSD=
+		USE_OSD= \
+		SCHEDULER_GYRO_SPIN_WAIT=0 \
+		TASK_QUEUE_RESERVE=1
 
 serial_feature_map_unittest_SRC := \
 		$(USER_DIR)/io/serial_feature_map.c
@@ -696,6 +724,12 @@ sensor_gyro_init_unittest_SRC := $(filter-out $(USER_DIR)/drivers/accgyro/accgyr
 sensor_gyro_init_unittest_DEFINES := \
 		GYRO_COUNT=2
 
+settings_value_unittest_SRC := \
+		$(USER_DIR)/cli/settings_value.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
 sitl_attitude_unittest_SRC := \
 		$(TEST_DIR)/sitl_attitude_unittest_c.c
 
@@ -734,7 +768,7 @@ telemetry_crsf_unittest_DEFINES := \
 
 telemetry_crsf_msp_unittest_SRC := \
 		$(USER_DIR)/rx/crsf.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/common/printf.c \
@@ -769,8 +803,88 @@ telemetry_ibus_unittest_SRC := \
 		$(USER_DIR)/telemetry/ibus_shared.c \
 		$(USER_DIR)/telemetry/ibus.c
 
+telemetry_mavlink_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=1 \
+		ENABLE_REMOTE_ARM=0
+
+telemetry_mavlink_param_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_param_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink_param.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/cli/settings_value.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+telemetry_mavlink_param_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=1
+
+telemetry_mavlink_remote_arm_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_remote_arm_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_remote_arm_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
+		ENABLE_REMOTE_ARM=1
+
+telemetry_mavlink_link_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_link_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_link_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		USE_SERIALRX_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
+		ENABLE_REMOTE_ARM=0
+
+telemetry_mavlink_guided_unittest_C_FLAGS := -ffast-math
+
+telemetry_mavlink_guided_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
+		$(USER_DIR)/telemetry/mavlink_helpers.c \
+		$(USER_DIR)/common/maths.c
+
+telemetry_mavlink_guided_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
+		ENABLE_REMOTE_ARM=1 \
+		ENABLE_FLIGHT_PLAN=1 \
+		USE_POSITION_HOLD=
+
+telemetry_mavlink_mission_unittest_C_FLAGS := -ffast-math
+
 telemetry_mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/pg/autopilot.c
@@ -783,8 +897,11 @@ telemetry_mavlink_mission_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=1
 
+telemetry_mavlink_mission_wing_unittest_C_FLAGS := -ffast-math
+
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/pg/autopilot.c
@@ -948,7 +1065,8 @@ position_estimator_unittest_DEFINES := \
 		USE_GPS= \
 		USE_BARO= \
 		USE_RANGEFINDER= \
-		USE_OPTICALFLOW=
+		USE_OPTICALFLOW= \
+		USE_POSITION_HOLD=
 
 position_nav_unittest_SRC := \
 		$(USER_DIR)/flight/position_nav.c \
@@ -957,6 +1075,8 @@ position_nav_unittest_SRC := \
 
 position_nav_unittest_DEFINES := \
 		USE_WING=
+
+flight_plan_nav_unittest_C_FLAGS := -ffast-math
 
 flight_plan_nav_unittest_SRC := \
 		$(USER_DIR)/flight/flight_plan_nav.c \
@@ -972,6 +1092,8 @@ flight_plan_nav_unittest_DEFINES := \
 		USE_FLIGHT_PLAN= \
 		USE_ALTITUDE_HOLD= \
 		ENABLE_FLIGHT_PLAN=1
+
+flight_plan_nav_wing_unittest_C_FLAGS := -ffast-math
 
 flight_plan_nav_wing_unittest_SRC := \
 		$(USER_DIR)/flight/flight_plan_nav.c \
@@ -1018,6 +1140,8 @@ gps_rescue_multirotor_unittest_DEFINES := \
 		USE_GPS= \
 		USE_GPS_RESCUE=
 
+flight_plan_rescue_unittest_C_FLAGS := -ffast-math
+
 flight_plan_rescue_unittest_SRC := \
 		$(USER_DIR)/flight/flight_plan_nav.c \
 		$(USER_DIR)/pg/autopilot.c \
@@ -1051,8 +1175,11 @@ osd_nav_map_unittest_DEFINES := \
 		USE_OSD= \
 		USE_OSD_NAV_MAP=
 
+mavlink_mission_unittest_C_FLAGS := -ffast-math
+
 mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/telemetry/mavlink_frame.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/autopilot.c \
 		$(USER_DIR)/pg/flight_plan.c
@@ -1098,7 +1225,7 @@ rx_spi_expresslrs_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
 		$(USER_DIR)/rx/expresslrs.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 
 rx_spi_expresslrs_unittest_DEFINES := \
 		USE_RX_SPI= \
@@ -1110,7 +1237,7 @@ rx_spi_expresslrs_v4_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
 		$(USER_DIR)/rx/expresslrs.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 
 rx_spi_expresslrs_v4_unittest_DEFINES := \
 		USE_RX_SPI= \
@@ -1129,7 +1256,7 @@ rx_spi_expresslrs_telemetry_unittest_SRC := \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/rx/expresslrs_telemetry.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/telemetry/msp_shared.c \
 
 rx_spi_expresslrs_telemetry_unittest_DEFINES := \
@@ -1206,6 +1333,7 @@ COMMON_FLAGS = \
 	-Wall -Wextra  \
 	$(OPTIMIZE) \
 	-DUNIT_TEST \
+	-DHOSTED_BUILD \
 	-isystem $(GTEST_DIR)/inc \
 	-MMD -MP \
 	-pipe

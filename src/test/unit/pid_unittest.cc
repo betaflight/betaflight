@@ -85,6 +85,13 @@ extern "C" {
     #include "sensors/gyro.h"
     #include "sensors/acceleration.h"
 
+    void applyItermRelax(const int axis, const float iterm,
+        const float gyroRate, float *itermErrorRate, float *currentPidSetpoint);
+    void rotateItermAndAxisError(void);
+    float pidLevel(int axis, const pidProfile_t *pidProfile,
+        const rollAndPitchTrims_t *angleTrim, float rawSetpoint, float horizonLevelStrength);
+    float calcHorizonLevelStrength(void);
+
     acc_t acc;
     gyro_t gyro;
     attitudeEulerAngles_t attitude;

@@ -41,6 +41,7 @@ typedef struct navTrailPoint_s {
 // a point once the craft has flown far enough from the last stored one.
 void navTrailUpdate(timeUs_t currentTimeUs);
 void navTrailReset(void);
+void navTrailResetStateForTest(void);
 
 // trail access, index 0 = oldest point
 unsigned navTrailCount(void);
