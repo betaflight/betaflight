@@ -1,0 +1,41 @@
+{
+ "series": "2026.12",
+ "rules": [
+  {
+   "type": "remove",
+   "name": "ap_yaw_d",
+   "pr": 15690,
+   "note": "Removed: autopilot yaw no longer has a D term. Yaw is set by ap_yaw_p and ap_max_yaw_rate."
+  },
+  {
+   "type": "remove",
+   "name": "gps_rescue_yaw_p",
+   "pr": 15938,
+   "note": "Removed: the setting was not used."
+  },
+  {
+   "type": "remove",
+   "name": "integrated_yaw_relax",
+   "pr": 15024,
+   "note": "Removed with integrated yaw."
+  },
+  {
+   "type": "remove",
+   "name": "use_integrated_yaw",
+   "pr": 15024,
+   "note": "Removed: integrated yaw is no longer available."
+  },
+  {
+   "type": "remove",
+   "name": "opticalflow_lpf",
+   "pr": 15584,
+   "note": "Removed: optical flow is now filtered by the position estimator, which fuses it with the other sensors."
+  },
+  {
+   "type": "remove",
+   "name": "trust_mag",
+   "pr": 15689,
+   "note": "Removed: the magnetometer is used whenever it is enabled."
+  }
+ ]
+}
