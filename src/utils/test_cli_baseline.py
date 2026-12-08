@@ -323,6 +323,12 @@ class DiffAndRulesTest(unittest.TestCase):
         self.assertIn("remove rule has no note", problems)
         self.assertIn("unknown rule type 'teleport'", problems)
 
+    def test_migration_records_uncovered_problems(self):
+        problems = cb.validate(self.old, self.new, self.changes, [])
+        migration = cb.build_migration(self.old, self.new, [], problems)
+        self.assertEqual(migration["problems"], problems)
+        self.assertEqual(cb.build_migration(self.old, self.new, [])["problems"], [])
+
     def test_rename_candidates(self):
         candidates = cb.rename_candidates(self.old, self.new, self.changes)
         self.assertEqual(candidates[0]["from"], "old_name")

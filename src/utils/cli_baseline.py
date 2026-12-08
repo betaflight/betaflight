@@ -847,13 +847,16 @@ def validate(old, new, changes, rules):
     return problems
 
 
-def build_migration(old, new, rules):
+def build_migration(old, new, rules, problems=()):
+    """The migration document. `problems` (from validate) is empty unless written with --allow-uncovered:
+    consumers then know which changes have no rule and must not treat the migration as complete."""
     return {
         "schema": SCHEMA,
         "from": dict(old["firmware"]),
         "to": dict(new["firmware"]),
         "changes": diff_baselines(old, new),
         "rules": [{k: v for k, v in r.items() if not k.startswith("_")} for r in rules],
+        "problems": list(problems),
     }
 
 
@@ -964,7 +967,7 @@ def cmd_migrate(args):
     old, new, rules, problems = _diff_and_validate(args)
     if problems and not args.allow_uncovered:
         return 1
-    write_json(build_migration(old, new, rules), args.output)
+    write_json(build_migration(old, new, rules, problems), args.output)
     return 0
 
 
