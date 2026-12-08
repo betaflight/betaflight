@@ -54,6 +54,7 @@
 #include "flight/gps_rescue.h"
 #include "flight/imu.h"
 #include "flight/pid.h"
+#include "flight/pos_hold.h"
 #include "flight/position.h"
 
 #include "io/displayport_crsf.h"
@@ -623,12 +624,17 @@ static void crsfFrameFlightMode(sbuf_t *dst)
         flightMode = "RTH";
     } else if (FLIGHT_MODE(PASSTHRU_MODE)) {
         flightMode = "PASS";
-    } else if (FLIGHT_MODE(ANGLE_MODE)) {
-        flightMode = "ANGL";
+    // Position Hold and Altitude Hold both force Angle mode on, so both must be tested before it, otherwise their branches are unreachable
     } else if (FLIGHT_MODE(POS_HOLD_MODE)) {
+#ifdef USE_POSITION_HOLD
+        flightMode = posHoldFailure() ? "PHFL" : "POSH";
+#else
         flightMode = "POSH";
+#endif
     } else if (FLIGHT_MODE(ALT_HOLD_MODE)) {
         flightMode = "ALTH";
+    } else if (FLIGHT_MODE(ANGLE_MODE)) {
+        flightMode = "ANGL";
     } else if (FLIGHT_MODE(HORIZON_MODE)) {
         flightMode = "HOR";
     } else if (FLIGHT_MODE(CHIRP_MODE)) {
@@ -643,9 +649,10 @@ static void crsfFrameFlightMode(sbuf_t *dst)
         // * = ready to arm
         // ! = arming disabled
         // ? = GPS rescue disabled
+#if defined(USE_GPS) && defined(USE_GPS_RESCUE)
+        bool isGpsRescueDisabled = featureIsEnabled(FEATURE_GPS) && gpsRescueIsConfigured() && gpsSol.numSat < gpsRescueConfig()->minSats && !STATE(GPS_FIX);
+#else
         bool isGpsRescueDisabled = false;
-#ifdef USE_GPS
-        isGpsRescueDisabled = featureIsEnabled(FEATURE_GPS) && gpsRescueIsConfigured() && gpsSol.numSat < gpsRescueConfig()->minSats && !STATE(GPS_FIX);
 #endif
         sbufWriteU8(dst, isArmingDisabled() ? '!' : isGpsRescueDisabled ? '?' : '*');
     }
@@ -971,6 +978,15 @@ void crsfScheduleMspResponse(uint8_t requestOriginID)
     mspRequestOriginID = requestOriginID;
 }
 
+// mspReplyPending is cleared when a reply finishes, even if more requests were buffered while it
+// was being sent, and the receive ISR can set it again just before that clear. Requests stay in
+// mspRxBuffer until they are handled, so also check the buffer: otherwise they are stranded, and
+// once the buffer fills nothing can schedule MSP processing again until the FC is rebooted.
+static bool crsfMspPending(void)
+{
+    return mspReplyPending || mspRxBuffer.len > 0;
+}
+
 // sends MSP response chunk over CRSF. Must be of type mspResponseFnPtr
 static void crsfSendMspResponse(uint8_t *payload, const uint8_t payloadSize)
 {
@@ -1135,7 +1151,7 @@ bool crsfTelemetryUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTi
     // Ad-hoc replies span several CRSF payloads and need one task run per chunk, so they are
     // exempt from both the rate limit and telemetryResponsePending.
 #if defined(USE_MSP_OVER_TELEMETRY)
-    if (mspReplyPending) {
+    if (crsfMspPending()) {
         return true;
     }
 #endif
@@ -1341,7 +1357,7 @@ void handleCrsfTelemetry(timeUs_t currentTimeUs)
     // needs one pass per chunk, and inbound frames can be too sparse to clock them out. ELRS
     // WiFi passthrough has no RC link, so its only inbound frames are the MSP requests themselves.
 #if defined(USE_MSP_OVER_TELEMETRY)
-    if (mspReplyPending) {
+    if (crsfMspPending()) {
         mspReplyPending = handleCrsfMspFrameBuffer(&crsfSendMspResponse);
         crsfLastCycleTime = currentTimeUs; // reset telemetry timing due to ad-hoc request
 #if defined(USE_CRSF_V3)
@@ -1451,7 +1467,6 @@ void handleCrsfTelemetry(timeUs_t currentTimeUs)
 #endif
 }
 
-#if defined(UNIT_TEST) || defined(USE_RX_EXPRESSLRS)
 static int crsfFinalizeBuf(sbuf_t *dst, uint8_t *frame)
 {
     crc8_dvb_s2_sbuf_append(dst, &crsfFrame[2]); // start at byte 2, since CRC does not include device address and frame length
@@ -1528,6 +1543,5 @@ int getCrsfMspFrame(uint8_t *frame, uint8_t *payload, const uint8_t payloadSize)
     const int frameSize = crsfFinalizeBuf(sbuf, frame);
     return frameSize;
 }
-#endif
 #endif
 #endif

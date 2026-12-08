@@ -58,6 +58,7 @@ extern "C" {
     #include "pg/rx.h"
     #include "rx/rx.h"
     #include "scheduler/scheduler.h"
+    #include "sensors/acceleration.h"
     #include "sensors/battery.h"
     #include "sensors/gyro.h"
 
@@ -66,10 +67,17 @@ extern "C" {
     int cliGetSettingIndex(char *name, uint8_t length);
     void *cliGetValuePointer(const clivalue_t *value);
 
+    typedef struct unitTest32_s {
+        uint32_t u32;
+        int32_t i32;
+    } unitTest32_t;
+
     const clivalue_t valueTable[] = {
         { .name = "array_unit_test",   .type = VAR_INT8  | MODE_ARRAY  | MASTER_VALUE, .config = { .array = { .length = 3}},                     .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "str_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, 0 }},                      .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "wos_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, STRING_FLAGS_WRITEONCE }}, .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
+        { .name = "u32_unit_test",     .type = VAR_UINT32 | MODE_DIRECT | MASTER_VALUE, .config = { .u32Max = UINT32_MAX },                     .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, u32) },
+        { .name = "i32_unit_test",     .type = VAR_INT32  | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = 1000000 },                        .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, i32) },
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
     const lookupTableEntry_t lookupTables[] = {};
@@ -108,6 +116,7 @@ extern "C" {
     PG_REGISTER(gpsRescueConfig_t, gpsRescueConfig, PG_GPS_RESCUE, 0);
 
     PG_REGISTER_WITH_RESET_FN(int8_t, unitTestData, PG_RESERVED_FOR_TESTING_1, 0);
+    PG_REGISTER(unitTest32_t, unitTest32Data, PG_RESERVED_FOR_TESTING_2, 0);
 }
 
 #include "unittest_macros.h"
@@ -266,6 +275,11 @@ unsigned serialGetPortClaims(serialPortIdentifier_e identifier, serialPortClaim_
     return 0;
 }
 
+uint32_t serialFunctionMaskFromLegacy(uint32_t legacyMask)
+{
+    return legacyMask;
+}
+
 bool serialApplyFunctionMask(serialPortIdentifier_e identifier, uint32_t mask)
 {
     (void)identifier;
@@ -355,7 +369,7 @@ void beeperOffSet(uint32_t) {}
 void beeperOffClear(uint32_t) {}
 void beeperOffClearAll(void) {}
 bool parseColor(int, const char *) {return false; }
-bool resetEEPROM(void) { return true; }
+bool resetEEPROM(configResetReason_e, uint16_t) { return true; }
 void bufWriterFlush(bufWriter_t *) {}
 void mixerResetDisarmedMotors(void) {}
 
@@ -419,7 +433,24 @@ const char * const shortGitRevision = "MASTER";
 //uint32_t serialRxBytesWaiting(const serialPort_t *) {return 0;}
 //uint8_t serialRead(serialPort_t *){return 0;}
 
-void bufWriterAppend(bufWriter_t *, uint8_t ch){ printf("%c", ch); }
+// Keep the CLI output, so that tests can examine the messages.
+static char cliOutput[256];
+static unsigned cliOutputLen = 0;
+
+static void cliOutputReset(void)
+{
+    cliOutputLen = 0;
+    cliOutput[0] = '\0';
+}
+
+void bufWriterAppend(bufWriter_t *, uint8_t ch)
+{
+    printf("%c", ch);
+    if (cliOutputLen < sizeof(cliOutput) - 1) {
+        cliOutput[cliOutputLen++] = ch;
+        cliOutput[cliOutputLen] = '\0';
+    }
+}
 //void serialWriteBufShim(void *, const uint8_t *, int) {}
 void bufWriterInit(bufWriter_t *, uint8_t *, int, bufWrite_t, void *) { }
 //void setArmingDisabled(armingDisableFlags_e) {}
@@ -538,6 +569,20 @@ TEST(CLIUnittest, TestGetSettingByNameSmallBuffer)
     EXPECT_LT(written, 0); // truncated output must return error
 }
 
+// The reply is "name = value", always longer than the name alone, so a buffer
+// sized from the requested name -- all a read request carries -- can never hold
+// it. MSP2_CLI_SETTING sized its scratch buffer exactly that way, so every read
+// over MSP answered MSP_RESULT_ERROR while writes appeared to work (there the
+// request carries the value too, so it happens to fit). Pins the caller contract.
+TEST(CLIUnittest, TestGetSettingByNameRejectsBufferSizedToNameOnly)
+{
+    const char *name = "array_unit_test";
+    char buf[128];
+    memset(buf, 0, sizeof(buf));
+
+    EXPECT_EQ(-1, cliGetSettingByName(name, buf, strlen(name) + 1));
+}
+
 // Verifies cliGetSettingByName returns 0 when buffer length is zero.
 TEST(CLIUnittest, TestGetSettingByNameZeroBuffer)
 {
@@ -593,6 +638,113 @@ TEST(CLIUnittest, TestCliExecuteCommandRefusesWhenArmed)
     EXPECT_EQ(CLI_COMMAND_REFUSED, cliExecuteCommand("defaults nosave", buf, sizeof(buf)));
     armingFlags &= ~ARMED;
     EXPECT_FALSE(cliMode);
+}
+
+// atoi("-1") gives -1. A check of only the upper limit let 'aux -1' write before the start
+// of the array. A negative index must give the index range error.
+TEST(CLIUnittest, TestCliAuxRejectsNegativeIndex)
+{
+    static_assert(MAX_MODE_ACTIVATION_CONDITION_COUNT == 20, "update the aux index tests");
+    char buf[64];
+
+    // Without the other arguments, the command clears the entry with memset()
+    cliOutputReset();
+    cliExecuteCommand("aux -1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("aux -1 0 1 1700 2100 0 0", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("aux 20 0 1 1700 2100 0 0", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    // The last index is valid
+    cliOutputReset();
+    cliExecuteCommand("aux 19 0 1 1700 2100 0 0", buf, sizeof(buf));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+    EXPECT_EQ(1, modeActivationConditions(19)->auxChannelIndex);
+
+    memset(modeActivationConditionsMutable(19), 0, sizeof(modeActivationCondition_t));
+    EXPECT_FALSE(cliMode);
+}
+
+// Same problem as 'aux': 'adjrange -1' wrote before the start of the array.
+TEST(CLIUnittest, TestCliAdjrangeRejectsNegativeIndex)
+{
+    static_assert(MAX_ADJUSTMENT_RANGE_COUNT == 30, "update the adjrange index tests");
+    char buf[64];
+
+    // Without the other arguments, the command clears the entry with memset()
+    cliOutputReset();
+    cliExecuteCommand("adjrange -1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("adjrange -1 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("adjrange 30 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    // The last index is valid
+    cliOutputReset();
+    cliExecuteCommand("adjrange 29 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+    EXPECT_EQ(1, adjustmentRanges(29)->auxChannelIndex);
+    EXPECT_EQ(2, adjustmentRanges(29)->auxSwitchChannelIndex);
+
+    memset(adjustmentRangesMutable(29), 0, sizeof(adjustmentRange_t));
+    EXPECT_FALSE(cliMode);
+}
+
+// mmix stored any value fastA2F produced, including infinity and 1e30, which
+// would feed the mixer and made printing the mix undefined behaviour (ftoa
+// converts value * 1000 to int32_t). Weights must be finite and within +/-10,
+// and a rejected command must leave the motor's mix unchanged.
+TEST(CLIUnittest, TestCliMmixRejectsOutOfRangeWeights)
+{
+    char buf[64];
+    cliExecuteCommand("mmix 0 1.0 -1.0 1.0 -1.0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle);
+
+    const char *const bad[] = {
+        "mmix 0 1e30 0 0 0",
+        "mmix 0 0 -10.5 0 0",
+        "mmix 0 0 0 0 55555555555555555555555555555555555555555555555555.0",
+    };
+    for (const char *cmd : bad) {
+        cliOutputReset();
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "WEIGHT NOT BETWEEN")) << cmd;
+        EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->roll) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->yaw) << cmd;
+    }
+
+    cliExecuteCommand("mmix 0 10 -10 0.5 0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(10.0f, customMotorMixer(0)->throttle);
+    EXPECT_FLOAT_EQ(-10.0f, customMotorMixer(0)->roll);
+}
+// processCharacter() strips a comment by terminating the line in place, so the
+// comment text stays in the buffer after the NUL. checkCommand() stepped one past
+// that NUL for a command with no arguments and handed the comment to the command
+// as its arguments: 'rxfail #0 h' set channel 0 to hold, 'defaults #nosave' read
+// "nosave". A comment must never act as an argument.
+TEST(CLIUnittest, TestCliCommentIsNotParsedAsArguments)
+{
+    char buf[64];
+    rxFailsafeChannelConfigsMutable(0)->mode = RX_FAILSAFE_MODE_AUTO;
+
+    cliExecuteCommand("rxfail #0 h", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+
+    // The comment's text reached the mode parser, where strchr() matched the
+    // terminator and indexed past the mode table.
+    cliExecuteCommand("rxfail #0    ", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
 }
 #endif
 
@@ -664,6 +816,68 @@ TEST(CLIUnittest, TestSetSettingByNameEmptyValue)
 {
     bool result = cliSetSettingByName("array_unit_test = ");
     EXPECT_FALSE(result);
+}
+
+static uint32_t getUnitTestU32(void)
+{
+    const uint16_t index = cliGetSettingIndex((char *)"u32_unit_test", 13);
+    return *(uint32_t *)cliGetValuePointer(&valueTable[index]);
+}
+
+static int32_t getUnitTestI32(void)
+{
+    const uint16_t index = cliGetSettingIndex((char *)"i32_unit_test", 13);
+    return *(int32_t *)cliGetValuePointer(&valueTable[index]);
+}
+
+// Verifies cliSetSettingByName accepts the full uint32 range and rejects
+// values that do not fit, without wrapping or saturating.
+TEST(CLIUnittest, TestSetSettingByNameUint32)
+{
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = 4294967295"));
+    EXPECT_EQ(4294967295u, getUnitTestU32());
+
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = 0"));
+    EXPECT_EQ(0u, getUnitTestU32());
+
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = +7"));
+    EXPECT_EQ(7u, getUnitTestU32());
+
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 99999999999999999999"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = -1"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 12a"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 0x10"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 1 2"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = +"));
+    EXPECT_EQ(7u, getUnitTestU32());
+}
+
+// Verifies cliSetSettingByName enforces +/-d32Max for int32 settings and
+// rejects values that overflow 32 bits.
+TEST(CLIUnittest, TestSetSettingByNameInt32)
+{
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = 1000000"));
+    EXPECT_EQ(1000000, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = -1000000"));
+    EXPECT_EQ(-1000000, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = +5"));
+    EXPECT_EQ(5, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = -0"));
+    EXPECT_EQ(0, getUnitTestI32());
+
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 1000001"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -1000001"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 99999999999999999999"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = --5"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 5-"));
+    EXPECT_EQ(0, getUnitTestI32());
 }
 
 // Verifies cliSetSettingByName handles extra whitespace around '='.

@@ -43,6 +43,7 @@
 
 #include "drivers/accgyro/accgyro_spi_bmi160.h"
 #include "drivers/accgyro/accgyro_spi_bmi270.h"
+#include "drivers/accgyro/accgyro_spi_bmi423.h"
 
 #include "drivers/accgyro/accgyro_spi_icm20649.h"
 #include "drivers/accgyro/accgyro_spi_icm20689.h"
@@ -95,11 +96,12 @@ static void setConfigCalibrationCompleted(void)
 
 bool accHasBeenCalibrated(void)
 {
-#if ENABLE_SIMULATOR
-    return true;
-#else
-    return accelerometerConfig()->accZero.values.calibrationCompleted;
+#ifdef USE_VIRTUAL_ACC
+    if (detectedSensors[SENSOR_INDEX_ACC] == ACC_VIRTUAL) {
+        return true;
+    }
 #endif
+    return accelerometerConfig()->accZero.values.calibrationCompleted;
 }
 
 LOCAL_UNUSED_FUNCTION static void accResetRollAndPitchTrims(void)
@@ -302,6 +304,15 @@ retry:
         FALLTHROUGH;
 #endif
 
+#ifdef USE_ACCGYRO_BMI423
+    case ACC_BMI423:
+        if (bmi423SpiAccDetect(dev)) {
+            accHardware = ACC_BMI423;
+            break;
+        }
+        FALLTHROUGH;
+#endif
+
 #ifdef USE_ACCGYRO_LSM6DSO
     case ACC_LSM6DSO:
         if (lsm6dsoSpiAccDetect(dev)) {
@@ -311,10 +322,15 @@ retry:
         FALLTHROUGH;
 #endif
 
+#if defined(USE_ACCGYRO_LSM6DSV16X) || defined(USE_ACCGYRO_LSM6DSV32X)
 #ifdef USE_ACCGYRO_LSM6DSV16X
     case ACC_LSM6DSV16X:
+#endif
+#ifdef USE_ACCGYRO_LSM6DSV32X
+    case ACC_LSM6DSV32X:
+#endif
         if (lsm6dsv16xSpiAccDetect(dev)) {
-            accHardware = ACC_LSM6DSV16X;
+            accHardware = dev->mpuDetectionResult.sensor == LSM6DSV32X_SPI ? ACC_LSM6DSV32X : ACC_LSM6DSV16X;
             break;
         }
         FALLTHROUGH;

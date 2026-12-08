@@ -38,6 +38,13 @@
 #define ENABLE_GAZEBO_BRIDGE  1
 #endif
 
+#if ENABLE_GAZEBO_BRIDGE
+// The Gazebo iris model hovers at about 1530 us; with the 1275 us default the
+// altitude controller's I term saturates and a guided take-off stops short of
+// its target (7.4 m for 10 m).
+#define AP_HOVER_THROTTLE_DEFAULT 1530U
+#endif
+
 #define ENABLE_SIMULATOR_MULTITHREAD 1
 
 #define SYSTEM_HSE_MHZ 0
@@ -90,6 +97,7 @@
 
 #define USE_GYRO
 #define USE_VIRTUAL_GYRO
+#define VIRTUAL_GYRO_SCALE GYRO_SCALE_2000DPS
 
 #define USE_MAG
 #define USE_VIRTUAL_MAG
@@ -121,6 +129,19 @@
 #define USE_POSITION_HOLD
 #define USE_FLIGHT_PLAN
 
+#define USE_TELEMETRY
+#define USE_TELEMETRY_MAVLINK
+// SITL is for testing: let a ground station arm and fly it over MAVLink, and
+// test the GCS-loss failsafe. Arming still passes every arming check.
+#define ENABLE_REMOTE_ARM 1
+// a simulator can safely arm with the MSP link up
+#define ENABLE_MSP_ARMING_DISABLE 0
+// the host CPU load is not a flight controller load
+#define SCHEDULER_MEASURE_SYSTEM_LOAD 0
+#define ENABLE_MAVLINK_GCS_FAILSAFE 1
+#define USE_SERIALRX
+#define USE_SERIALRX_MAVLINK
+
 #define USE_PARAMETER_GROUPS
 
 #define USE_MSP_CLI_COMMAND
@@ -133,6 +154,9 @@
 #define USE_BLACKBOX_VIRTUAL
 
 #undef USE_STACK_CHECK // I think SITL don't need this
+#undef USE_GYRO_OVERFLOW_CHECK
+#undef USE_YAW_SPIN_RECOVERY
+#undef USE_GYRO_REGISTER_DUMP
 #undef USE_DASHBOARD
 #undef USE_TELEMETRY_LTM
 #undef USE_ADC
@@ -140,7 +164,6 @@
 #undef USE_OSD
 #undef USE_RX_PPM
 #undef USE_RX_PWM
-#undef USE_SERIALRX
 #undef USE_SERIALRX_CRSF
 #undef USE_SERIALRX_GHST
 #undef USE_SERIALRX_IBUS

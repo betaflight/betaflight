@@ -29,7 +29,54 @@
 
 #include "platform/timer.h"
 
-#ifdef USE_HAL_DRIVER
+#if defined(STM32C5)
+
+/*
+ * The HAL2 TIM API has no HAL_TIM_IC_ConfigChannel() / HAL_TIM_IC_Start_IT() /
+ * TIM_CCxChannelCmd(); stm32c5xx_hal2_compat.h maps those calls to no-ops so
+ * shared code compiles. Program the capture channel registers directly, the
+ * same way timerChannelConfigInput() in timer_hal2.c does.
+ * Channel encoding: TIM_CHANNEL_1..4 = 0, 4, 8, 12, so channel >> 2 is the index.
+ */
+void timerChannelEnable(const timerHardware_t *timHw)
+{
+    SET_BIT(((TIM_TypeDef *)timHw->tim)->CCER, TIM_CCER_CC1E << ((timHw->channel >> 2) * 4));
+}
+
+void timerChannelDisable(const timerHardware_t *timHw)
+{
+    CLEAR_BIT(((TIM_TypeDef *)timHw->tim)->CCER, TIM_CCER_CC1E << ((timHw->channel >> 2) * 4));
+}
+
+#if defined(USE_RX_PWM) || defined(USE_RX_PPM)
+
+void pwmICConfig(timerResource_t *tim, uint8_t channel, uint16_t polarity, uint8_t filter)
+{
+    TIM_TypeDef *timer = (TIM_TypeDef *)tim;
+    const uint8_t chIdx = channel >> 2;
+
+    CLEAR_BIT(timer->CCER, TIM_CCER_CC1E << (chIdx * 4));
+
+    // Input capture on TIx, no prescaler, digital filter
+    __IO uint32_t *ccmr = (chIdx < 2) ? &timer->CCMR1 : &timer->CCMR2;
+    const uint32_t shift = (chIdx & 1) * 8;
+    MODIFY_REG(*ccmr,
+        (TIM_CCMR1_CC1S | TIM_CCMR1_IC1PSC | TIM_CCMR1_IC1F) << shift,
+        (TIM_CCMR1_CC1S_0 | ((filter & 0xFU) << TIM_CCMR1_IC1F_Pos)) << shift);
+
+    MODIFY_REG(timer->CCER,
+        (TIM_CCER_CC1P | TIM_CCER_CC1NP) << (chIdx * 4),
+        (polarity == TIMER_POLARITY_RISING) ? 0 : (TIM_CCER_CC1P << (chIdx * 4)));
+
+    // Equivalent of HAL_TIM_IC_Start_IT(): capture interrupt, capture enable, counter
+    SET_BIT(timer->DIER, TIM_DIER_CC1IE << chIdx);
+    SET_BIT(timer->CCER, TIM_CCER_CC1E << (chIdx * 4));
+    LL_TIM_EnableCounter(timer);
+}
+
+#endif
+
+#elif defined(USE_HAL_DRIVER)
 
 void timerChannelEnable(const timerHardware_t *timHw)
 {
@@ -57,6 +104,37 @@ void pwmICConfig(timerResource_t *tim, uint8_t channel, uint16_t polarity, uint8
 
     HAL_TIM_IC_ConfigChannel(Handle, &TIM_ICInitStructure, channel);
     HAL_TIM_IC_Start_IT(Handle, channel);
+}
+
+#endif
+
+#elif defined(USE_GDBSP_DRIVER)
+
+extern void gd32_timer_input_capture_config(void* timer, uint16_t channel, uint8_t state);
+
+void timerChannelEnable(const timerHardware_t *timHw)
+{
+    gd32_timer_input_capture_config((TIM_TypeDef *)timHw->tim, timHw->channel, ENABLE);
+}
+
+void timerChannelDisable(const timerHardware_t *timHw)
+{
+    gd32_timer_input_capture_config((TIM_TypeDef *)timHw->tim, timHw->channel, DISABLE);
+}
+
+#if defined(USE_RX_PWM) || defined(USE_RX_PPM)
+
+void pwmICConfig(void *tim, uint8_t channel, uint16_t polarity, uint8_t filter)
+{
+    timer_ic_parameter_struct timer_icinitpara;
+
+    timer_channel_input_struct_para_init(&timer_icinitpara);
+    timer_icinitpara.icselection = TIMER_IC_SELECTION_DIRECTTI;
+    timer_icinitpara.icprescaler = TIMER_IC_PSC_DIV1;
+    timer_icinitpara.icpolarity =  (polarity == TIMER_POLARITY_RISING) ? TIMER_IC_POLARITY_RISING : TIMER_IC_POLARITY_FALLING;
+    timer_icinitpara.icfilter = filter;
+
+    timer_input_capture_config((uint32_t)tim, channel, &timer_icinitpara);
 }
 
 #endif

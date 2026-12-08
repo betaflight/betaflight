@@ -59,10 +59,6 @@
 #include "sensors/gyro.h"
 #include "sensors/gyro_init.h"
 
-#if ((TARGET_FLASH_SIZE > 128) && (defined(USE_GYRO_SPI_ICM20601) || defined(USE_GYRO_SPI_ICM20689) || defined(USE_GYRO_SPI_MPU6500)))
-#define USE_GYRO_SLEW_LIMITER
-#endif
-
 FAST_DATA_ZERO_INIT gyro_t gyro;
 
 static FAST_DATA_ZERO_INIT bool overflowDetected;
@@ -100,11 +96,6 @@ static FAST_DATA_ZERO_INIT int16_t gyroSensorTemperature;
 FAST_DATA uint8_t activePidLoopDenom = 1;
 
 static bool firstArmingCalibrationWasStarted = false;
-
-#ifdef UNIT_TEST
-STATIC_UNIT_TESTED gyroSensor_t * const gyroSensorPtr = &gyro.gyroSensor[0];
-STATIC_UNIT_TESTED gyroDev_t * const gyroDevPtr = &gyro.gyroSensor[0].gyroDev;
-#endif
 
 #define DEBUG_GYRO_CALIBRATION_VALUE 3
 
@@ -184,7 +175,7 @@ static bool isOnFirstGyroCalibrationCycle(const gyroCalibration_t *gyroCalibrati
 
 static void gyroSetCalibrationCycles(gyroSensor_t *gyroSensor)
 {
-#if defined(USE_VIRTUAL_GYRO) && !defined(UNIT_TEST)
+#if defined(USE_VIRTUAL_GYRO)
     if (gyroSensor->gyroDev.gyroHardware == GYRO_VIRTUAL) {
         gyroSensor->calibration.cyclesRemaining = 0;
         return;
@@ -321,7 +312,6 @@ static FAST_CODE_NOINLINE void checkForOverflow(timeUs_t currentTimeUs)
     if (overflowDetected) {
         handleOverflow(currentTimeUs);
     } else {
-#if !ENABLE_SIMULATOR
         // check for overflow in the axes set in overflowAxisMask
         gyroOverflow_e overflowCheck = GYRO_OVERFLOW_NONE;
 
@@ -347,7 +337,6 @@ static FAST_CODE_NOINLINE void checkForOverflow(timeUs_t currentTimeUs)
             yawSpinDetected = false;
 #endif // USE_YAW_SPIN_RECOVERY
         }
-#endif // ENABLE_SIMULATOR
     }
 }
 #endif // USE_GYRO_OVERFLOW_CHECK
@@ -380,13 +369,11 @@ static FAST_CODE_NOINLINE void checkForYawSpin(timeUs_t currentTimeUs)
     if (yawSpinDetected) {
         handleYawSpin(currentTimeUs);
     } else {
-#if !ENABLE_SIMULATOR
         // check for spin on yaw axis only
          if (abs((int)gyro.gyroADCf[Z]) > yawSpinRecoveryThreshold) {
             yawSpinDetected = true;
             yawSpinTimeUs = currentTimeUs;
         }
-#endif // ENABLE_SIMULATOR
     }
 }
 #endif // USE_YAW_SPIN_RECOVERY

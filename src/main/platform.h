@@ -26,14 +26,6 @@
 #include "config.h"
 #endif
 
-// USB product name: prefer BOARD_NAME from config.h; otherwise fall back to
-// the target-specific USBD_PRODUCT_STRING defined in target.h.
-#if defined(BOARD_NAME) && !defined(USBD_PRODUCT_STRING)
-#define USBD_PRODUCT_STRINGIFY_(x) #x
-#define USBD_PRODUCT_STRINGIFY(x) USBD_PRODUCT_STRINGIFY_(x)
-#define USBD_PRODUCT_STRING "Betaflight - " USBD_PRODUCT_STRINGIFY(BOARD_NAME)
-#endif
-
 #include "target/common_pre.h"
 
 // MCU specific platform from platform/X
@@ -43,7 +35,7 @@
 #include "target/common_post.h"
 #include "target/common_defaults_post.h"
 
-#if !defined(UNIT_TEST) && !ENABLE_SIMULATOR && !(USBD_DEBUG_LEVEL > 0)
+#if !defined(HOSTED_BUILD) && !(USBD_DEBUG_LEVEL > 0)
 #ifdef ENABLE_STDIO_PREINCLUDE
 // Pre-include stdio.h so its declarations of sprintf/snprintf land before
 // the poison pragma. Toolchains like xtensa-esp-elf pull stdio.h in

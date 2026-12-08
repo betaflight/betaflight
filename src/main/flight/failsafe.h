@@ -31,6 +31,11 @@
 #define PERIOD_RXDATA_FAILURE        10     // millis
 #define PERIOD_RXDATA_RECOVERY       100    // millis
 
+#define FAILSAFE_DELAY_MIN (PERIOD_RXDATA_RECOVERY / MILLIS_PER_TENTH_SECOND)
+#define FAILSAFE_DELAY_MAX 200
+#define FAILSAFE_LANDING_TIME_MAX 250
+#define FAILSAFE_THROTTLE_LOW_DELAY_MAX 300
+
 typedef struct failsafeConfig_s {
     uint16_t failsafe_throttle;             // Throttle level used for landing - specify value between 1000..2000 (pwm pulse width for slightly below hover). center throttle = 1500.
     uint16_t failsafe_throttle_low_delay;   // Time throttle stick must have been below 'min_check' to "JustDisarm" instead of "full failsafe procedure".
@@ -92,6 +97,11 @@ typedef struct failsafeState_s {
     failsafePhase_e phase;
     failsafeRxLinkState_e rxLinkState;
     bool boxFailsafeSwitchWasOn;
+    bool recoveryRequested;
+#if ENABLE_MAVLINK_GCS_FAILSAFE
+    bool gcsLoss;                           // this failsafe was started by GCS loss
+    bool gcsLossHandled;                    // one failsafe per GCS loss
+#endif
 #if ENABLE_RESCUE_PLAN
     uint32_t autopilotEngageDeadline;       // grace window for core.c to engage a staged rescue mission
 #endif
@@ -108,6 +118,12 @@ failsafePhase_e failsafePhase(void);
 bool failsafeIsMonitoring(void);
 bool failsafeIsActive(void);
 bool failsafeIsReceivingRxData(void);
+bool failsafeCanRecover(void);
+bool failsafeGcsLossActive(void);
+#ifdef USE_GPS_RESCUE
+bool failsafeUsesGpsRescue(void);
+#endif
+void failsafeRequestRecovery(void);
 void failsafeOnRxSuspend(uint32_t suspendPeriod);
 void failsafeOnRxResume(void);
 void failsafeOnValidDataReceived(void);

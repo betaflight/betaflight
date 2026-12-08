@@ -84,6 +84,9 @@
 #define STATIC_ASSERT(condition, name) static_assert((condition), #name)
 #endif
 
+#ifdef BIT
+#undef BIT
+#endif
 #define BIT(x) (1 << (x))
 
 /*
@@ -113,13 +116,13 @@ static inline int popcount64(uint64_t x) { return __builtin_popcountll(x); }
 #if 0
 // ISO C version, but no type checking
 #define container_of(ptr, type, member) \
-                      ((type *) ((char *)(ptr) - offsetof(type, member)))
+                      ((type *)(void *) ((char *)(ptr) - offsetof(type, member)))
 #else
 // non ISO variant from linux kernel; checks ptr type, but triggers 'ISO C forbids braced-groups within expressions [-Wpedantic]'
 //  __extension__ is here to disable this warning
 #define container_of(ptr, type, member)  ( __extension__ ({     \
         const typeof( ((type *)0)->member ) *__mptr = (ptr);    \
-        (type *)( (char *)__mptr - offsetof(type,member) );}))
+        (type *)(void *)( (char *)__mptr - offsetof(type,member) );}))
 
 static inline int16_t cmp16(uint16_t a, uint16_t b) { return (int16_t)(a-b); }
 static inline int32_t cmp32(uint32_t a, uint32_t b) { return (int32_t)(a-b); }
@@ -128,8 +131,8 @@ static inline uint32_t llog2(uint32_t n) { return 31 - __builtin_clz(n | 1); }
 
 // using memcpy_fn will force memcpy function call, instead of inlining it. In most cases function call takes fewer instructions
 //  than inlined version (inlining is cheaper for very small moves < 8 bytes / 2 store instructions)
-#if defined(UNIT_TEST) || ENABLE_SIMULATOR
-// Call memcpy when building unittest - this is easier that asm symbol name mangling (symbols start with _underscore on win32)
+#if defined(HOSTED_BUILD)
+// Call memcpy on hosted builds - this is easier that asm symbol name mangling (symbols start with _underscore on win32)
 #include <string.h>
 static inline void  memcpy_fn ( void * destination, const void * source, size_t num ) { memcpy(destination, source, num); }
 #else

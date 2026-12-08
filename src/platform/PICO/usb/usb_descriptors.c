@@ -25,14 +25,20 @@
 
 #include "platform.h"
 
+#include "build/version.h"
+#include "drivers/usb_descriptor.h"
+
 #include "tusb_config.h"
 #include <string.h>
 
 #define _STDIO_H_
 #include "tusb.h"
 
-// Extern flag controlled by MSC start logic
+#ifdef USE_USB_MSC
 extern bool pico_msc_active;
+#else
+static const bool pico_msc_active = false;
+#endif
 
 #ifndef USBD_VID
 #define USBD_VID 0x2E8A // Raspberry Pi
@@ -83,6 +89,7 @@ static const uint8_t cdc_only_configuration[] = {
   TUD_CDC_DESCRIPTOR(ITF_CDC_ONLY_COMM, 4, 0x81, 8, 0x02, 0x82, 64),
 };
 
+#ifdef USE_USB_MSC
 // MSC-only configuration (used when MSC mode is active)
 enum {
   ITF_MSC_ONLY = 0,
@@ -95,24 +102,32 @@ static const uint8_t msc_only_configuration[] = {
   TUD_CONFIG_DESCRIPTOR(1, ITF_MSC_ONLY_TOTAL, 0, MSC_ONLY_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 250),
   TUD_MSC_DESCRIPTOR(ITF_MSC_ONLY, 5, 0x01, 0x81, 64),
 };
+#endif
 
 const uint8_t * tud_descriptor_configuration_cb(uint8_t index)
 {
   (void) index; // single config
-  return pico_msc_active ? msc_only_configuration : cdc_only_configuration;
+#ifdef USE_USB_MSC
+  if (pico_msc_active) {
+    return msc_only_configuration;
+  }
+#endif
+  return cdc_only_configuration;
 }
 
 // String descriptors
+#define STRING_DESC_PRODUCT 2
+
 static char const* string_desc_arr[] = {
   (const char[]){ 0x09, 0x04 }, // 0: English (0x0409)
   FC_FIRMWARE_NAME,             // 1: Manufacturer
-  USBD_PRODUCT_STRING,          // 2: Product
+  NULL,                         // 2: Product, composed at runtime
   "123456",                    // 3: Serial (placeholder)
   "Betaflight CDC",            // 4: CDC Interface
   "Betaflight MSC",            // 5: MSC Interface
 };
 
-static uint16_t _desc_str[32];
+static uint16_t _desc_str[64];
 
 uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
@@ -124,9 +139,14 @@ uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     chr_count = 1;
   } else {
     if (index >= sizeof(string_desc_arr)/sizeof(string_desc_arr[0])) return NULL;
-    const char* str = string_desc_arr[index];
+    const char* str;
+    if (index == STRING_DESC_PRODUCT) {
+      str = pico_msc_active ? usbDescriptorMscProductString() : usbDescriptorProductString();
+    } else {
+      str = string_desc_arr[index];
+    }
     chr_count = (uint8_t) strlen(str);
-    if (chr_count > 31) chr_count = 31;
+    if (chr_count > 63) chr_count = 63;
     for (uint8_t i = 0; i < chr_count; i++) {
       _desc_str[1 + i] = str[i];
     }

@@ -23,6 +23,7 @@ extern "C" {
     #include "build/debug.h"
 
     #include "blackbox/blackbox.h"
+    #include "blackbox/blackbox_fielddefs.h"
     #include "common/utils.h"
 
     #include "pg/pg.h"
@@ -46,17 +47,43 @@ extern "C" {
 
     #include "rx/rx.h"
 
+    #include "build/version.h"
+    #include "cli/settings.h"
+    #include "config/config.h"
+    #include "config/feature.h"
+    #include "fc/controlrate_profile.h"
+    #include "fc/core.h"
+    #include "flight/imu.h"
+    #include "flight/position.h"
+    #include "flight/servos.h"
+    #include "pg/autopilot.h"
+    #include "pg/pilot.h"
+    #include "sensors/acceleration.h"
+    #include "sensors/barometer.h"
     #include "sensors/battery.h"
+    #include "sensors/compass.h"
+    #include "sensors/current.h"
     #include "sensors/gyro.h"
+    #include "sensors/voltage.h"
 
     extern int16_t blackboxIInterval;
     extern int16_t blackboxPInterval;
+    extern int32_t blackboxSInterval;
+    extern int32_t blackboxSlowFrameIterationTimer;
+    void blackboxLogIteration(timeUs_t currentTimeUs);
+    bool blackboxShouldLogPFrame(void);
+    bool blackboxShouldLogIFrame(void);
+    bool blackboxShouldLogGpsHomeFrame(void);
+    bool writeSlowFrameIfNeeded(void);
+    void blackboxAdvanceIterationTimers(void);
+    bool testBlackboxConditionUncached(flightLogFieldCondition_e condition);
 }
 
 #include "unittest_macros.h"
 #include "gtest/gtest.h"
 
 gyroDev_t gyroDev;
+static bool servosPresent = false; // returned by the hasServos() stub
 
 TEST(BlackboxTest, TestInitIntervals)
 {
@@ -376,6 +403,23 @@ TEST(BlackboxTest, Test_CalculateRates)
 
 }
 
+TEST(BlackboxTest, Test_servo_field_disable)
+{
+    // CONDITION(SERVOS) used to test the bare FIELD_SELECT(SERVO) constant instead of
+    // isFieldEnabled(), so blackbox_disable_servos could never take the servo fields out of the log
+    servosPresent = true;
+    blackboxConfigMutable()->fields_disabled_mask = 0;
+    EXPECT_TRUE(testBlackboxConditionUncached(FLIGHT_LOG_FIELD_CONDITION_SERVOS));
+
+    blackboxConfigMutable()->fields_disabled_mask = 1 << FLIGHT_LOG_FIELD_SELECT_SERVO;
+    EXPECT_FALSE(testBlackboxConditionUncached(FLIGHT_LOG_FIELD_CONDITION_SERVOS));
+
+    // an enabled field still needs a servo mixer before anything is logged
+    servosPresent = false;
+    blackboxConfigMutable()->fields_disabled_mask = 0;
+    EXPECT_FALSE(testBlackboxConditionUncached(FLIGHT_LOG_FIELD_CONDITION_SERVOS));
+}
+
 
 // STUBS
 extern "C" {
@@ -386,6 +430,44 @@ PG_REGISTER(motorConfig_t, motorConfig, PG_MOTOR_CONFIG, 0);
 PG_REGISTER(batteryConfig_t, batteryConfig, PG_BATTERY_CONFIG, 0);
 PG_REGISTER(rxConfig_t, rxConfig, PG_RX_CONFIG, 0);
 PG_REGISTER_ARRAY(modeActivationCondition_t, MAX_MODE_ACTIVATION_CONDITION_COUNT, modeActivationConditions, PG_MODE_ACTIVATION_PROFILE, 0);
+PG_REGISTER(accelerometerConfig_t, accelerometerConfig, PG_ACCELEROMETER_CONFIG, 0);
+PG_REGISTER(armingConfig_t, armingConfig, PG_ARMING_CONFIG, 0);
+PG_REGISTER(autopilotConfig_t, autopilotConfig, PG_AUTOPILOT, 0);
+PG_REGISTER(barometerConfig_t, barometerConfig, PG_BAROMETER_CONFIG, 0);
+PG_REGISTER(compassConfig_t, compassConfig, PG_COMPASS_CONFIG, 0);
+PG_REGISTER_ARRAY(controlRateConfig_t, CONTROL_RATE_PROFILE_COUNT, controlRateProfiles, PG_CONTROL_RATE_PROFILES, 0);
+PG_REGISTER(currentSensorADCConfig_t, currentSensorADCConfig, PG_CURRENT_SENSOR_ADC_CONFIG, 0);
+PG_REGISTER(featureConfig_t, featureConfig, PG_FEATURE_CONFIG, 0);
+PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
+PG_REGISTER(pilotConfig_t, pilotConfig, PG_PILOT_CONFIG, 0);
+PG_REGISTER(positionConfig_t, positionConfig, PG_POSITION, 0);
+PG_REGISTER(rcControlsConfig_t, rcControlsConfig, PG_RC_CONTROLS_CONFIG, 0);
+PG_REGISTER(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 0);
+PG_REGISTER_ARRAY(voltageSensorADCConfig_t, MAX_VOLTAGE_SENSOR_ADC, voltageSensorADCConfig, PG_VOLTAGE_SENSOR_ADC_CONFIG, 0);
+
+const char * const targetName = "UNITTEST";
+const char * const shortGitRevision = "";
+const char * const buildDate = "Jan 01 1970";
+const char * const buildTime = "00:00:00";
+const char * const debugModeNames[DEBUG_COUNT] = { "NONE" };
+const char * const lookupTableMixerType[] = { "" };
+
+acc_t acc;
+baro_t baro;
+mag_t mag;
+quaternion_t imuAttitudeQuaternion;
+static batteryProfile_t testBatteryProfile;
+const batteryProfile_t *currentBatteryProfile = &testBatteryProfile;
+uint8_t activePidLoopDenom = 1;
+float rcCommand[4];
+float motor[MAX_SUPPORTED_MOTORS];
+int16_t servo[MAX_SUPPORTED_SERVOS];
+pidAxisData_t pidData[3];
+
+int32_t getAmperageLatest(void) { return 0; }
+uint16_t getRssi(void) { return 0; }
+float mixerGetThrottle(void) { return 0.0f; }
+float pidGetPreviousSetpoint(int) { return 0.0f; }
 
 uint8_t armingFlags;
 uint8_t stateFlags;
@@ -402,8 +484,8 @@ uint32_t gpsDateTimeToEpoch(const gpsDateTime_t *) { return 0; }
 gyro_t gyro;
 
 float motor_disarmed[MAX_SUPPORTED_MOTORS];
-struct pidProfile_s;
-struct pidProfile_s *currentPidProfile;
+static pidProfile_t testPidProfile;
+pidProfile_t *currentPidProfile = &testPidProfile;
 uint32_t targetPidLooptime;
 
 boxBitmask_t rcModeActivationMask;
@@ -411,7 +493,7 @@ boxBitmask_t rcModeActivationMask;
 void mspSerialAllocatePorts(void) {}
 uint32_t getArmingBeepTimeMicros(void) {return 0;}
 uint16_t getBatteryVoltageLatest(void) {return 0;}
-bool hasServos(void) { return false; }
+bool hasServos(void) { return servosPresent; }
 uint8_t getMotorCount(void) {return 4;}
 bool areMotorsRunning(void) { return false; }
 bool IS_RC_MODE_ACTIVE(boxId_e) {return false;}
