@@ -135,11 +135,12 @@ FAST_CODE void configClearFlags(void)
     // NOOP — ROM API returns status directly; no persistent error flags to clear.
 }
 
-FAST_CODE void configLock(void)
+FAST_CODE configStreamerResult_e configLock(void)
 {
     // The ROM operations restore the caller's IRQ state individually. Keep
     // the streamer-end hook as an ordering point for completed flash writes.
     __asm volatile ("fence":::"memory");
+    return CONFIG_RESULT_SUCCESS;
 }
 
 FAST_CODE void configUnlock(void)

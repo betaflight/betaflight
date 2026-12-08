@@ -30,6 +30,7 @@
 #ifdef USE_DMA
 #include "dma_hpmicro.h"
 #include "drivers/dma.h"
+#include "common/printf.h"
 #include "nvic_hpmicro.h"
 #include "hpm_clock_drv.h"
 #include "hpm_dmamux_drv.h"
@@ -271,6 +272,12 @@ const char *dmaGetDisplayString(void)
 
 #define DMA_DEVICE_NO(x)    ((((x)-1) / 8) + 1)
 #define DMA_DEVICE_INDEX(x) ((((x)-1) % 8))
+
+void dmaGetDisplayName(dmaIdentifier_e identifier, char *name)
+{
+    tfp_sprintf(name, DMA_OUTPUT_STRING, DMA_DEVICE_NO(identifier), DMA_DEVICE_INDEX(identifier));
+}
+
 int dmaGetDeviceIndex(dmaIdentifier_e identifier)
 {
     return DMA_DEVICE_INDEX(identifier);

@@ -28,6 +28,7 @@
 #define USB_CONFIG_SIZE (9 + CDC_ACM_DESCRIPTOR_LEN)
 
 static volatile bool flagConnected = false;
+static volatile bool flagSuspended = false;
 static volatile bool flagConfigured = false;
 
 static const uint8_t device_descriptor[] = {
@@ -151,6 +152,7 @@ static void usbd_event_handler(uint8_t busid, uint8_t event)
     switch (event) {
     case USBD_EVENT_RESET:
         flagConfigured = false;
+        flagSuspended = false;
         cdcResetTransferState();
         break;
     case USBD_EVENT_CONNECTED:
@@ -162,11 +164,14 @@ static void usbd_event_handler(uint8_t busid, uint8_t event)
         cdcResetTransferState();
         break;
     case USBD_EVENT_RESUME:
+        flagSuspended = false;
         break;
     case USBD_EVENT_SUSPEND:
+        flagSuspended = true;
         break;
     case USBD_EVENT_CONFIGURED:
         flagConfigured = true;
+        flagSuspended = false;
         readBufferAvailable = 0;
         /* setup first out ep read transfer */
         cdcStartRead(busid);
@@ -426,5 +431,5 @@ uint8_t usbIsConnected(void)
 
 uint8_t usbIsConfigured(void)
 {
-    return (flagConfigured) ? 1 : 0;
+    return (flagConfigured && !flagSuspended) ? 1 : 0;
 }

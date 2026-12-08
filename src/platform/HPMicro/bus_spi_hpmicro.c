@@ -505,6 +505,28 @@ FAST_CODE void spiInternalStopDMA(const extDevice_t *dev)
     spi_disable_rx_dma(instance);
 }
 
+FAST_CODE void spiInternalAbortDMA(const extDevice_t *dev)
+{
+    busDevice_t *bus = dev->bus;
+    SPI_Type *instance = (SPI_Type *)bus->busType_u.spi.instance;
+
+    // Stop requests before disabling the channels and clearing pending events.
+    spiInternalStopDMA(dev);
+    if (bus->dmaRx) {
+        dma_disable_channel(bus->dmaRx->dma, DMA_DESC_CHANNEL(bus->dmaRx));
+        dma_clear_transfer_status(bus->dmaRx->dma, DMA_DESC_CHANNEL(bus->dmaRx));
+    }
+    if (bus->dmaTx) {
+        dma_disable_channel(bus->dmaTx->dma, DMA_DESC_CHANNEL(bus->dmaTx));
+        dma_clear_transfer_status(bus->dmaTx->dma, DMA_DESC_CHANNEL(bus->dmaTx));
+    }
+
+    // Discard the partial transfer. The next setup waits for reset completion.
+    spi_reset(instance);
+    spi_transmit_fifo_reset(instance);
+    spi_receive_fifo_reset(instance);
+}
+
 uint16_t spiCalculateDivider(uint32_t freq)
 {
     // This API has no instance context; since spiInitDevice() clocks every SPI
