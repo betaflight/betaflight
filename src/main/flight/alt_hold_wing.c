@@ -188,12 +188,10 @@ bool altHoldGroundContact(void)
     return altHold.isActive && altHold.touchdown.contact;
 }
 
-#ifdef UNIT_TEST
 float altHoldGetTargetAltitudeCm(void)
 {
     return altHold.targetAltitudeCm;
 }
-#endif
 
 bool altHoldUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTimeUs)
 {

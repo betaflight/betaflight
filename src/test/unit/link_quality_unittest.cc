@@ -66,6 +66,7 @@ extern "C" {
 
     #include "rx/rx.h"
 
+    #include "sensors/acceleration.h"
     #include "sensors/battery.h"
 
     attitudeEulerAngles_t attitude;
