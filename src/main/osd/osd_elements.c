@@ -744,7 +744,7 @@ static void osdElementLidarDist(osdElementParms_t *element)
     const int32_t maxRange =
         positionConfig()->rangefinder_max_range_cm;
 
-    if (dist = 0) {
+    if (dist > 0) {
         const unsigned value = (unsigned)lrintf(
             osdGetMetersToSelectedUnit(dist));
 
