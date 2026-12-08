@@ -39,7 +39,7 @@
 #include "serial_tcp.h"
 #include "serial_uart.h"
 
-#define BASE_PORT 5760
+#define BASE_PORT (5760 + sitlPortOffset)
 
 static const struct serialPortVTable tcpVTable; // Forward
 static tcpPort_t tcpSerialPorts[SERIAL_PORT_COUNT];
