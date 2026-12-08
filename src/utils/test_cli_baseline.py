@@ -374,6 +374,42 @@ class DiffAndRulesTest(unittest.TestCase):
         ]
         self.assertEqual(cb.validate(self.old, self.new, self.changes, rules), [])
 
+    def test_value_map_targets_must_be_values(self):
+        rules = [
+            {"type": "value_map", "name": "mode", "map": {"B": ["D"]}, "note": "n"},
+            {"type": "value_map", "name": "mode", "map": {"B": {"to": "D"}}, "note": "n"},
+            {"type": "value_map", "name": "mode", "map": {"B": None}, "note": "n"},
+        ]
+        problems = cb.validate(self.old, self.new, self.changes, rules)
+        self.assertEqual(sum("value_map target is not a string or a number" in p for p in problems), 3)
+        self.assertIn("setting 'mode': values ['B'] were removed: add a value_map (or reset) rule", problems)
+
+    def test_malformed_rules_are_problems(self):
+        rules = [
+            "rename old_name",
+            {"type": ["rename"], "from": "old_name", "to": "new_name", "note": "n"},
+            {"type": "rename", "from": {"a": 1}, "to": "new_name", "note": "n"},
+            {"type": "rename", "from": [["old_name"]], "to": "new_name", "note": "n"},
+            {"type": "value_map", "name": ["mode"], "map": {"B": "D"}, "note": "n"},
+            {"type": "transform", "name": ["kept"], "scale": 2, "note": "n"},
+        ]
+        problems = "\n".join(cb.validate(self.old, self.new, self.changes, rules))
+        self.assertIn("'rename old_name' is not an object", problems)
+        self.assertIn("unknown rule type ['rename']", problems)
+        self.assertEqual(problems.count("rename from is not a string or a list of strings"), 2)
+        self.assertIn("value_map name is not a string", problems)
+        self.assertIn("transform name is not a string", problems)
+        self.assertIn("setting 'old_name' was removed", problems)
+        migration = cb.build_migration(self.old, self.new, rules)
+        self.assertNotIn("rename old_name", migration["rules"])
+
+    def test_load_rules_keeps_rules_that_are_not_objects(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "2026.12.json").write_text(json.dumps({"rules": ["bad", {"type": "remove", "name": "x"}]}))
+            rules = cb.load_rules(d, "2026.6", "2026.12")
+        self.assertEqual(rules[0], "bad")
+        self.assertEqual(rules[1]["_source"], "2026.12.json#1")
+
     def test_rules_from_several_series_compose(self):
         rules = [
             {"type": "rename", "from": "old_name", "to": "middle_name", "note": "n"},

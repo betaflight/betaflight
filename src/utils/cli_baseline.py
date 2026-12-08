@@ -799,7 +799,8 @@ def load_rules(rules_dir, old_series, new_series):
     for _, path in sorted(files):
         doc = json.loads(path.read_text(encoding="utf-8"))
         for i, rule in enumerate(doc.get("rules", [])):
-            rules.append(dict(rule, _source=f"{path.name}#{i}"))
+            # validate() reports a rule that is not an object.
+            rules.append(dict(rule, _source=f"{path.name}#{i}") if isinstance(rule, dict) else rule)
     return rules
 
 
@@ -809,14 +810,26 @@ def _rule_names(rule, side):
     return {name for field in fields for name in _as_list(rule.get(field))}
 
 
+def _is_value(value):
+    """True for a value a CLI line can carry: a string or a number."""
+    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
+
+
 def _rule_shape_problem(rule):
     """Why a rule cannot be applied, or None."""
     kind = rule["type"]
     missing = [field for field in RULE_REQUIRED[kind] if not rule.get(field)]
     if missing:
         return f"{kind} rule has no {', '.join(missing)}"
+    if "name" in rule and not isinstance(rule["name"], str):
+        return f"{kind} name is not a string"
+    for field in ("from", "to"):
+        if field in rule and not all(isinstance(n, str) for n in _as_list(rule[field])):
+            return f"{kind} {field} is not a string or a list of strings"
     if kind == "value_map" and not isinstance(rule["map"], dict):
         return "value_map map is not an object"
+    if kind == "value_map" and not all(_is_value(t) for t in rule["map"].values()):
+        return "value_map target is not a string or a number"
     if kind == "transform" and not any(isinstance(rule.get(k), (int, float)) for k in ("scale", "offset")):
         return "transform rule has no numeric scale or offset"
     return None
@@ -868,10 +881,13 @@ def validate(old, new, changes, rules):
     problems = []
     found = {}
     valid = []
-    for rule in rules:
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            problems.append(f"rule {index}: {rule!r} is not an object")
+            continue
         where = rule.get("_source", "?")
         kind = rule.get("type")
-        if kind not in RULE_TYPES:
+        if not isinstance(kind, str) or kind not in RULE_TYPES:
             problems.append(f"{where}: unknown rule type {kind!r}")
             continue
         if not rule.get("note"):
@@ -935,7 +951,7 @@ def build_migration(old, new, rules, problems=()):
         "from": dict(old["firmware"]),
         "to": dict(new["firmware"]),
         "changes": diff_baselines(old, new),
-        "rules": [{k: v for k, v in r.items() if not k.startswith("_")} for r in rules],
+        "rules": [{k: v for k, v in r.items() if not k.startswith("_")} for r in rules if isinstance(r, dict)],
         "problems": list(problems),
     }
 
