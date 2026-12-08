@@ -4421,9 +4421,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         uint8_t rcmap[RX_MAPPABLE_CHANNEL_COUNT];
         for (int i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
             rcmap[i] = sbufReadU8(src);
-            if (rcmap[i] >= RX_MAPPABLE_CHANNEL_COUNT) {
-                return MSP_RESULT_ERROR;
-            }
+        }
+        if (!rcmapIsValid(rcmap)) {
+            return MSP_RESULT_ERROR;
         }
         memcpy(rxConfigMutable()->rcmap, rcmap, sizeof(rcmap));
         break;
