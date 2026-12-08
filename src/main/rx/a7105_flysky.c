@@ -56,7 +56,7 @@
 #endif
 
 #if FLYSKY_2A_CHANNEL_COUNT > MAX_FLYSKY_2A_CHANNEL_COUNT
-#error "FlySky AFHDS 2A protocol support 14 channel max"
+#error "FlySky AFHDS 2A protocol support 16 channel max"
 #endif
 
 PG_REGISTER_WITH_RESET_TEMPLATE(flySkyConfig_t, flySkyConfig, PG_FLYSKY_CONFIG, 1);
@@ -252,7 +252,7 @@ static rx_spi_received_e flySky2AReadAndProcess(uint8_t *payload, const uint32_t
     rx_spi_received_e result = RX_SPI_RECEIVED_NONE;
     uint8_t packet[FLYSKY_2A_PAYLOAD_SIZE];
 
-    uint8_t bytesToRead = (bound) ? (9 + 2*FLYSKY_2A_CHANNEL_COUNT) : (11 + FLYSKY_FREQUENCY_COUNT);
+    uint8_t bytesToRead = (bound) ? FLYSKY_2A_PAYLOAD_SIZE : (11 + FLYSKY_FREQUENCY_COUNT);
     A7105ReadFIFO(packet, bytesToRead);
 
     switch (packet[0]) {
@@ -267,7 +267,7 @@ static rx_spi_received_e flySky2AReadAndProcess(uint8_t *payload, const uint32_t
 
             if (rcPacket->type == FLYSKY_2A_PACKET_RC_DATA) {
                 if (payload) {
-                    memcpy(payload, rcPacket->data, 2*FLYSKY_2A_CHANNEL_COUNT);
+                    memcpy(payload, rcPacket->data, sizeof(rcPacket->data));
                 }
 
                 if (sendTelemetry) {
@@ -410,11 +410,22 @@ bool flySkyInit(const rxSpiConfig_t *rxSpiConfig, struct rxRuntimeState_s *rxRun
 void flySkySetRcDataFromPayload(uint16_t *rcData, const uint8_t *payload)
 {
     if (rcData && payload) {
-        uint32_t channelCount;
-        channelCount = (protocol == RX_SPI_A7105_FLYSKY_2A) ? (FLYSKY_2A_CHANNEL_COUNT) : (FLYSKY_CHANNEL_COUNT);
+        if (protocol == RX_SPI_A7105_FLYSKY_2A) {
+            for (unsigned i = 0; i < MAX_FLYSKY_2A_CHANNEL_COUNT - 2; i++) {
+                rcData[i] = (payload[2 * i + 1] & 0x0F) << 8 | payload[2 * i];
+            }
 
-        for (unsigned i = 0; i < channelCount; i++) {
-            rcData[i] = payload[2 * i + 1] << 8 | payload [2 * i + 0];
+            for (unsigned i = 0; i < 2; i++) {
+                const unsigned offset = 1 + i * 6;
+                const uint16_t value = ((payload[offset] >> 4) & 0x0F)
+                    | ((payload[offset + 2] >> 4) & 0x0F) << 4
+                    | ((payload[offset + 4] >> 4) & 0x0F) << 8;
+                rcData[14 + i] = value ? value : 1500;
+            }
+        } else {
+            for (unsigned i = 0; i < FLYSKY_CHANNEL_COUNT; i++) {
+                rcData[i] = payload[2 * i + 1] << 8 | payload[2 * i];
+            }
         }
     }
 }
