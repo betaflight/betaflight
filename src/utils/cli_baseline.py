@@ -625,7 +625,9 @@ def parse_features(cli_c):
     features = {}
     for line, cond in lines_with_conditions(body):
         for literal in string_literals(line):
-            features[literal] = cond
+            # Older firmware lists every feature bit, with "" for an unused one.
+            if literal:
+                features[literal] = cond
     return dict(sorted(features.items()))
 
 

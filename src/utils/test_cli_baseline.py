@@ -263,6 +263,10 @@ class CliTest(unittest.TestCase):
     def test_features(self):
         self.assertEqual(cb.parse_features(CLI_C), {"GPS": None, "RX_PPM": None})
 
+    def test_unused_feature_bits_are_not_features(self):
+        cli_c = 'static const char * const featureNames[] = {\n    "RX_PPM", "", "GPS", "", NULL\n};\n'
+        self.assertEqual(cb.parse_features(cli_c), {"GPS": None, "RX_PPM": None})
+
 
 def baseline(version, settings, features=None, commands=None):
     return {
