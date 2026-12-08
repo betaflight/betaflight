@@ -1265,7 +1265,8 @@ RAM_CODE static void cliRxFailsafe(const char *cmdName, char *cmdline)
 
             ptr = nextArg(ptr);
             if (ptr) {
-                const char *p = strchr(rxFailsafeModeCharacters, *(ptr));
+                // strchr() also matches the terminator, which would index past the table
+                const char *p = *ptr ? strchr(rxFailsafeModeCharacters, *ptr) : NULL;
                 if (p) {
                     const uint8_t requestedMode = p - rxFailsafeModeCharacters;
                     mode = rxFailsafeModesTable[type][requestedMode];
@@ -2062,6 +2063,10 @@ static void printMotorMix(dumpFlags_t dumpMask, const motorMixer_t *customMotorM
 }
 #endif // USE_QUAD_MIXER_ONLY
 
+// Largest accepted |weight| for 'mmix'. Real mixes stay within about +/-2;
+// this leaves room for unusual frames while rejecting nonsense.
+#define MOTOR_MIX_WEIGHT_MAX 10
+
 RAM_CODE static void cliMotorMix(const char *cmdName, char *cmdline)
 {
 #ifdef USE_QUAD_MIXER_ONLY
@@ -2100,30 +2105,35 @@ RAM_CODE static void cliMotorMix(const char *cmdName, char *cmdline)
         ptr = cmdline;
         uint32_t i = atoi(ptr); // get motor number
         if (i < MAX_SUPPORTED_MOTORS) {
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->throttle = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->roll = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->pitch = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->yaw = fastA2F(ptr);
+            // Parse and check all four weights before writing any, so a bad
+            // value leaves the motor's mix unchanged. Non-finite or huge weights
+            // would feed the mixer and are undefined to print (ftoa).
+            float weights[4];
+            for (int axis = 0; axis < 4; axis++) {
+                ptr = nextArg(ptr);
+                if (!ptr) {
+                    break;
+                }
+                weights[axis] = fastA2F(ptr);
                 check++;
             }
             if (check != 4) {
                 cliShowInvalidArgumentCountError(cmdName);
             } else {
-                printMotorMix(DUMP_MASTER, customMotorMixer(0), NULL, NULL);
+                bool inRange = true;
+                for (int axis = 0; axis < 4; axis++) {
+                    inRange = inRange && isfinite(weights[axis]) && fabsf(weights[axis]) <= MOTOR_MIX_WEIGHT_MAX;
+                }
+                if (!inRange) {
+                    cliShowArgumentRangeError(cmdName, "WEIGHT", -MOTOR_MIX_WEIGHT_MAX, MOTOR_MIX_WEIGHT_MAX);
+                } else {
+                    motorMixer_t *mix = customMotorMixerMutable(i);
+                    mix->throttle = weights[0];
+                    mix->roll = weights[1];
+                    mix->pitch = weights[2];
+                    mix->yaw = weights[3];
+                    printMotorMix(DUMP_MASTER, customMotorMixer(0), NULL, NULL);
+                }
             }
         } else {
             cliShowArgumentRangeError(cmdName, "INDEX", 0, MAX_SUPPORTED_MOTORS - 1);
@@ -2404,8 +2414,8 @@ static void printServo(dumpFlags_t dumpMask, const servoParam_t *servoParams, co
     for (uint32_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
         const char *format = "smix reverse %d %d r";
         const servoParam_t *servoConf = &servoParams[i];
-        const servoParam_t *servoConfDefault = &defaultServoParams[i];
         if (defaultServoParams) {
+            const servoParam_t *servoConfDefault = &defaultServoParams[i];
             bool equalsDefault = servoConf->reversedSources == servoConfDefault->reversedSources;
             for (uint32_t channel = 0; channel < INPUT_SOURCE_COUNT; channel++) {
                 equalsDefault = ~(servoConf->reversedSources ^ servoConfDefault->reversedSources) & (1 << channel);
@@ -4410,9 +4420,13 @@ RAM_CODE static void cliMap(const char *cmdName, char *cmdline)
 
 static char *checkCommand(char *cmdline, const char *command)
 {
-    if (!strncasecmp(cmdline, command, strlen(command))   // command names match
-        && (isspace((unsigned)cmdline[strlen(command)]) || cmdline[strlen(command)] == 0)) {
-        return skipSpace(cmdline + strlen(command) + 1);
+    const size_t len = strlen(command);
+    if (!strncasecmp(cmdline, command, len)   // command names match
+        && (isspace((unsigned)cmdline[len]) || cmdline[len] == 0)) {
+        // Skip the separator, but never step past the terminator: a stripped
+        // comment is cut off in place, so its text is still in the buffer after
+        // it and would be parsed as arguments ('defaults #nosave').
+        return skipSpace(cmdline + len + (cmdline[len] ? 1 : 0));
     } else {
         return 0;
     }
