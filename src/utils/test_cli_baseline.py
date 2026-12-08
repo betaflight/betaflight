@@ -343,6 +343,37 @@ class DiffAndRulesTest(unittest.TestCase):
         self.assertIn("transform rule has no numeric scale or offset", problems)
         self.assertIn("setting 'old_name' was removed", problems)
 
+    def test_rules_with_bad_targets_cover_nothing(self):
+        rules = [
+            {"type": "rename", "from": "old_name", "to": "absent", "note": "n"},
+            {"type": "value_map", "name": "mode", "map": {"B": "Z"}, "note": "n"},
+        ]
+        problems = "\n".join(cb.validate(self.old, self.new, self.changes, rules))
+        self.assertIn("'absent' is not a setting in 2026.12.1", problems)
+        self.assertIn("setting 'old_name' was removed", problems)
+        self.assertIn("setting 'mode': values ['B'] were removed", problems)
+
+    def test_rules_that_depend_on_bad_rules_cover_nothing(self):
+        rules = [
+            {"type": "rename", "from": "old_name", "to": "middle_name", "note": "n"},
+            {"type": "rename", "from": "middle_name", "to": "absent", "note": "n"},
+        ]
+        problems = "\n".join(cb.validate(self.old, self.new, self.changes, rules))
+        self.assertIn("'absent' is not a setting in 2026.12.1", problems)
+        self.assertIn("'middle_name' is not a setting in 2026.12.1", problems)
+        self.assertIn("setting 'old_name' was removed", problems)
+
+    def test_value_maps_from_several_series_compose(self):
+        rules = [
+            {"type": "rename", "from": "old_name", "to": "new_name", "note": "n"},
+            {"type": "remove", "name": "gone", "note": "n"},
+            {"type": "value_map", "name": "mode", "map": {"B": "X"}, "note": "n"},
+            {"type": "value_map", "name": "mode", "map": {"X": "D"}, "note": "n"},
+            {"type": "feature", "name": "OLD_FEATURE", "note": "n"},
+            {"type": "command", "name": "serial", "note": "n"},
+        ]
+        self.assertEqual(cb.validate(self.old, self.new, self.changes, rules), [])
+
     def test_rules_from_several_series_compose(self):
         rules = [
             {"type": "rename", "from": "old_name", "to": "middle_name", "note": "n"},
