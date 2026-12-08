@@ -752,7 +752,7 @@ static void osdElementLidarDist(osdElementParms_t *element)
 
         if (dist <= maxRange) {
             if (dist * 4 <= maxRange) {
-                if ((millis() / 250) % 2 == 0) {
+                if (!blinkState) {
                     prefix = SYM_ARROW_SMALL_DOWN;
                 }
             } else {
