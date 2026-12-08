@@ -98,6 +98,20 @@ RULE_TYPES = {
     "feature": ((), ()),
 }
 
+# Fields every rule of a type must carry, besides "type" and "note".
+RULE_REQUIRED = {
+    "rename": ("from", "to"),
+    "remove": ("name",),
+    "reset": ("name",),
+    "reinterpret": ("name",),
+    "value_map": ("name", "map"),
+    "transform": ("name",),
+    "merge": ("from", "to"),
+    "split": ("from", "to"),
+    "command": ("name",),
+    "feature": ("name",),
+}
+
 
 # --------------------------------------------------------------------------
 # Reading the source at a git ref
@@ -552,6 +566,9 @@ def parse_setting(entry, defines, tables):
         setting["type"] = "lookup"
         setting["table"] = table
         setting["values"] = list(tables.get(table, {}).get("values", []))
+        # Values that only some builds accept (e.g. DRONECAN under ENABLE_DRONECAN).
+        if tables.get(table, {}).get("value_conditions"):
+            setting["value_conditions"] = dict(tables[table]["value_conditions"])
     elif mode == "MODE_BITSET":
         setting["type"] = "bitset"
         setting["bit"] = resolve_value(inside, defines)
@@ -786,13 +803,37 @@ def load_rules(rules_dir, old_series, new_series):
     return rules
 
 
+def _rule_names(rule, side):
+    """Setting names a rule reads (side 0, OLD) or writes (side 1, NEW)."""
+    fields = RULE_TYPES.get(rule.get("type"), ((), ()))[side]
+    return {name for field in fields for name in _as_list(rule.get(field))}
+
+
+def _rule_shape_problem(rule):
+    """Why a rule cannot be applied, or None."""
+    kind = rule["type"]
+    missing = [field for field in RULE_REQUIRED[kind] if not rule.get(field)]
+    if missing:
+        return f"{kind} rule has no {', '.join(missing)}"
+    if kind == "value_map" and not isinstance(rule["map"], dict):
+        return "value_map map is not an object"
+    if kind == "transform" and not any(isinstance(rule.get(k), (int, float)) for k in ("scale", "offset")):
+        return "transform rule has no numeric scale or offset"
+    return None
+
+
 def validate(old, new, changes, rules):
-    """Return a list of problems: invalid rules and changes that no rule covers."""
+    """Return a list of problems: invalid rules and changes that no rule covers.
+
+    Rules from several series apply in order, so a name may exist only between
+    them: a rule may read a name an earlier rule wrote, and write a name a later
+    rule reads (A -> B in one series, B -> C in the next)."""
     problems = []
     old_s, new_s = old["settings"], new["settings"]
     old_v, new_v = old["firmware"]["version"], new["firmware"]["version"]
 
-    for rule in rules:
+    valid = []
+    for index, rule in enumerate(rules):
         where = rule.get("_source", "?")
         kind = rule.get("type")
         if kind not in RULE_TYPES:
@@ -800,23 +841,31 @@ def validate(old, new, changes, rules):
             continue
         if not rule.get("note"):
             problems.append(f"{where}: {kind} rule has no note")
+        shape_problem = _rule_shape_problem(rule)
+        if shape_problem:
+            problems.append(f"{where}: {shape_problem}")
+            continue
+        valid.append(rule)
+        written_before = set().union(*(_rule_names(r, 1) for r in rules[:index]))
+        read_after = set().union(*(_rule_names(r, 0) for r in rules[index + 1:]))
         old_fields, new_fields = RULE_TYPES[kind]
         for field in old_fields:
             for name in _as_list(rule.get(field)):
-                if name not in old_s:
+                if name not in old_s and name not in written_before:
                     problems.append(f"{where}: {kind} {field} {name!r} is not a setting in {old_v}")
         for field in new_fields:
             for name in _as_list(rule.get(field)):
-                if name not in new_s:
+                if name not in new_s and name not in read_after:
                     problems.append(f"{where}: {kind} {field} {name!r} is not a setting in {new_v}")
-        if kind == "value_map" and rule.get("name") in new_s:
+        if kind == "value_map" and rule["name"] in new_s:
             allowed = all_values(new_s[rule["name"]])
-            for target in (rule.get("map") or {}).values():
+            for target in rule["map"].values():
                 if allowed and target not in allowed:
                     problems.append(f"{where}: value_map target {target!r} is not allowed for {rule['name']!r}")
-        if kind == "transform" and rule.get("name") in new_s:
+        if kind == "transform" and rule["name"] in new_s:
             if any(v["type"] != "range" for v in variants(new_s[rule["name"]])):
                 problems.append(f"{where}: transform on non-numeric setting {rule['name']!r}")
+    rules = valid
 
     def covered(name, kinds, fields):
         return any(

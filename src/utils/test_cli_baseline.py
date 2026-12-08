@@ -263,6 +263,12 @@ class CliTest(unittest.TestCase):
     def test_features(self):
         self.assertEqual(cb.parse_features(CLI_C), {"GPS": None, "RX_PPM": None})
 
+    def test_lookup_value_conditions_are_kept(self):
+        tables = {"TABLE_X": {"values": ["A", "B"], "value_conditions": {"B": "USE_B"}}}
+        entry = '{ "x", VAR_UINT8 | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_X }, PG_X, 0 }'
+        _name, setting = cb.parse_setting(entry, {}, tables)
+        self.assertEqual(setting["value_conditions"], {"B": "USE_B"})
+
     def test_unused_feature_bits_are_not_features(self):
         cli_c = 'static const char * const featureNames[] = {\n    "RX_PPM", "", "GPS", "", NULL\n};\n'
         self.assertEqual(cb.parse_features(cli_c), {"GPS": None, "RX_PPM": None})
@@ -326,6 +332,27 @@ class DiffAndRulesTest(unittest.TestCase):
         self.assertIn("value_map target 'Z'", problems)
         self.assertIn("remove rule has no note", problems)
         self.assertIn("unknown rule type 'teleport'", problems)
+
+    def test_rules_missing_fields_cover_nothing(self):
+        rules = [
+            {"type": "rename", "from": "old_name", "note": "n"},
+            {"type": "transform", "name": "kept", "note": "n"},
+        ]
+        problems = "\n".join(cb.validate(self.old, self.new, self.changes, rules))
+        self.assertIn("rename rule has no to", problems)
+        self.assertIn("transform rule has no numeric scale or offset", problems)
+        self.assertIn("setting 'old_name' was removed", problems)
+
+    def test_rules_from_several_series_compose(self):
+        rules = [
+            {"type": "rename", "from": "old_name", "to": "middle_name", "note": "n"},
+            {"type": "rename", "from": "middle_name", "to": "new_name", "note": "n"},
+            {"type": "remove", "name": "gone", "note": "n"},
+            {"type": "value_map", "name": "mode", "map": {"B": "D"}, "note": "n"},
+            {"type": "feature", "name": "OLD_FEATURE", "note": "n"},
+            {"type": "command", "name": "serial", "note": "n"},
+        ]
+        self.assertEqual(cb.validate(self.old, self.new, self.changes, rules), [])
 
     def test_migration_records_uncovered_problems(self):
         problems = cb.validate(self.old, self.new, self.changes, [])
