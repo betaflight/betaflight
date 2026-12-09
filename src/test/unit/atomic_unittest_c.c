@@ -1,3 +1,4 @@
+#include "platform.h"
 #include "build/atomic.h"
 
 struct barrierTrace {

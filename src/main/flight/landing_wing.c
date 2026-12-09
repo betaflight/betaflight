@@ -663,7 +663,6 @@ landingWingPhase_e landingWingGetPhase(void)
     return landing.phase;
 }
 
-#ifdef UNIT_TEST
 uint8_t landingWingGetAttempts(void)
 {
     return landing.attempts;
@@ -678,7 +677,6 @@ float landingWingGetFinalCourseDeg(void)
 {
     return landing.hasPattern ? landing.finalCourseDeg : -1.0f;
 }
-#endif
 
 // The heading to land on, turned about when the wind measured round the loiter would have the
 // aircraft land with more tailwind than it may.
