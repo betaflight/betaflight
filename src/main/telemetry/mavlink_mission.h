@@ -35,5 +35,7 @@
 void mavMissionInit(void);
 bool mavMissionHandleMessage(const mavlink_message_t *msg);
 void mavMissionUpdate(timeMs_t nowMs);
+void mavMissionSendCurrent(void);
+void mavMissionSaveIfDisarmed(void);
 
 #endif

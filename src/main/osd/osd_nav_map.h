@@ -33,9 +33,7 @@ void osdElementNavMap(osdElementParms_t *element);
 // with unit tests
 uint32_t osdNavMapSelectScaleM(uint32_t requiredWidthM);
 
-#ifdef UNIT_TEST
 void osdNavMapResetRenderStateForTest(void);
 uint32_t osdNavMapScaleMForTest(void);
-#endif
 
 #endif // USE_OSD_NAV_MAP

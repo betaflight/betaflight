@@ -67,6 +67,7 @@ extern "C" {
 
     #include "rx/rx.h"
 
+    #include "sensors/acceleration.h"
     #include "sensors/battery.h"
 
     attitudeEulerAngles_t attitude;
@@ -525,6 +526,7 @@ extern "C" {
     bool areMotorsRunning(void){ return true; }
     bool pidOsdAntiGravityActive(void) { return false; }
     bool failsafeIsActive(void) { return false; }
+    bool failsafeGcsLossActive(void) { return false; }
     bool failsafeIsReceivingRxData(void) { return true; }
     bool gpsIsHealthy(void) { return true; }
     bool gpsRescueIsConfigured(void) { return false; }
