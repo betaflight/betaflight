@@ -376,6 +376,9 @@ TEST(VtxTest, ArmedUpdatesRequireConfiguration)
 TEST(VtxTest, ArmedPitFrequencyNotApplied)
 {
     // given — pit mode active on AUX1, updates while armed enabled
+    const modeActivationCondition_t savedCondition = *modeActivationConditionsMutable(0);
+    const float savedAux1 = rcData[AUX1];
+
     vtxCommonSetDevice(&stubVtxDevice);
     vtxSettingsConfigMutable()->band = 0;
     vtxSettingsConfigMutable()->freq = 5800;
@@ -405,7 +408,12 @@ TEST(VtxTest, ArmedPitFrequencyNotApplied)
     EXPECT_EQ(0u, stubSetFrequencyCount);
     EXPECT_EQ(5740, stubFrequency);
 
-    // cleanup
+    // cleanup — leave pit mode inactive for the tests that run after this one
+    *modeActivationConditionsMutable(0) = savedCondition;
+    analyzeModeActivationConditions();
+    rcData[AUX1] = savedAux1;
+    updateActivatedModes();
+
     vtxCommonSetDevice(&testVtxDevice);
     vtxSettingsConfigMutable()->armedUpdates = 0;
 }
