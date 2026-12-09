@@ -124,6 +124,13 @@ void vtxInit(void)
     }
 }
 
+#if defined(VTX_SETTINGS_FREQCMD)
+static bool isPitModeFrequencyActive(void)
+{
+    return IS_RC_MODE_ACTIVE(BOXVTXPITMODE) && vtxSettingsConfig()->pitModeFreq;
+}
+#endif
+
 STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
 {
     vtxSettingsConfig_t settings = {
@@ -136,7 +143,7 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
     };
 
 #if defined(VTX_SETTINGS_FREQCMD)
-    if (IS_RC_MODE_ACTIVE(BOXVTXPITMODE) && settings.pitModeFreq) {
+    if (isPitModeFrequencyActive()) {
         settings.band = 0;
         settings.freq = settings.pitModeFreq;
         settings.power = VTX_TABLE_DEFAULT_POWER;
@@ -176,14 +183,17 @@ static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 #if defined(VTX_SETTINGS_FREQCMD)
 static bool vtxProcessFrequency(vtxDevice_t *vtxDevice)
 {
-    if (isVtxUpdateAllowed()) {
-        uint16_t vtxFreq;
-        if (vtxCommonGetFrequency(vtxDevice, &vtxFreq)) {
-            const vtxSettingsConfig_t settings = vtxGetSettings();
-            if (vtxFreq != settings.freq) {
-                vtxCommonSetFrequency(vtxDevice, settings.freq);
-                return true;
-            }
+    // Pit mode frequency switching stays disarmed-only.
+    if (!isVtxUpdateAllowed() || (ARMING_FLAG(ARMED) && isPitModeFrequencyActive())) {
+        return false;
+    }
+
+    uint16_t vtxFreq;
+    if (vtxCommonGetFrequency(vtxDevice, &vtxFreq)) {
+        const vtxSettingsConfig_t settings = vtxGetSettings();
+        if (vtxFreq != settings.freq) {
+            vtxCommonSetFrequency(vtxDevice, settings.freq);
+            return true;
         }
     }
     return false;

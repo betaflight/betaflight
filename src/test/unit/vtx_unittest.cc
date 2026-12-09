@@ -372,6 +372,44 @@ TEST(VtxTest, ArmedUpdatesRequireConfiguration)
     vtxSettingsConfigMutable()->armedUpdates = 0;
 }
 
+// Pit mode frequency switching stays disarmed-only, even with armed updates enabled.
+TEST(VtxTest, ArmedPitFrequencyNotApplied)
+{
+    // given — pit mode active on AUX1, updates while armed enabled
+    vtxCommonSetDevice(&stubVtxDevice);
+    vtxSettingsConfigMutable()->band = 0;
+    vtxSettingsConfigMutable()->freq = 5800;
+    vtxSettingsConfigMutable()->pitModeFreq = 5300;
+    vtxSettingsConfigMutable()->power = 1;
+    vtxSettingsConfigMutable()->armedUpdates = 1;
+    stubFrequency = 5740;
+    stubSetFrequencyCount = 0;
+
+    modeActivationConditionsMutable(0)->auxChannelIndex = 0;
+    modeActivationConditionsMutable(0)->modeId = BOXVTXPITMODE;
+    modeActivationConditionsMutable(0)->range.startStep = CHANNEL_VALUE_TO_STEP(1750);
+    modeActivationConditionsMutable(0)->range.endStep = CHANNEL_VALUE_TO_STEP(CHANNEL_RANGE_MAX);
+    analyzeModeActivationConditions();
+    rcData[AUX1] = rcUsToNorm(1800);
+    updateActivatedModes();
+    EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
+
+    // when armed
+    ENABLE_ARMING_FLAG(ARMED);
+    for (int i = 0; i < 4; i++) {
+        vtxUpdate(0);
+    }
+    DISABLE_ARMING_FLAG(ARMED);
+
+    // expect — the pit frequency is not sent
+    EXPECT_EQ(0u, stubSetFrequencyCount);
+    EXPECT_EQ(5740, stubFrequency);
+
+    // cleanup
+    vtxCommonSetDevice(&testVtxDevice);
+    vtxSettingsConfigMutable()->armedUpdates = 0;
+}
+
 // STUBS
 extern "C" {
     uint8_t activePidLoopDenom = 1;
