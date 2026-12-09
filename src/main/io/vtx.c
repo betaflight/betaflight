@@ -47,7 +47,7 @@
 
 #include "vtx.h"
 
-PG_REGISTER_WITH_RESET_FN(vtxSettingsConfig_t, vtxSettingsConfig, PG_VTX_SETTINGS_CONFIG, 1);
+PG_REGISTER_WITH_RESET_FN(vtxSettingsConfig_t, vtxSettingsConfig, PG_VTX_SETTINGS_CONFIG, 2);
 
 void pgResetFn_vtxSettingsConfig(vtxSettingsConfig_t *vtxSettingsConfig)
 {
@@ -65,6 +65,7 @@ void pgResetFn_vtxSettingsConfig(vtxSettingsConfig_t *vtxSettingsConfig)
     vtxSettingsConfig->pitModeFreq = VTX_TABLE_DEFAULT_PITMODE_FREQ;
     vtxSettingsConfig->lowPowerDisarm = VTX_LOW_POWER_DISARM_OFF;
     vtxSettingsConfig->softserialAlt = 0;
+    vtxSettingsConfig->armedUpdates = 0;
 #if defined(USE_VTX_SMARTAUDIO) && defined(VTX_SMARTAUDIO_UART)
     vtxSettingsConfig->vtx_type = VTXDEV_SMARTAUDIO;
     vtxSettingsConfig->vtx_uart = VTX_SMARTAUDIO_UART;
@@ -151,9 +152,14 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
     return settings;
 }
 
+static bool isVtxUpdateAllowed(void)
+{
+    return !ARMING_FLAG(ARMED) || vtxSettingsConfig()->armedUpdates;
+}
+
 static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 {
-    if (!ARMING_FLAG(ARMED)) {
+    if (isVtxUpdateAllowed()) {
         uint8_t vtxBand;
         uint8_t vtxChan;
         if (vtxCommonGetBandAndChannel(vtxDevice, &vtxBand, &vtxChan)) {
@@ -170,7 +176,7 @@ static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 #if defined(VTX_SETTINGS_FREQCMD)
 static bool vtxProcessFrequency(vtxDevice_t *vtxDevice)
 {
-    if (!ARMING_FLAG(ARMED)) {
+    if (isVtxUpdateAllowed()) {
         uint16_t vtxFreq;
         if (vtxCommonGetFrequency(vtxDevice, &vtxFreq)) {
             const vtxSettingsConfig_t settings = vtxGetSettings();
@@ -291,7 +297,7 @@ void vtxUpdate(timeUs_t currentTimeUs)
             currentSchedule = (currentSchedule + 1) % VTX_PARAM_COUNT;
         } while (!vtxUpdatePending && currentSchedule != startingSchedule);
 
-        if (!ARMING_FLAG(ARMED) || vtxUpdatePending) {
+        if (isVtxUpdateAllowed() || vtxUpdatePending) {
             vtxCommonProcess(vtxDevice, currentTimeUs);
         }
     }
