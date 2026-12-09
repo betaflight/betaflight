@@ -878,25 +878,25 @@ TEST(PsasTrimming, InitZeroMaskTurnsOffState)
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   0.0f);
 }
 
-TEST(PsasTrimming, InitDisablesOnlyDisabledAxes)
+TEST(PsasTrimming, InitReplacesPreviousOutputsWithNeutral)
 {
-    // Additional coverage: mask 0x05 (ROLL|YAW) — PITCH must be zeroed,
-    // while ROLL/YAW are preserved (clamped to outputRange).
+    // Enabled axes are reset to their configured neutral position (0 here),
+    // not to the outputs left over from a previous session.
     setupTrimming(0x07, 1, 100, 10, 100);
     psasTrimmingData.output[FD_ROLL]  =  5.0f;
     psasTrimmingData.output[FD_PITCH] =  7.0f;
-    psasTrimmingData.output[FD_YAW]   = 15.0f; // > limit → must be clamped
+    psasTrimmingData.output[FD_YAW]   = 15.0f;
 
     psasProfile_t profile = {};
-    profile.psas_trim_enabled_mask = 0x05;
+    profile.psas_trim_enabled_mask = 0x05; // ROLL | YAW
     profile.psas_trim_lowpass_time = 0;
     profile.psas_trim_limit        = 10;
 
     psasTrimmingInit(&profile);
 
-    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),   5.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),   0.0f);
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH),  0.0f);
-    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f); // clamped
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),    0.0f);
 }
 
 TEST(PsasTrimming, SetStateIgnoredWithZeroMask)
@@ -934,19 +934,20 @@ TEST(PsasTrimming, AdjustmentIgnoresDisabledAxes)
 TEST(PsasTrimming, AdjustmentAccumulatesOutputWithStick)
 {
     // filter k=1 → stickFiltered = deflection * 100 = 50
-    // output += 50 * rate(1.0) * dT(0.001) = 0.05 by one step
+    // deadband = 1 * 0.1 = 0.1 → effective = 50 - 0.1 = 49.9
+    // output += 49.9 * rate(1.0) * dT(0.001) = 0.0499 per step
     setupTrimming(0x07, 1, 100, 50, 100);
     testRcDeflection[FD_ROLL] = 0.5f;
     setPsasTrimmingState(TRIMMING_ADJUSTMENT);
 
     psasTrimmingUpdate();
-    EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), 0.05f, 1e-5f);
+    EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), 0.0499f, 1e-5f);
 
     psasTrimmingUpdate();
-    EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), 0.10f, 1e-5f);
+    EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), 0.0998f, 1e-5f);
 
     for (int i = 0; i < 8; i++) psasTrimmingUpdate();
-    EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), 0.50f, 1e-4f);
+    EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), 0.499f, 1e-4f);
 }
 
 TEST(PsasTrimming, AdjustmentRespectsDeadband)
@@ -1003,4 +1004,28 @@ TEST(PsasTrimming, OffStateDecaysOutput)
     const float expected = initial * powf(0.99f, 100.0f);
     EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), expected, 1e-4f);
     EXPECT_LT(getPsasTrimmingOutput(FD_ROLL), initial);
+}
+
+TEST(PsasTrimming, InitAppliesClampedNonzeroNeutralPositions)
+{
+    // Nonzero neutral positions are applied to enabled axes and clamped to
+    // the output range; disabled axes stay at zero.
+    setupTrimming(0x07, 1, 100, 50, 100);
+    psasTrimmingData.output[FD_ROLL]  = 1.0f;
+    psasTrimmingData.output[FD_PITCH] = 2.0f;
+    psasTrimmingData.output[FD_YAW]   = 3.0f;
+
+    psasProfile_t profile = {};
+    profile.psas_trim_enabled_mask = 0x05; // ROLL | YAW
+    profile.psas_trim_lowpass_time = 0;
+    profile.psas_trim_limit        = 10;
+    profile.psas_trim_neutral[FD_ROLL]  =  4.0f;  // within range → kept
+    profile.psas_trim_neutral[FD_PITCH] =  8.0f;  // disabled → ignored
+    profile.psas_trim_neutral[FD_YAW]   = 20.0f;  // clamped to +10
+
+    psasTrimmingInit(&profile);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),   4.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH),  0.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f);
 }
