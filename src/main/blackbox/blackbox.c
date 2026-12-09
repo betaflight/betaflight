@@ -1283,7 +1283,6 @@ static void writeGPSFrame(timeUs_t currentTimeUs)
  */
 static void loadMainState(timeUs_t currentTimeUs)
 {
-#ifndef UNIT_TEST
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
 
     blackboxCurrent->time = currentTimeUs;
@@ -1366,9 +1365,6 @@ static void loadMainState(timeUs_t currentTimeUs)
         blackboxCurrent->servo[i] = servo[i];
     }
 #endif
-#else
-    UNUSED(currentTimeUs);
-#endif // UNIT_TEST
 }
 
 /**
@@ -1522,7 +1518,6 @@ STATIC_UNIT_TESTED char *blackboxGetStartDateTime(char *buf)
  */
 static bool blackboxWriteSysinfo(void)
 {
-#ifndef UNIT_TEST
     const uint16_t motorOutputLowInt = lrintf(getMotorOutputLow());
     const uint16_t motorOutputHighInt = lrintf(getMotorOutputHigh());
 
@@ -2065,7 +2060,6 @@ static bool blackboxWriteSysinfo(void)
     }
 
     xmitState.headerIndex++;
-#endif // UNIT_TEST
     return false;
 }
 

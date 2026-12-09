@@ -327,7 +327,7 @@
 #endif
 #endif
 
-#if ENABLE_RX_SPI && !defined(CLOUD_BUILD) && !defined(USE_CONFIG) && !defined(SITL) && !defined(USE_RX_SPI)
+#if ENABLE_RX_SPI && !defined(CLOUD_BUILD) && !defined(USE_CONFIG) && !defined(HOSTED_BUILD) && !defined(USE_RX_SPI)
 #define USE_RX_SPI
 #define USE_RX_CC2500
 #define USE_RX_EXPRESSLRS
@@ -724,11 +724,6 @@
 #define USE_WS2811_SINGLE_COLOUR
 #endif
 
-#if !defined(ENABLE_SIMULATOR)
-#define ENABLE_SIMULATOR 0
-#endif
-
-#if ENABLE_SIMULATOR
 #if !defined(ENABLE_SIMULATOR_MULTITHREAD)
 #define ENABLE_SIMULATOR_MULTITHREAD 0
 #endif
@@ -737,28 +732,6 @@
 #endif
 #if !defined(ENABLE_SIMULATOR_GYROPID_SYNC)
 #define ENABLE_SIMULATOR_GYROPID_SYNC 0
-#endif
-#else
-#if defined(ENABLE_SIMULATOR_MULTITHREAD)
-#warning ENABLE_SIMULATOR_MULTITHREAD defined without ENABLE_SIMULATOR
-#else
-#define ENABLE_SIMULATOR_MULTITHREAD 0
-#endif
-#if defined(ENABLE_SIMULATOR_IMU_SYNC)
-#warning ENABLE_SIMULATOR_IMU_SYNC defined without ENABLE_SIMULATOR
-#else
-#define ENABLE_SIMULATOR_IMU_SYNC 0
-#endif
-#if defined(ENABLE_SIMULATOR_GYROPID_SYNC)
-#warning ENABLE_SIMULATOR_GYROPID_SYNC defined without ENABLE_SIMULATOR
-#else
-#define ENABLE_SIMULATOR_GYROPID_SYNC 0
-#endif
-#endif
-
-#if ENABLE_SIMULATOR || defined(UNIT_TEST)
-// This feature uses 'arm_math.h', which does not exist for x86.
-#undef USE_DYN_NOTCH_FILTER
 #endif
 
 #ifndef USE_CMS
@@ -1069,6 +1042,12 @@ extern struct linker_symbol __fontdata_end;
 // arming-disable flag — there is no bypass.
 #if !defined(ENABLE_REMOTE_ARM)
 #define ENABLE_REMOTE_ARM 0
+#endif
+
+#if !defined(ENABLE_MSP_ARMING_DISABLE)
+#define ENABLE_MSP_ARMING_DISABLE 1
+#elif !ENABLE_MSP_ARMING_DISABLE && !defined(HOSTED_BUILD)
+#error "ENABLE_MSP_ARMING_DISABLE 0 needs a hosted build"
 #endif
 
 // GCS-loss failsafe over MAVLink is opt-in at compile time.

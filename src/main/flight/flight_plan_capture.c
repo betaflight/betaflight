@@ -141,7 +141,6 @@ const char *flightPlanCaptureOsdMessage(void)
     return msgText;
 }
 
-#ifdef UNIT_TEST
 void flightPlanCaptureResetForTest(void)
 {
     switchWas = false;
@@ -152,6 +151,5 @@ void flightPlanCaptureResetForTest(void)
     msgValid = false;
     msgExpireUs = 0;
 }
-#endif
 
 #endif // ENABLE_FLIGHT_PLAN && !USE_WING

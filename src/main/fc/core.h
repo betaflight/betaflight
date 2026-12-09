@@ -56,9 +56,6 @@ typedef enum {
     DISARM_REASON_LANDING           = 9,
     DISARM_REASON_CRASHFLIP         = 10,
     DISARM_REASON_LAUNCH_ABORT      = 11,
-#ifdef UNIT_TEST
-    DISARM_REASON_SYSTEM            = 255,
-#endif
 } flightLogDisarmReason_e;
 
 #ifdef USE_LAUNCH_CONTROL
