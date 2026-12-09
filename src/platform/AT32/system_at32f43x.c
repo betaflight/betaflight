@@ -100,7 +100,7 @@ static void init_sram_config(void)
                 flash_eopb0_config(sram_cfg);
                 systemReset();
             }
-        }else{
+        } else {
             //flash power supply is not steady ,reset and try again
             systemReset(); 
         }
