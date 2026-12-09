@@ -43,6 +43,8 @@ extern "C" {
     #include "io/gps.h"
     #include "io/serial.h"
 
+    #include "scheduler/scheduler.h"
+
     #include "sensors/barometer.h"
     #include "sensors/battery.h"
     #include "sensors/sensors.h"
@@ -66,6 +68,9 @@ extern "C" {
     void addGPSCoordinates(HOTT_GPS_MSG_t *hottGPSMessage, int32_t latitude, int32_t longitude);
     void hottEncodeClimbrate(int32_t vario, uint8_t *climbrateL, uint8_t *climbrateH, uint8_t *climbrate3s);
     extern int16_t testVario;
+    extern timeDelta_t testTelemetryTaskPeriodUs;
+    extern serialPortIdentifier_e testTelemetryProviderPort;
+    extern bool testTelemetryEnabled;
 }
 // See http://en.wikipedia.org/wiki/Geographic_coordinate_conversion
 
@@ -264,6 +269,31 @@ TEST(TelemetryHottTest, PrepareGPSMessage_ClimbrateWithAndWithoutFix)
     testVario = 0;
 }
 
+TEST(TelemetryHottTest, TaskRateRaisedWhileHottTelemetryIsEnabled)
+{
+    // given HoTT telemetry on a port, and the telemetry task at its default rate
+    testTelemetryProviderPort = SERIAL_PORT_USART1;
+    testTelemetryTaskPeriodUs = TASK_PERIOD_HZ(250);
+    testTelemetryEnabled = true;
+    initHoTTTelemetry();
+
+    // when the port is opened
+    checkHoTTTelemetryState();
+
+    // then the task runs at 1 kHz, so the bytes are sent about 1 ms apart
+    EXPECT_EQ(testTelemetryTaskPeriodUs, TASK_PERIOD_HZ(1000));
+
+    // when the port is freed again
+    testTelemetryEnabled = false;
+    checkHoTTTelemetryState();
+
+    // then the task is back at the rate it had before
+    EXPECT_EQ(testTelemetryTaskPeriodUs, TASK_PERIOD_HZ(250));
+
+    testTelemetryProviderPort = SERIAL_PORT_NONE;
+    testTelemetryEnabled = true;
+}
+
 // STUBS
 
 extern "C" {
@@ -295,6 +325,22 @@ uint32_t millis(void)
 }
 
 uint32_t micros(void) { return 0; }
+
+timeDelta_t testTelemetryTaskPeriodUs = TASK_PERIOD_HZ(250);
+
+void getTaskInfo(taskId_e taskId, taskInfo_t *taskInfo)
+{
+    UNUSED(taskId);
+    taskInfo->desiredPeriodUs = testTelemetryTaskPeriodUs;
+}
+
+void rescheduleTask(taskId_e taskId, timeDelta_t newPeriodUs)
+{
+    UNUSED(taskId);
+    testTelemetryTaskPeriodUs = newPeriodUs;
+}
+
+static serialPort_t testHottPort;
 
 uint32_t serialRxBytesWaiting(const serialPort_t *instance)
 {
@@ -336,7 +382,8 @@ serialPort_t *openSerialPort(serialPortIdentifier_e identifier, serialPortFuncti
     UNUSED(mode);
     UNUSED(options);
 
-    return NULL;
+    testHottPort.identifier = identifier;
+    return &testHottPort;
 }
 
 void closeSerialPort(serialPort_t *serialPort)
@@ -350,9 +397,11 @@ bool sensors(uint32_t mask)
     return false;
 }
 
+bool testTelemetryEnabled = true;
+
 bool telemetryDetermineEnabledState(portSharing_e)
 {
-    return true;
+    return testTelemetryEnabled;
 }
 
 bool telemetryIsSensorEnabled(sensor_e sensor)
@@ -366,9 +415,11 @@ portSharing_e determinePortSharing(serialPortIdentifier_e, serialPortFunction_e)
     return PORTSHARING_NOT_SHARED;
 }
 
+serialPortIdentifier_e testTelemetryProviderPort = SERIAL_PORT_NONE;
+
 serialPortIdentifier_e telemetryProviderPort(uint8_t)
 {
-    return SERIAL_PORT_NONE;
+    return testTelemetryProviderPort;
 }
 
 batteryState_e getBatteryState(void)

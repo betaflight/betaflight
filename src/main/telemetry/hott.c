@@ -82,14 +82,14 @@
 #include "sensors/barometer.h"
 #include "sensors/sensors.h"
 
+#include "scheduler/scheduler.h"
+
 #include "telemetry/hott.h"
 #include "telemetry/telemetry.h"
 
 #if defined(USE_HOTT_TEXTMODE) && defined(USE_CMS)
-#include "scheduler/scheduler.h"
 #include "io/displayport_hott.h"
 
-#define HOTT_TEXTMODE_TASK_PERIOD 1000
 #define HOTT_TEXTMODE_RX_SCHEDULE 5000
 #define HOTT_TEXTMODE_TX_DELAY_US 1000
 #endif
@@ -99,6 +99,9 @@
 #define HOTT_MESSAGE_PREPARATION_FREQUENCY_10_HZ ((1000 * 1000) / 10)
 #define HOTT_RX_SCHEDULE 4000
 #define HOTT_TX_DELAY_US 1000
+// One byte is sent per telemetry task run, at least HOTT_TX_DELAY_US apart. The task has to run
+// at least this often for the bytes to actually be sent about HOTT_TX_DELAY_US apart.
+#define HOTT_TASK_RATE_HZ 1000
 #define MILLISECONDS_IN_A_SECOND 1000
 
 static uint32_t rxSchedule = HOTT_RX_SCHEDULE;
@@ -124,6 +127,7 @@ static serialPortIdentifier_e telemetryPort = SERIAL_PORT_NONE;
 
 static bool hottTelemetryEnabled =  false;
 static portSharing_e hottPortSharing;
+static timeDelta_t telemetryTaskPeriodUs = 0; // task period before HoTT raised it, 0 if not raised
 
 static HOTT_GPS_MSG_t hottGPSMessage;
 static HOTT_EAM_MSG_t hottEAMMessage;
@@ -131,7 +135,6 @@ static HOTT_EAM_MSG_t hottEAMMessage;
 #if defined(USE_HOTT_TEXTMODE) && defined(USE_CMS)
 static hottTextModeMsg_t hottTextModeMessage;
 static bool textmodeIsAlive = false;
-static int32_t telemetryTaskPeriod = 0;
 
 static void initialiseTextmodeMessage(hottTextModeMsg_t *msg)
 {
@@ -347,8 +350,27 @@ static void hottSerialWrite(uint8_t c)
     serialWrite(hottPort, c);
 }
 
+static void hottRaiseTaskRate(void)
+{
+    if (telemetryTaskPeriodUs == 0) {
+        taskInfo_t taskInfo;
+        getTaskInfo(TASK_TELEMETRY, &taskInfo);
+        telemetryTaskPeriodUs = taskInfo.desiredPeriodUs;
+    }
+    rescheduleTask(TASK_TELEMETRY, TASK_PERIOD_HZ(HOTT_TASK_RATE_HZ));
+}
+
+static void hottRestoreTaskRate(void)
+{
+    if (telemetryTaskPeriodUs > 0) {
+        rescheduleTask(TASK_TELEMETRY, telemetryTaskPeriodUs);
+        telemetryTaskPeriodUs = 0;
+    }
+}
+
 void freeHoTTTelemetryPort(void)
 {
+    hottRestoreTaskRate();
     closeSerialPort(hottPort);
     hottPort = NULL;
     hottTelemetryEnabled = false;
@@ -441,6 +463,7 @@ void configureHoTTTelemetryPort(void)
     }
 
     hottConfigurePortForRX();
+    hottRaiseTaskRate();
 
     hottTelemetryEnabled = true;
 }
@@ -476,24 +499,12 @@ static void hottPrepareMessages(void)
 #if defined(USE_HOTT_TEXTMODE) && defined(USE_CMS)
 static void hottTextmodeStart(void)
 {
-    // Increase menu speed
-    taskInfo_t taskInfo;
-    getTaskInfo(TASK_TELEMETRY, &taskInfo);
-    telemetryTaskPeriod = taskInfo.desiredPeriodUs;
-    rescheduleTask(TASK_TELEMETRY, TASK_PERIOD_HZ(HOTT_TEXTMODE_TASK_PERIOD));
-
     rxSchedule = HOTT_TEXTMODE_RX_SCHEDULE;
     txDelayUs = HOTT_TEXTMODE_TX_DELAY_US;
 }
 
 static void hottTextmodeStop(void)
 {
-    // Set back to avoid slow down of the FC
-    if (telemetryTaskPeriod > 0) {
-        rescheduleTask(TASK_TELEMETRY, telemetryTaskPeriod);
-        telemetryTaskPeriod = 0;
-    }
-
     rxSchedule = HOTT_RX_SCHEDULE;
     txDelayUs = HOTT_TX_DELAY_US;
 }
