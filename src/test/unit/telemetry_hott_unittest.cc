@@ -269,29 +269,37 @@ TEST(TelemetryHottTest, PrepareGPSMessage_ClimbrateWithAndWithoutFix)
     testVario = 0;
 }
 
-TEST(TelemetryHottTest, TaskRateRaisedWhileHottTelemetryIsEnabled)
+static void checkTaskRateRaisedAndRestored(timeDelta_t basePeriodUs)
 {
-    // given HoTT telemetry on a port, and the telemetry task at its default rate
+    // given HoTT telemetry on a port, opened at boot before tasksInit() sets the base rate
     testTelemetryProviderPort = SERIAL_PORT_USART1;
     testTelemetryTaskPeriodUs = TASK_PERIOD_HZ(250);
     testTelemetryEnabled = true;
     initHoTTTelemetry();
-
-    // when the port is opened
     checkHoTTTelemetryState();
+    testTelemetryTaskPeriodUs = basePeriodUs; // tasksInit()
 
-    // then the task runs at 1 kHz, so the bytes are sent about 1 ms apart
+    // when the telemetry task runs
+    handleHoTTTelemetry(0);
+
+    // then it runs at 1 kHz, so the bytes are sent about 1 ms apart
     EXPECT_EQ(testTelemetryTaskPeriodUs, TASK_PERIOD_HZ(1000));
 
     // when the port is freed again
     testTelemetryEnabled = false;
     checkHoTTTelemetryState();
 
-    // then the task is back at the rate it had before
-    EXPECT_EQ(testTelemetryTaskPeriodUs, TASK_PERIOD_HZ(250));
+    // then the task is back at its base rate
+    EXPECT_EQ(testTelemetryTaskPeriodUs, basePeriodUs);
 
     testTelemetryProviderPort = SERIAL_PORT_NONE;
     testTelemetryEnabled = true;
+}
+
+TEST(TelemetryHottTest, TaskRateRaisedWhileHottTelemetryIsEnabled)
+{
+    checkTaskRateRaisedAndRestored(TASK_PERIOD_HZ(250)); // default
+    checkTaskRateRaisedAndRestored(TASK_PERIOD_HZ(500)); // CRSF and Jeti receivers
 }
 
 // STUBS

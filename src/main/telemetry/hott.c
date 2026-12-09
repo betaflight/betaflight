@@ -350,14 +350,17 @@ static void hottSerialWrite(uint8_t c)
     serialWrite(hottPort, c);
 }
 
+// Called from the telemetry task, so only after tasksInit() has set the task's base period
+// (e.g. 500 Hz for CRSF and Jeti receivers), which is kept for hottRestoreTaskRate().
 static void hottRaiseTaskRate(void)
 {
-    if (telemetryTaskPeriodUs == 0) {
-        taskInfo_t taskInfo;
-        getTaskInfo(TASK_TELEMETRY, &taskInfo);
-        telemetryTaskPeriodUs = taskInfo.desiredPeriodUs;
+    if (telemetryTaskPeriodUs > 0) {
+        return;
     }
-    rescheduleTask(TASK_TELEMETRY, TASK_PERIOD_HZ(HOTT_TASK_RATE_HZ));
+    taskInfo_t taskInfo;
+    getTaskInfo(TASK_TELEMETRY, &taskInfo);
+    telemetryTaskPeriodUs = taskInfo.desiredPeriodUs;
+    rescheduleTask(TASK_TELEMETRY, MIN(telemetryTaskPeriodUs, TASK_PERIOD_HZ(HOTT_TASK_RATE_HZ)));
 }
 
 static void hottRestoreTaskRate(void)
@@ -463,7 +466,6 @@ void configureHoTTTelemetryPort(void)
     }
 
     hottConfigurePortForRX();
-    hottRaiseTaskRate();
 
     hottTelemetryEnabled = true;
 }
@@ -711,6 +713,8 @@ void handleHoTTTelemetry(timeUs_t currentTimeUs)
     if (!hottTelemetryEnabled) {
         return;
     }
+
+    hottRaiseTaskRate();
 
     if (!hottIsSending && shouldPrepareHoTTMessages(currentTimeUs)) {
         hottPrepareMessages();
