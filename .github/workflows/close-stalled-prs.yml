@@ -1,11 +1,12 @@
 name: Close stalled pull requests
 
-# Closes pull requests that have had the "Rebase Required" label, and no new
-# commits, for STALLED_DAYS.
+# Closes pull requests that wait for the author for more than STALLED_DAYS.
+# A pull request waits for the author when it has one of LABELS, and the
+# author has not pushed a commit or commented since a maintainer added it.
+# When the author replies, the pull request stays open until a maintainer
+# adds the label again, which starts the count again.
 # stale.yaml does not catch these: it exempts every pull request with a
 # milestone, and moving milestones after a release counts as activity.
-# The label date is the measure, because a maintainer removes the label when
-# the branch is rebased.
 
 on:
   workflow_dispatch:
@@ -22,7 +23,8 @@ permissions:
   pull-requests: write
 
 env:
-  LABEL: Rebase Required
+  # Comma-separated. Label names are compared without case.
+  LABELS: Rebase Required,Changes Requested,Feedback Required
   EXEMPT_LABEL: Pinned
   STALLED_DAYS: 30
 
@@ -31,47 +33,64 @@ jobs:
     name: Close stalled pull requests
     runs-on: ubuntu-latest
     steps:
-      - name: Close pull requests that need a rebase for too long
+      - name: Close pull requests that wait for the author too long
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           CUTOFF=$(date -u -d "-$STALLED_DAYS days" +%Y-%m-%dT%H:%M:%SZ)
-          echo "Closing pull requests labelled '$LABEL' before $CUTOFF (dry run: $DRY_RUN)"
+          echo "Closing pull requests labelled '$LABELS' before $CUTOFF without a reply (dry run: $DRY_RUN)"
 
-          PRS=$(gh api -X GET --paginate "repos/$GITHUB_REPOSITORY/issues" -f state=open -f labels="$LABEL" -f per_page=100 \
-            --jq '.[] | select(.pull_request) | select([.labels[].name] | index(env.EXEMPT_LABEL) | not) | .number')
+          # Selects the pull requests that have a waiting label and not the exempt label.
+          JQ_LABELS='(env.LABELS | ascii_downcase | split(",")) as $wait | (env.EXEMPT_LABEL | ascii_downcase) as $exempt'
+
+          PRS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq "$JQ_LABELS"' | .[] | [.labels[].name | ascii_downcase] as $l
+              | select(any($l[]; IN($wait[])) and (any($l[]; . == $exempt) | not)) | .number')
 
           for PR in $PRS; do
-            # The most recent time the label was added.
-            LABELLED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/events?per_page=100" \
-              --jq '.[] | select(.event == "labeled" and .label.name == env.LABEL) | .created_at' | sort | tail -n1)
-            # Read the labels again, because they can change while this loop runs.
+            # Read the pull request again, because labels can change while this loop runs.
             # commits(last: 1) is the head commit, also on pull requests with more than 100 commits.
-            CURRENT=$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
+            # A deleted account has no author, so its comments never count as a reply.
+            STATE=$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
               -f query='query($owner: String!, $name: String!, $number: Int!) {
                 repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                  author { login }
                   labels(first: 100) { nodes { name } }
-                  commits(last: 1) { nodes { commit { committedDate } } } } } }' \
-              --jq '.data.repository.pullRequest | [([.labels.nodes[].name] | (index(env.LABEL) != null) and (index(env.EXEMPT_LABEL) == null)), .commits.nodes[0].commit.committedDate] | @tsv')
-            read -r ELIGIBLE COMMITTED <<< "$CURRENT"
+                  commits(last: 1) { nodes { commit { committedDate } } }
+                  timelineItems(last: 100, itemTypes: [LABELED_EVENT, ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes {
+                    __typename
+                    ... on LabeledEvent { createdAt label { name } }
+                    ... on IssueComment { createdAt author { login } }
+                    ... on PullRequestReview { createdAt author { login } } } } } } }' \
+              --jq "$JQ_LABELS"' | .data.repository.pullRequest
+                | [.labels.nodes[].name | ascii_downcase] as $l
+                | (.author.login // "") as $author
+                | .timelineItems.nodes as $items
+                | [ (any($l[]; IN($wait[])) and (any($l[]; . == $exempt) | not)),
+                    # The most recent time a waiting label that the pull request still has was added.
+                    ([$items[] | select(.__typename == "LabeledEvent" and (.label.name | ascii_downcase | IN($l[])) and (.label.name | ascii_downcase | IN($wait[]))) | .createdAt] | max // ""),
+                    # The most recent commit or comment from the author.
+                    ([.commits.nodes[0].commit.committedDate,
+                      ($items[] | select(.__typename != "LabeledEvent" and $author != "" and .author.login == $author) | .createdAt)] | max // "")
+                  ] | map(tostring) | join("|")')
+            IFS="|" read -r ELIGIBLE LABELLED REPLIED <<< "$STATE"
+
             if [[ "$ELIGIBLE" != "true" ]]; then
               echo "#$PR: labels changed, keep"
-              continue
-            fi
-            # Commits after the label count as work on it, even if the label stays.
-            if [[ -z "$LABELLED" || "$LABELLED" > "$CUTOFF" || "$COMMITTED" > "$CUTOFF" ]]; then
-              echo "#$PR: labelled ${LABELLED:-at an unknown time}, last commit $COMMITTED, keep"
-              continue
-            fi
+            elif [[ -z "$LABELLED" ]]; then
+              echo "#$PR: labelled at an unknown time, keep"
+            elif [[ "$REPLIED" > "$LABELLED" ]]; then
+              echo "#$PR: labelled $LABELLED, author replied $REPLIED, keep"
+            elif [[ "$LABELLED" > "$CUTOFF" ]]; then
+              echo "#$PR: labelled $LABELLED, last reply $REPLIED, keep"
+            else
+              echo "#$PR: labelled $LABELLED, last reply $REPLIED, close"
+              if [[ "$DRY_RUN" != "true" ]]; then
+                gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --comment "This pull request has waited for changes from the author for more than $STALLED_DAYS days, so it is closed for now to keep the review queue clear. It is not rejected.
 
-            echo "#$PR: labelled $LABELLED, last commit $COMMITTED, close"
-            if [[ "$DRY_RUN" == "true" ]]; then
-              continue
+          When you work on it again, ask a maintainer to reopen it, or reopen it yourself if you can, **before** you rebase or force-push. GitHub cannot reopen a pull request after its branch is force-pushed; you must then open a new pull request."
+              fi
             fi
-
-            gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --comment "This pull request has needed a rebase for more than $STALLED_DAYS days, so it is closed for now to keep the review queue clear. It is not rejected.
-
-          When you work on it again, ask a maintainer to reopen it, or reopen it yourself if you can, **before** you rebase. GitHub cannot reopen a pull request after its branch is force-pushed; you must then open a new pull request."
           done
