@@ -1,24 +1,55 @@
 name: PR cloud build comment
+
+# Runs when the PR workflow starts and when it ends, which every pull request
+# to master or a maintenance branch triggers. pull_request can't comment on a
+# fork's pull request (read-only token), and pull_request_target is blocked on
+# public repositories by default, so this uses workflow_run. It reads only the
+# event payload and never checks out pull request code.
+# The PR workflow runs on every push, so this posts the comment only once.
 on:
-  pull_request_target:
-    types: [opened]
-    branches:
-      - master
-      - '*-maintenance'
+  workflow_run:
+    workflows: [PR]
+    types: [requested, completed]
 
 permissions:
   pull-requests: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+
 jobs:
   comment-pr:
     runs-on: ubuntu-latest
+    if: github.event.workflow_run.event == 'pull_request'
     steps:
       - name: Add comment about cloud build
-        uses: thollander/actions-comment-pull-request@v2
-        with:
-          message: |
-            **Do you want to test this code? You can flash it directly from the Betaflight App:**
-            - Simply put `#${{ github.event.number }}` (this pull request number) in the `Select commit` field in the Firmware Flasher tab. If the select commit is missing you need to `Enable expert mode`, and select the latest unstable release (may need to show development releases).
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          MARKER: '<!-- pr-cloud-build-comment -->'
+        run: |
+          # Fork pull requests leave workflow_run.pull_requests empty, so look the
+          # pull request up by its head owner:branch and the built commit.
+          PR=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
+            --jq '[.[] | select(.head.sha == env.HEAD_SHA) | .number] | first // empty')
+          if [[ -z "$PR" ]]; then
+            echo "No open pull request for $HEAD_OWNER:$HEAD_BRANCH@$HEAD_SHA"
+            exit 0
+          fi
 
-            _**WARNING:** It may be unstable. Use only for testing!_
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Older comments have no marker, so match their text too.
+          FOUND=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | select((.body | contains(env.MARKER)) or (.body | contains("You can flash it directly from the Betaflight App"))) | .id')
+          if [[ -n "$FOUND" ]]; then
+            echo "#$PR already has the comment"
+            exit 0
+          fi
+
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARKER
+          **Do you want to test this code? You can flash it directly from the Betaflight App:**
+          - Simply put \`#$PR\` (this pull request number) in the \`Select commit\` field in the Firmware Flasher tab. If the select commit is missing you need to \`Enable expert mode\`, and select the latest unstable release (may need to show development releases).
+
+          _**WARNING:** It may be unstable. Use only for testing!_"
