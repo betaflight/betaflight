@@ -119,6 +119,12 @@ void resetPsasProfile(psasProfile_t *psasProfile)
         .psas_trim_rate = 40,           // Trim I term, *0.01 1/s
         .psas_trim_limit = 50,          // Trim output limit, %
         .psas_trim_tau_reset = 350,     // Trim reset time, ms
+        // Neutral trimming position, %
+        .psas_trim_neutral = {
+            [FD_ROLL] = 0,
+            [FD_PITCH] = 0,
+            [FD_YAW] = 0,
+        },
     );
 }
 

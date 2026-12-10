@@ -1611,6 +1611,9 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_PSAS_TRIM_RATE, VAR_UINT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 5, 100 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_rate) },
     { PARAM_NAME_PSAS_TRIM_LIMIT, VAR_UINT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 10, 80 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_limit) },
     { PARAM_NAME_PSAS_TRIM_TAU_RESET, VAR_UINT16 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 50, 2000 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_tau_reset) },
+    { PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { -75, 75 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_ROLL]) },
+    { PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { -75, 75 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_PITCH]) },
+    { PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { -75, 75 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_YAW]) },
 #endif
 // PG_TELEMETRY_CONFIG
 #ifdef USE_TELEMETRY
