@@ -49,7 +49,7 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
         psasTrimmingData.stickLowpass[axis].state = 0.0f;
 
-        if ((psasTrimmingData.enabledMask & (1 << axis)) != 0) {
+        if (isPsasTrimmingChannelEnabled(axis)) {
             psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
             psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
         } else {
@@ -64,7 +64,7 @@ static void estimateActiveTrimAxis(void)
 {
         float maxStick = -1.0f;
         for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-            if ((psasTrimmingData.enabledMask & (1 << axis)) == 0) {
+            if (!isPsasTrimmingChannelEnabled(axis)) {
                 continue;
             }
             const float absStick = fabsf(getRcDeflection(axis) * 100.0f);
@@ -86,7 +86,7 @@ void setPsasTrimmingState(uint8_t state)
     }
 }
 
-static inline float deadZone(float value, float zone)
+static inline float deadBand(float value, float zone)
 {
     if(fabsf(value) < zone) {
         return 0.0f;
@@ -115,7 +115,7 @@ void psasTrimmingUpdate(void)
         if (fabsf(stickFiltered) < psasTrimmingData.deadband) {
             return;
         }
-        psasTrimmingData.output[activeAxis] += deadZone(stickFiltered, psasTrimmingData.deadband) * psasTrimmingData.rate * pidRuntime.dT;
+        psasTrimmingData.output[activeAxis] += deadBand(stickFiltered, psasTrimmingData.deadband) * psasTrimmingData.rate * pidRuntime.dT;
         psasTrimmingData.output[activeAxis] = constrainf(psasTrimmingData.output[activeAxis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
     }
 }
