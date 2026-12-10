@@ -91,6 +91,14 @@ void setPsasTrimmingState(uint8_t state)
     }
 }
 
+static inline float deadZone(float value, float zone)
+{
+    if(fabsf(value) < zone) {
+        return 0.0f;
+    }
+    return value > 0.0f ? value - zone : value + zone;
+}
+
 void psasTrimmingUpdate(void)
 {
     if (psasTrimmingData.enabledMask == 0) {
@@ -112,7 +120,7 @@ void psasTrimmingUpdate(void)
         if (fabsf(stickFiltered) < psasTrimmingData.deadband) {
             return;
         }
-        psasTrimmingData.output[activeAxis] += stickFiltered * psasTrimmingData.rate * pidRuntime.dT;
+        psasTrimmingData.output[activeAxis] += deadZone(stickFiltered, psasTrimmingData.deadband) * psasTrimmingData.rate * pidRuntime.dT;
         psasTrimmingData.output[activeAxis] = constrainf(psasTrimmingData.output[activeAxis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
     }
 }
