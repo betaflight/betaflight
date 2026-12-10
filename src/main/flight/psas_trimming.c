@@ -51,8 +51,9 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         // update the gain only; keep the filter state
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
+        psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
         if ((psasTrimmingData.enabledMask & (1 << axis)) == 0) {
-            psasTrimmingData.output[axis] = 0.0f;
+            psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
         } else {
             psasTrimmingData.output[axis] = constrainf(psasTrimmingData.output[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
         }
@@ -103,7 +104,7 @@ void psasTrimmingUpdate(void)
         return;
     } else if (psasTrimmingData.state == TRIMMING_OFF) {
         for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-            psasTrimmingData.output[axis] += -psasTrimmingData.output[axis] / psasTrimmingData.tauReset * pidRuntime.dT;
+            psasTrimmingData.output[axis] += -(psasTrimmingData.output[axis] - psasTrimmingData.neutralPos[axis]) / psasTrimmingData.tauReset * pidRuntime.dT;
         }
     } else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT) {
         const uint8_t activeAxis = psasTrimmingData.activeAxis;
@@ -139,7 +140,9 @@ uint8_t getPsasTrimmingActiveChannel(void)
 void psasTrimmingClearOutputIfOff(void)
 {
     if (psasTrimmingData.state == TRIMMING_OFF) {
-        memset(psasTrimmingData.output, 0, sizeof(psasTrimmingData.output));
+        for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+            psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
+        }
     }
 }
 

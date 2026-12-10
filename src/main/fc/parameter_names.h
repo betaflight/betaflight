@@ -419,6 +419,9 @@
 #define PARAM_NAME_PSAS_TRIM_RATE "psas_trim_rate"
 #define PARAM_NAME_PSAS_TRIM_LIMIT "psas_trim_limit"
 #define PARAM_NAME_PSAS_TRIM_TAU_RESET "psas_trim_tau_reset"
+#define PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL "psas_trim_roll_neutral"
+#define PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL "psas_trim_pitch_neutral"
+#define PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL "psas_trim_yaw_neutral"
 #endif
 
 #ifdef USE_TRANSPONDER

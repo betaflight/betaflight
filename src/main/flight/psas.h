@@ -72,6 +72,7 @@ typedef struct psasProfile_s {
     uint8_t psas_trim_rate;                     // Trim I term, *0.01 1/s
     uint8_t psas_trim_limit;                    // Trim output limit, %
     uint16_t psas_trim_tau_reset;               // Trim reset time, ms
+    int8_t psas_trim_neutral[XYZ_AXIS_COUNT];   // Neutral trimming position by roll, pitch, yaw, %
 } psasProfile_t;
 
 PG_DECLARE_ARRAY(psasProfile_t, PSAS_PROFILE_COUNT, psasProfiles);
