@@ -35,6 +35,7 @@
 
 STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
 
+// The PSAS trimming init is in disarm state only
 void psasTrimmingInit(const psasProfile_t *psasProfile)
 {
     psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
@@ -42,25 +43,19 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
     psasTrimmingData.outputRange = psasProfile->psas_trim_limit;
     psasTrimmingData.tauReset = psasProfile->psas_trim_tau_reset * 0.001f;
     psasTrimmingData.enabledMask = psasProfile->psas_trim_enabled_mask;
-
-    if (psasTrimmingData.state == TRIMMING_ADJUSTMENT &&
-        (psasTrimmingData.enabledMask & (1 << psasTrimmingData.activeAxis)) == 0) {
-        psasTrimmingData.state = TRIMMING_OFF;
-    }
+    psasTrimmingData.state = TRIMMING_OFF;
 
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-        // update the gain only; keep the filter state
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
-        psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
-        if ((psasTrimmingData.enabledMask & (1 << axis)) == 0) {
+        psasTrimmingData.stickLowpass[axis].state = 0.0f;
+
+        if ((psasTrimmingData.enabledMask & (1 << axis)) != 0) {
+            psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
             psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
         } else {
-            psasTrimmingData.output[axis] = constrainf(psasTrimmingData.output[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
+            psasTrimmingData.neutralPos[axis] = 0.0f;
+            psasTrimmingData.output[axis] = 0.0f;
         }
-    }
-
-    if (psasTrimmingData.enabledMask == 0) {
-        psasTrimmingData.state = TRIMMING_OFF;
     }
 }
 
