@@ -40,9 +40,7 @@ bool altHoldUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTimeUs);
 void updateAltHold(timeUs_t currentTimeUs);
 bool isAltHoldActive(void);
 
-#ifdef UNIT_TEST
 float altHoldGetTargetAltitudeCm(void);
-#endif
 
 #endif // USE_ALTITUDE_HOLD
 #endif // USE_WING

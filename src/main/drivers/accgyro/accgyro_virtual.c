@@ -93,11 +93,7 @@ bool virtualGyroDetect(gyroDev_t *gyro)
     gyro->initFn = virtualGyroInit;
     gyro->readFn = virtualGyroRead;
     gyro->temperatureFn = virtualGyroReadTemperature;
-#if ENABLE_SIMULATOR
-    gyro->scale = GYRO_SCALE_2000DPS;
-#else
-    gyro->scale = 1.0f;
-#endif
+    gyro->scale = VIRTUAL_GYRO_SCALE;
     return true;
 }
 #endif // USE_VIRTUAL_GYRO
