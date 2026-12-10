@@ -1498,6 +1498,9 @@ case MSP_NAME:
         sbufWriteU8(dst, currentPsasProfile->psas_trim_rate);
         sbufWriteU8(dst, currentPsasProfile->psas_trim_limit);
         sbufWriteU16(dst, currentPsasProfile->psas_trim_tau_reset);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[0]);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[1]);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[2]);
         break;
 #endif
     case MSP_ALTITUDE:
@@ -4762,7 +4765,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         if (ARMING_FLAG(ARMED)) {
             return MSP_RESULT_ERROR;
         }
-        const uint32_t expectedSize = 59;
+        const uint32_t expectedSize = 62;
         if (dataSize < expectedSize) {
             return MSP_RESULT_ERROR;
         }
@@ -4808,6 +4811,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         currentPsasProfile->psas_trim_rate = sbufReadU8Constrained(src, 5, 100);
         currentPsasProfile->psas_trim_limit = sbufReadU8Constrained(src, 10, 80);
         currentPsasProfile->psas_trim_tau_reset = sbufReadU16Constrained(src, 50, 2000);
+        currentPsasProfile->psas_trim_neutral[0] = sbufReadS8Constrained(src, -75, 75);
+        currentPsasProfile->psas_trim_neutral[1] = sbufReadS8Constrained(src, -75, 75);
+        currentPsasProfile->psas_trim_neutral[2] = sbufReadS8Constrained(src, -75, 75);
         psasInit(currentPsasProfile);
         break;
     }
