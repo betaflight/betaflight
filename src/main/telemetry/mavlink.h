@@ -23,7 +23,12 @@
 #include "common/time.h"
 
 #define MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS 20
+#ifdef SIMULATOR_BUILD
+extern uint8_t mavlinkSystemId; // Defined in sitl.c, set by --sysid
+#define MAVLINK_SYSTEM_ID mavlinkSystemId
+#else
 #define MAVLINK_SYSTEM_ID 1
+#endif
 
 void initMAVLinkTelemetry(void);
 void handleMAVLinkTelemetry(void);
