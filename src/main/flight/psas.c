@@ -461,7 +461,7 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     const float pitchStick = getStickDeflectionWithCurves(FD_PITCH);
     psasData.pitch.pilot = pitchStick * psasRuntime.stick_gain[FD_PITCH];
     psasData.pitch.pilot *= psasRuntime.speed_gains.stick[FD_PITCH];
-    psasData.pitch.pilot += getPsasTrimmingOutput(FD_PITCH);
+    psasData.pitch.trimming = getPsasTrimmingOutput(FD_PITCH);
 
     // Plane pitch damping improvement
     float gyroPitch = 0.0f;
@@ -489,7 +489,8 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     psasData.pitch.stability = (accelZFiltered - 1.0f) * psasRuntime.pitch_stability_gain;
     psasData.pitch.stability *= psasRuntime.speed_gains.main[FD_PITCH];
 
-    psasData.pitch.Sum = psasData.pitch.pilot + psasData.pitch.damping + psasData.pitch.stability;
+    psasData.pitch.Sum = psasData.pitch.pilot + psasData.pitch.damping +
+                         psasData.pitch.stability + psasData.pitch.trimming;
 
     // Additional features
     // We have not got the angle of attack (AoA) sensor
@@ -541,7 +542,7 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     // The positive stick and servos deflection gives positive roll rotation (on the right side)
     psasData.roll.pilot = getStickDeflectionWithCurves(FD_ROLL) * psasRuntime.stick_gain[FD_ROLL];
     psasData.roll.pilot *= psasRuntime.speed_gains.stick[FD_ROLL];
-    psasData.roll.pilot +=  getPsasTrimmingOutput(FD_ROLL);
+    psasData.roll.trimming =  getPsasTrimmingOutput(FD_ROLL);
 
     // Plane roll damping improvement
     // On the positive roll gyro rotation (on the right side direction) it needs to turn plane on the left, therefore it needs to use negative sign
@@ -552,7 +553,7 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     }
     psasData.roll.damping *= psasRuntime.speed_gains.main[FD_ROLL];
 
-    psasData.roll.Sum = psasData.roll.pilot + psasData.roll.damping;
+    psasData.roll.Sum = psasData.roll.pilot + psasData.roll.damping + psasData.roll.trimming;
     psasData.roll.Sum = constrainf(psasData.roll.Sum, -100.0f, 100.0f);
 
     // Yaw channel
@@ -560,7 +561,7 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     // The positive rudder deflection gives positive yaw rotation (the nose moves to the left side)
     psasData.yaw.pilot = getStickDeflectionWithCurves(FD_YAW) * psasRuntime.stick_gain[FD_YAW];
     psasData.yaw.pilot *= psasRuntime.speed_gains.stick[FD_YAW];
-    psasData.yaw.pilot += getPsasTrimmingOutput(FD_YAW);
+    psasData.yaw.trimming = getPsasTrimmingOutput(FD_YAW);
 
     // Plane yaw damping improvement
     float gyroYaw = 0.0f;
@@ -591,7 +592,8 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     // On the right roll rotation it needs the nose on the right yaw rotation, therefore it needs to use negative sign
     psasData.yaw.rollToYawCrossLink = -rollToYawCrossLinkControl(psasProfile, psasData.roll.pilot, liftCoef);
 
-    psasData.yaw.Sum = psasData.yaw.pilot + psasData.yaw.damping + psasData.yaw.stability + psasData.yaw.rollToYawCrossLink;
+    psasData.yaw.Sum = psasData.yaw.pilot + psasData.yaw.damping +
+                       psasData.yaw.stability + psasData.yaw.rollToYawCrossLink + psasData.yaw.trimming;
     psasData.yaw.Sum = constrainf(psasData.yaw.Sum, -100.0f, 100.0f);
 
     DEBUG_SET(DEBUG_PSAS, 2, lrintf(liftCoef * 100.0f)); //!< Lift coefficient [unit:0.01]
