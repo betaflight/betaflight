@@ -92,6 +92,7 @@ typedef enum {
 
 typedef struct psas_pitch_ctrl_s {
     float pilot;
+    float trimming;
     float damping;
     float stability;
     float I;
@@ -102,12 +103,14 @@ typedef struct psas_pitch_ctrl_s {
 
 typedef struct psas_roll_ctrl_s {
     float pilot;
+    float trimming;
     float damping;
     float Sum;
 } psas_roll_ctrl_t;
 
 typedef struct psas_yaw_ctrl_s {
     float pilot;
+    float trimming;
     float damping;
     float stability;
     float rollToYawCrossLink;
