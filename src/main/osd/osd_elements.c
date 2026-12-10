@@ -874,7 +874,7 @@ static void osdElementUpDownReference(osdElementParms_t *element)
     if (fabsf(earthUpinBodyFrame[2]) < SINE_25_DEG && fabsf(earthUpinBodyFrame[1]) < SINE_25_DEG) {
         float thetaB; // pitch from body frame to zenith/nadir
         float psiB; // psi from body frame to zenith/nadir
-        char *symbol[2] = {"U", "D"}; // character buffer
+        static const char symbol[2] = { [UP] = 'U', [DOWN] = 'D' };
         int direction;
 
         if (attitude.values.pitch > 0.0f){ //nose down
