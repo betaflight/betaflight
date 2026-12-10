@@ -583,6 +583,7 @@ const spiHardware_t spiHardware[] = {
             { DEFIO_TAG_E(PB7),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PB9),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PC10), GPIO_AF6_SPI3 },
+            { DEFIO_TAG_E(PE2),  GPIO_AF5_SPI3 },
         },
         .misoPins = {
             { DEFIO_TAG_E(PB4),  GPIO_AF6_SPI3 },
