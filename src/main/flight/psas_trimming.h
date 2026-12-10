@@ -39,6 +39,7 @@ typedef struct psas_trimming_data_s {
     float outputRange;
     uint8_t activeAxis;
     float stickFiltered[XYZ_AXIS_COUNT];
+    float neutralPos[XYZ_AXIS_COUNT];
     float output[XYZ_AXIS_COUNT];
 } psas_trimming_data_t;
 
