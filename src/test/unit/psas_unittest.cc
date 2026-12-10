@@ -385,7 +385,7 @@ TEST_F(PsasTest, TpaGainsApplyOnlyToSelectedTermsAndAxes)
     }
     gyro.gyroADCf[FD_ROLL] = 500.0f;
     profile.psas_trim_enabled_mask = 1 << FD_YAW;
-    psasTrimmingData.output[FD_YAW] = 10.0f;
+    profile.psas_trim_neutral[FD_YAW] = 10.0f;
 
     startPsas();
     setPsasTrimmingState(TRIMMING_FIX);
@@ -1030,22 +1030,38 @@ TEST(PsasTrimming, InitAppliesClampedNonzeroNeutralPositions)
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f);
 }
 
-TEST_F(PsasTest, RollToYawCrossLinkIgnoresRollTrim)
+// Roll trim must not feed the roll-to-yaw cross-link: adverse yaw follows
+// the roll rate, not a static aileron deflection. A centered stick with a
+// nonzero (profile-configured) roll trim produces trimming != 0 but a zero
+// cross-link, while a deflected stick still produces a nonzero cross-link.
+TEST_F(PsasTest, RollToYawCrossLinkUsesStickNotTrim)
 {
     configureLiftEstimation();
-    profile.psas_roll_to_yaw_link = 200;
     profile.psas_roll_yaw_clift_start = 0;
     profile.psas_roll_yaw_clift_stop = 10;
-    // Set nonzero roll trim
-    psasTrimmingData.output[FD_ROLL] = 20.0f;
-    // Stick centered
-    testStickWithCurves[FD_ROLL] = 0.0f;
+    profile.psas_roll_to_yaw_link = 200;
+    // Configure roll trim through the profile: psasTrimmingInit() (called by
+    // startPsas()) overwrites output[] with neutralPos[], so writing
+    // psasTrimmingData.output directly beforehand would be discarded.
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;
+    profile.psas_trim_neutral[FD_ROLL] = 20.0f;
+
+    // Switch AoA limiter on
+    profile.psas_aoa_limiter_gain = 100;
+    aoaLimiterSwitch = true;
+
+    testStickWithCurves[FD_ROLL] = 0.0f; // centered stick
     startPsas();
 
-    runPsasForTicks(3100); // Lift coefficient becomes valid
+    runPsasForTicks(3100); // lift coefficient becomes valid
 
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
-    // With centered stick, cross-link should be zero despite roll trim
+    ASSERT_EQ(psasData.pitch.aoaLimiterState, LIMITER_ON); // lift coef is valid
+    ASSERT_NE(psasData.roll.trimming, 0.0f);               // trim is actually applied
     EXPECT_FLOAT_EQ(psasData.yaw.rollToYawCrossLink, 0.0f);
-}
 
+    // A deflected stick must still produce a cross-link.
+    testStickWithCurves[FD_ROLL] = 0.5f;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_NE(psasData.yaw.rollToYawCrossLink, 0.0f);
+}
