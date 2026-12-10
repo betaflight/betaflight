@@ -1029,3 +1029,23 @@ TEST(PsasTrimming, InitAppliesClampedNonzeroNeutralPositions)
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH),  0.0f);
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f);
 }
+
+TEST_F(PsasTest, RollToYawCrossLinkIgnoresRollTrim)
+{
+    configureLiftEstimation();
+    profile.psas_roll_to_yaw_link = 200;
+    profile.psas_roll_yaw_clift_start = 0;
+    profile.psas_roll_yaw_clift_stop = 10;
+    // Set nonzero roll trim
+    psasTrimmingData.output[FD_ROLL] = 20.0f;
+    // Stick centered
+    testStickWithCurves[FD_ROLL] = 0.0f;
+    startPsas();
+
+    runPsasForTicks(3100); // Lift coefficient becomes valid
+
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    // With centered stick, cross-link should be zero despite roll trim
+    EXPECT_FLOAT_EQ(psasData.yaw.rollToYawCrossLink, 0.0f);
+}
+
