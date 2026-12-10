@@ -1,0 +1,65 @@
+name: Close stalled pull requests
+
+# Closes pull requests that have had the "Rebase Required" label, and no new
+# commits, for STALLED_DAYS.
+# stale.yaml does not catch these: it exempts every pull request with a
+# milestone, and moving milestones after a release counts as activity.
+# The label date is the measure, because a maintainer removes the label when
+# the branch is rebased.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List the pull requests that would be closed, but do not close them
+        type: boolean
+        default: true
+  schedule:
+    - cron: 45 4 * * *
+
+permissions:
+  issues: read
+  pull-requests: write
+
+env:
+  LABEL: Rebase Required
+  EXEMPT_LABEL: Pinned
+  STALLED_DAYS: 30
+
+jobs:
+  close:
+    name: Close stalled pull requests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close pull requests that need a rebase for too long
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          CUTOFF=$(date -u -d "-$STALLED_DAYS days" +%Y-%m-%dT%H:%M:%SZ)
+          echo "Closing pull requests labelled '$LABEL' before $CUTOFF (dry run: $DRY_RUN)"
+
+          PRS=$(gh api -X GET --paginate "repos/$GITHUB_REPOSITORY/issues" -f state=open -f labels="$LABEL" -f per_page=100 \
+            --jq '.[] | select(.pull_request) | select([.labels[].name] | index(env.EXEMPT_LABEL) | not) | .number')
+
+          for PR in $PRS; do
+            # The most recent time the label was added.
+            LABELLED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled" and .label.name == env.LABEL) | .created_at' | sort | tail -n1)
+            # Commits after the label count as work on it, even if the label stays.
+            COMMITTED=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json commits --jq '.commits[-1].committedDate')
+            if [[ -z "$LABELLED" || "$LABELLED" > "$CUTOFF" || "$COMMITTED" > "$CUTOFF" ]]; then
+              echo "#$PR: labelled ${LABELLED:-at an unknown time}, last commit $COMMITTED, keep"
+              continue
+            fi
+
+            echo "#$PR: labelled $LABELLED, last commit $COMMITTED, close"
+            if [[ "$DRY_RUN" == "true" ]]; then
+              continue
+            fi
+
+            gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --comment "This pull request has needed a rebase for more than $STALLED_DAYS days, so it is closed for now to keep the review queue clear. It is not rejected.
+
+          When you work on it again, ask a maintainer to reopen it, or reopen it yourself if you can, **before** you rebase. GitHub cannot reopen a pull request after its branch is force-pushed; you must then open a new pull request."
+          done
