@@ -52,6 +52,7 @@ jobs:
           for PR in $PRS; do
             # Read the pull request again, because labels can change while this loop runs.
             # commits(last: 1) is the head commit, also on pull requests with more than 100 commits.
+            # Labels and replies are read separately, so many comments cannot hide the label.
             # A deleted account has no author, so its comments never count as a reply.
             STATE=$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
               -f query='query($owner: String!, $name: String!, $number: Int!) {
@@ -59,21 +60,20 @@ jobs:
                   author { login }
                   labels(first: 100) { nodes { name } }
                   commits(last: 1) { nodes { commit { committedDate } } }
-                  timelineItems(last: 100, itemTypes: [LABELED_EVENT, ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes {
-                    __typename
-                    ... on LabeledEvent { createdAt label { name } }
+                  labelled: timelineItems(last: 100, itemTypes: [LABELED_EVENT]) { nodes {
+                    ... on LabeledEvent { createdAt label { name } } } }
+                  replies: timelineItems(last: 100, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes {
                     ... on IssueComment { createdAt author { login } }
-                    ... on PullRequestReview { createdAt author { login } } } } } } }' \
+                    ... on PullRequestReview { createdAt submittedAt author { login } } } } } } }' \
               --jq "$JQ_LABELS"' | .data.repository.pullRequest
                 | [.labels.nodes[].name | ascii_downcase] as $l
                 | (.author.login // "") as $author
-                | .timelineItems.nodes as $items
                 | [ (any($l[]; IN($wait[])) and (any($l[]; . == $exempt) | not)),
                     # The most recent time a waiting label that the pull request still has was added.
-                    ([$items[] | select(.__typename == "LabeledEvent" and (.label.name | ascii_downcase | IN($l[])) and (.label.name | ascii_downcase | IN($wait[]))) | .createdAt] | max // ""),
-                    # The most recent commit or comment from the author.
+                    ([.labelled.nodes[] | select((.label.name | ascii_downcase | IN($l[])) and (.label.name | ascii_downcase | IN($wait[]))) | .createdAt] | max // ""),
+                    # The most recent commit, comment or submitted review from the author.
                     ([.commits.nodes[0].commit.committedDate,
-                      ($items[] | select(.__typename != "LabeledEvent" and $author != "" and .author.login == $author) | .createdAt)] | max // "")
+                      (.replies.nodes[] | select($author != "" and .author.login == $author) | .submittedAt // .createdAt)] | max // "")
                   ] | map(tostring) | join("|")')
             IFS="|" read -r ELIGIBLE LABELLED REPLIED <<< "$STATE"
 
