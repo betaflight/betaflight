@@ -17,9 +17,11 @@ jobs:
   close-pr:
     runs-on: ubuntu-latest
     # A pull request from a branch named master can only come from a fork.
+    # A deleted fork has no head repository, so there is no owner to look up.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository != null &&
       github.event.workflow_run.head_repository.full_name != github.repository
     steps:
       - name: autoclose

@@ -32,24 +32,26 @@ jobs:
           MARKER: '<!-- pr-cloud-build-comment -->'
         run: |
           # Fork pull requests leave workflow_run.pull_requests empty, so look the
-          # pull request up by its head owner:branch and the built commit.
-          PR=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
-            --jq '[.[] | select(.head.sha == env.HEAD_SHA) | .number] | first // empty')
-          if [[ -z "$PR" ]]; then
+          # pull requests up by their head owner:branch and the built commit.
+          # One branch can have pull requests into master and a maintenance branch.
+          PRS=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
+            --jq '.[] | select(.head.sha == env.HEAD_SHA) | select(.base.ref == "master" or (.base.ref | endswith("-maintenance"))) | .number')
+          if [[ -z "$PRS" ]]; then
             echo "No open pull request for $HEAD_OWNER:$HEAD_BRANCH@$HEAD_SHA"
-            exit 0
           fi
 
-          # Older comments have no marker, so match their text too.
-          FOUND=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
-            --jq '.[] | select(.user.login == "github-actions[bot]") | select((.body | contains(env.MARKER)) or (.body | contains("You can flash it directly from the Betaflight App"))) | .id')
-          if [[ -n "$FOUND" ]]; then
-            echo "#$PR already has the comment"
-            exit 0
-          fi
+          for PR in $PRS; do
+            # Older comments have no marker, so match their text too.
+            FOUND=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | select((.body | contains(env.MARKER)) or (.body | contains("You can flash it directly from the Betaflight App"))) | .id')
+            if [[ -n "$FOUND" ]]; then
+              echo "#$PR already has the comment"
+              continue
+            fi
 
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARKER
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARKER
           **Do you want to test this code? You can flash it directly from the Betaflight App:**
           - Simply put \`#$PR\` (this pull request number) in the \`Select commit\` field in the Firmware Flasher tab. If the select commit is missing you need to \`Enable expert mode\`, and select the latest unstable release (may need to show development releases).
 
           _**WARNING:** It may be unstable. Use only for testing!_"
+          done
