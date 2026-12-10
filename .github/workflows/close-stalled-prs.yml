@@ -68,14 +68,18 @@ jobs:
               --jq "$JQ_LABELS"' | .data.repository.pullRequest
                 | [.labels.nodes[].name | ascii_downcase] as $l
                 | (.author.login // "") as $author
+                # The most recent time a waiting label that the pull request still has was added.
+                | ([.labelled.nodes[] | select((.label.name | ascii_downcase | IN($l[])) and (.label.name | ascii_downcase | IN($wait[]))) | .createdAt] | max // "") as $labelled
                 | [ (any($l[]; IN($wait[])) and (any($l[]; . == $exempt) | not)),
-                    # The most recent time a waiting label that the pull request still has was added.
-                    ([.labelled.nodes[] | select((.label.name | ascii_downcase | IN($l[])) and (.label.name | ascii_downcase | IN($wait[]))) | .createdAt] | max // ""),
+                    $labelled,
                     # The most recent commit, comment or submitted review from the author.
                     ([.commits.nodes[0].commit.committedDate,
-                      (.replies.nodes[] | select($author != "" and .author.login == $author) | .submittedAt // .createdAt)] | max // "")
+                      (.replies.nodes[] | select($author != "" and .author.login == $author) | .submittedAt // .createdAt)] | max // ""),
+                    # The replies are complete back to the label when the window is not full,
+                    # or when its oldest reply from anyone is not newer than the label.
+                    ((.replies.nodes | length) < 100 or ([.replies.nodes[] | .submittedAt // .createdAt] | min) <= $labelled)
                   ] | map(tostring) | join("|")')
-            IFS="|" read -r ELIGIBLE LABELLED REPLIED <<< "$STATE"
+            IFS="|" read -r ELIGIBLE LABELLED REPLIED COMPLETE <<< "$STATE"
 
             if [[ "$ELIGIBLE" != "true" ]]; then
               echo "#$PR: labels changed, keep"
@@ -83,6 +87,8 @@ jobs:
               echo "#$PR: labelled at an unknown time, keep"
             elif [[ "$REPLIED" > "$LABELLED" ]]; then
               echo "#$PR: labelled $LABELLED, author replied $REPLIED, keep"
+            elif [[ "$COMPLETE" != "true" ]]; then
+              echo "#$PR: labelled $LABELLED, replies after the label not all read, keep"
             elif [[ "$LABELLED" > "$CUTOFF" ]]; then
               echo "#$PR: labelled $LABELLED, last reply $REPLIED, keep"
             else
