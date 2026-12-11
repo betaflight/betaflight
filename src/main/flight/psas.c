@@ -512,19 +512,20 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
     psasData.pitch.aoaLimiterState = LIMITER_DISABLED;
     if (isEnabledAoALimiter) {
         isLimitAoA = updateAngleOfAttackLimiter(liftCoef, liftCoefVelocity);
+    } else {
+        DEBUG_SET(DEBUG_PSAS, 6, 0); //!< Lift coeff delta [unit:0.01]
+        DEBUG_SET(DEBUG_PSAS, 7, 0); //!< AoA limiter is on
     }
 
     // Else, if the lift coefficent (angle of attack) value is normal then hold required G load (accel z) value.
     psasData.pitch.accelP = 0.0f;
-    if (isEnabledAccelZController) {
-        if (!isLimitAoA) {
-            psasData.pitch.accelP = updateAccelZHoldingController(pitchStick, accelZ);
-            psasData.pitch.Sum += psasData.pitch.accelP;
-        } else { // reset AccelZ holding controller debugs data when it is locked by AoA limiter
-            DEBUG_SET(DEBUG_PSAS, 3, 0); //!< Accel Z required [unit:0.1g]
-            DEBUG_SET(DEBUG_PSAS, 4, 0); //!< Accel Z delta [unit:0.1g]
-            DEBUG_SET(DEBUG_PSAS, 5, 0); //!< Accel Z P [unit:0.1%]
-        }
+    if (isEnabledAccelZController && !isLimitAoA) {
+        psasData.pitch.accelP = updateAccelZHoldingController(pitchStick, accelZ);
+        psasData.pitch.Sum += psasData.pitch.accelP;
+    } else { // reset AccelZ holding controller debugs data when it is not enabled
+        DEBUG_SET(DEBUG_PSAS, 3, 0); //!< Accel Z required [unit:0.1g]
+        DEBUG_SET(DEBUG_PSAS, 4, 0); //!< Accel Z delta [unit:0.1g]
+        DEBUG_SET(DEBUG_PSAS, 5, 0); //!< Accel Z P [unit:0.1%]
     }
 
     psasData.pitch.Sum = constrainf(psasData.pitch.Sum, -100.0f, 100.0f);
