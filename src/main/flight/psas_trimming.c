@@ -43,6 +43,10 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
     psasTrimmingData.tauReset = psasProfile->psas_trim_tau_reset * 0.001f;
     psasTrimmingData.enabledMask = psasProfile->psas_trim_enabled_mask;
 
+    if(psasTrimmingData.enabledMask == 0) {
+        psasTrimmingData.state = TRIMMING_OFF;
+    }
+
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
         psasTrimmingData.stickLowpass[axis].state = 0.0f;
@@ -146,6 +150,14 @@ void psasTrimmingClearOutputIfOff(void)
         for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
             psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
         }
+    }
+}
+
+void psasTrimmingResetStickFilters(void)
+{
+    for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        psasTrimmingData.stickLowpass[axis].state = 0.0f;
+        psasTrimmingData.stickFiltered[axis] = 0.0f;
     }
 }
 
