@@ -2140,6 +2140,10 @@ const clivalue_t valueTable[] = {
     { "msp_3_uart", VAR_INT8   | MASTER_VALUE | MODE_LOOKUP_IDENTIFIER, .config.identifier = { IDENTIFIER_LOOKUP_SERIAL_PORT }, PG_MSP_CONFIG, offsetof(mspConfig_t, msp_uart[2]) },
     { "msp_3_baud", VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_BAUD_RATE }, PG_MSP_CONFIG, offsetof(mspConfig_t, msp_baud[2]) },
 #endif
+#if MAX_MSP_PORT_COUNT > 3
+    { "msp_4_uart", VAR_INT8   | MASTER_VALUE | MODE_LOOKUP_IDENTIFIER, .config.identifier = { IDENTIFIER_LOOKUP_SERIAL_PORT }, PG_MSP_CONFIG, offsetof(mspConfig_t, msp_uart[3]) },
+    { "msp_4_baud", VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_BAUD_RATE }, PG_MSP_CONFIG, offsetof(mspConfig_t, msp_baud[3]) },
+#endif
 
 // PG_TIMECONFIG
 #ifdef USE_RTC_TIME
@@ -2308,7 +2312,7 @@ STATIC_ASSERT(LOOKUP_TABLE_COUNT == ARRAYLEN(lookupTables), LOOKUP_TABLE_COUNT_i
 
 // The msp_N_uart/msp_N_baud entries above are written out one slot at a time,
 // so raising MAX_MSP_PORT_COUNT past 3 means adding a slot's worth of them.
-STATIC_ASSERT(MAX_MSP_PORT_COUNT <= 3, msp_port_settings_incomplete);
+STATIC_ASSERT(MAX_MSP_PORT_COUNT <= 4, msp_port_settings_incomplete);
 
 #ifdef USE_TELEMETRY
 // The telemetry_N_ entries above are written out one slot at a time, so adding
