@@ -211,7 +211,7 @@ static inline int16_t saturateToInt16(float value)
         return 32767;
     }
     if (value < -32768.0f) {
-        return 32768;
+        return -32768;
     }
     return lrintf(value);
 }
@@ -643,6 +643,7 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
         memset(&psasData, 0, sizeof(psasData));
         psasFiltersReset();
         psasTrimmingClearOutputIfOff();
+        psasTrimmingResetStickFilters();
         isActivePSAS = false;
         isLiftCoefValid = false;
         validLiftCoefTime = 0.0f;

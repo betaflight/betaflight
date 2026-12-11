@@ -1065,3 +1065,70 @@ TEST_F(PsasTest, RollToYawCrossLinkUsesStickNotTrim)
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_NE(psasData.yaw.rollToYawCrossLink, 0.0f);
 }
+
+// If failsafe stage 2 activates before the RX task clears PSAS_MODE, both
+// flags are set at once. PSAS must not route servo commands in that window;
+// after failsafe recovery it must resume normally.
+TEST_F(PsasTest, FailsafeClearsPsasOwnershipWithoutWaitingForRx)
+{
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    // RX task has not yet cleared PSAS_MODE, but stage 2 failsafe is active.
+    flightModeFlags = PSAS_MODE | FAILSAFE_MODE;
+    EXPECT_EQ(psasHandleMode(), PSAS_FINISHED);
+
+    // Cleanup ran: outputs are zeroed and PSAS is no longer active.
+    EXPECT_FLOAT_EQ(psasData.roll.Sum, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.yaw.Sum, 0.0f);
+
+    // While failsafe persists, PSAS stays off even with PSAS_MODE set.
+    EXPECT_EQ(psasHandleMode(), PSAS_OFF);
+
+    // Failsafe recovery: PSAS resumes with the normal selection.
+    flightModeFlags = PSAS_MODE;
+    EXPECT_EQ(psasHandleMode(), PSAS_WORK);
+}
+
+// A disarmed PSAS start during active failsafe must not produce PSAS_WORK.
+TEST_F(PsasTest, FailsafeBlocksPsasEntry)
+{
+    flightModeFlags = PSAS_MODE | FAILSAFE_MODE;
+    EXPECT_EQ(psasHandleMode(), PSAS_OFF);
+
+    flightModeFlags = PSAS_MODE;
+    EXPECT_EQ(psasHandleMode(), PSAS_WORK);
+}
+
+// After leaving PSAS in ADJUSTMENT with a stick deflection, centering the
+// stick and re-entering must not add trim from the stale filter state.
+TEST(PsasTrimming, ResetStickFiltersOnExitPreventsStaleTrim)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_ROLL] = 0.5f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    for (int i = 0; i < 1000; i++) psasTrimmingUpdate(); // fill the filter
+
+    psasTrimmingResetStickFilters();
+    testRcDeflection[FD_ROLL] = 0.0f;
+
+    const float before = getPsasTrimmingOutput(FD_ROLL);
+    for (int i = 0; i < 1000; i++) psasTrimmingUpdate();
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), before); // no drift
+}
+
+// TRIMMING_FIX must keep the held output across the filter reset.
+TEST(PsasTrimming, ResetStickFiltersKeepsHeldOutputInFix)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_ROLL] = 0.5f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    for (int i = 0; i < 10; i++) psasTrimmingUpdate();
+    setPsasTrimmingState(TRIMMING_FIX);
+    const float held = getPsasTrimmingOutput(FD_ROLL);
+
+    psasTrimmingResetStickFilters();
+    for (int i = 0; i < 100; i++) psasTrimmingUpdate();
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), held);
+}
