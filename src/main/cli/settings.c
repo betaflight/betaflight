@@ -639,12 +639,12 @@ static const char * const lookupTablePsasSpeedCurveMode[] = {
 #ifdef USE_GPS
     "SPEED_GPS",
 #else
-    "",
+    NULL,
 #endif
 #ifdef USE_PITOT
     "AIRSPEED_PITOT",
 #else
-    "",
+    NULL,
 #endif
 };
 #endif
