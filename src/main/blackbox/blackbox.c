@@ -685,7 +685,7 @@ STATIC_UNIT_TESTED bool testBlackboxConditionUncached(flightLogFieldCondition_e 
 
     // PSAS YAW control data
     case CONDITION(NONZERO_PSAS_YAW_PILOT):
-        return (psasProfileSnapshot.psas_stick_gain[FD_YAW] != 0 && isFieldEnabled(FIELD_SELECT(PSAS));
+        return psasProfileSnapshot.psas_stick_gain[FD_YAW] != 0 && isFieldEnabled(FIELD_SELECT(PSAS));
 
     case CONDITION(NONZERO_PSAS_YAW_DAMPING):
         return (psasProfileSnapshot.psas_damping_gain[FD_YAW] != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
