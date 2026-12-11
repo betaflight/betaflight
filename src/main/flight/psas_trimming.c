@@ -35,6 +35,8 @@
 
 STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
 
+static void estimateActiveTrimAxis(void);
+
 void psasTrimmingInit(const psasProfile_t *psasProfile)
 {
     psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
