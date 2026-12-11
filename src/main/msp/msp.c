@@ -4811,6 +4811,16 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         currentPsasProfile->psas_speed_stick_curve_min = sbufReadU16Constrained(src, 10, 100);
         currentPsasProfile->psas_speed_stick_curve_max = sbufReadU16Constrained(src, 100, 500);
         currentPsasProfile->psas_speed_curve_mode = sbufReadLookupIndex(src, TABLE_PSAS_SPEED_CURVE_MODE);
+#ifndef USE_GPS
+        if (currentPsasProfile->psas_speed_curve_mode == SPEED_CURVE_MODE_SPEED_GPS) {
+            return MSP_RESULT_ERROR;
+        }
+#endif
+#ifndef USE_PITOT
+        if (currentPsasProfile->psas_speed_curve_mode == SPEED_CURVE_MODE_AIRSPEED_PITOT) {
+            return MSP_RESULT_ERROR;
+        }
+#endif
         currentPsasProfile->psas_trim_enabled_mask = sbufReadU8(src) & 7; // the mask uses 3 bit
         currentPsasProfile->psas_trim_deadband = sbufReadU8Constrained(src, 5, 100);
         currentPsasProfile->psas_trim_lowpass_time = sbufReadU16Constrained(src, 200, 3000);
