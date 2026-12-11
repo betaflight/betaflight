@@ -1585,6 +1585,48 @@ TEST_F(OsdTest, TestBatteryUsageCapacityZero)
     displayPortTestBufferAttrBits(2, 1, DISPLAYPORT_SEVERITY_CRITICAL);
 }
 
+TEST_F(OsdTest, TestElementUpDownReference)
+{
+    // given
+    sensorsSet(SENSOR_ACC);
+    osdElementConfigMutable()->item_pos[OSD_UP_DOWN_REFERENCE] = OSD_POS(14, 8) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    // when pitched 90 degrees nose up (zenith)
+    memset(&rMat, 0, sizeof(rMat));
+    rMat.m[NWU_U][X] = 1.0f;
+    attitude.values.pitch = -900;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(14, 8, "U");
+
+    // when pitched 90 degrees nose down (nadir)
+    memset(&rMat, 0, sizeof(rMat));
+    rMat.m[NWU_U][X] = -1.0f;
+    attitude.values.pitch = 900;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(14, 8, "D");
+
+    // when level (outside the 25-degree zenith/nadir cone), nothing is drawn
+    memset(&rMat, 0, sizeof(rMat));
+    rMat.m[NWU_U][Z] = 1.0f;
+    attitude.values.pitch = 0;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferIsEmpty();
+
+    sensorsClear(SENSOR_ACC);
+    memset(&rMat, 0, sizeof(rMat));
+    memset(&attitude, 0, sizeof(attitude));
+}
+
 // STUBS
 extern "C" {
     bool featureIsEnabled(uint32_t f) { return simulationFeatureFlags & f; }
