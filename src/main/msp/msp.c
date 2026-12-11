@@ -3159,6 +3159,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 
     case MSP_COPY_PROFILE:
+        if (sbufBytesRemaining(src) < 3) {
+            return MSP_RESULT_ERROR;
+        }
         value = sbufReadU8(src);        // 0 = pid profile, 1 = control rate profile
         uint8_t dstProfileIndex = sbufReadU8(src);
         uint8_t srcProfileIndex = sbufReadU8(src);
