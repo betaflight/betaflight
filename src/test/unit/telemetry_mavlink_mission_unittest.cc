@@ -924,7 +924,7 @@ TEST_F(MavlinkMissionTest, DownloadEndsWhenThePlanChangesPartWay)
     ASSERT_NE(ack, nullptr);
     mavlink_mission_ack_t a;
     mavlink_msg_mission_ack_decode(ack, &a);
-    EXPECT_EQ(a.type, MAV_MISSION_ERROR);
+    EXPECT_EQ(a.type, MAV_MISSION_OPERATION_CANCELLED);
 }
 
 // The ACK for an upload names the plan that upload stored, even when repeated after the plan has since

@@ -876,9 +876,10 @@ static void handleRequestInt(const mavlink_message_t *msg)
         return;
     }
 
-    // An edit (by CLI) part way through a download would mix two plans under the first one's id.
+    // An edit (by CLI) part way through a download would mix two plans under the first one's id,
+    // so the download is cancelled; the GCS starts a new one for the new plan.
     if (planIdOf(m.missionType) != m.planId || !sendMissionItem(msg->sysid, msg->compid, req.seq)) {
-        sendAck(msg->sysid, msg->compid, m.missionType, MAV_MISSION_ERROR);
+        sendAck(msg->sysid, msg->compid, m.missionType, MAV_MISSION_OPERATION_CANCELLED);
         m.state = MISSION_IDLE;
         return;
     }
