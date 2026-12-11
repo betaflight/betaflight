@@ -52,7 +52,8 @@ jobs:
           for PR in $PRS; do
             # Read the pull request again, because labels can change while this loop runs.
             # commits(last: 1) is the head commit, also on pull requests with more than 100 commits.
-            # Labels and replies are read separately, so many comments cannot hide the label.
+            # Labels, comments and reviews are read separately, so many comments cannot hide the label.
+            # Reviews are not read from the timeline, because it does not show the author's replies in review threads.
             # A deleted account has no author, so its comments never count as a reply.
             STATE=$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -F number="$PR" \
               -f query='query($owner: String!, $name: String!, $number: Int!) {
@@ -62,22 +63,22 @@ jobs:
                   commits(last: 1) { nodes { commit { committedDate } } }
                   labelled: timelineItems(last: 100, itemTypes: [LABELED_EVENT]) { nodes {
                     ... on LabeledEvent { createdAt label { name } } } }
-                  replies: timelineItems(last: 100, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW]) { nodes {
-                    ... on IssueComment { createdAt author { login } }
-                    ... on PullRequestReview { createdAt submittedAt author { login } } } } } } }' \
+                  comments(last: 100) { nodes { createdAt author { login } } }
+                  reviews(last: 100) { nodes { createdAt submittedAt author { login } } } } } }' \
               --jq "$JQ_LABELS"' | .data.repository.pullRequest
                 | [.labels.nodes[].name | ascii_downcase] as $l
                 | (.author.login // "") as $author
+                | [.comments.nodes, .reviews.nodes] as $replies
                 # The most recent time a waiting label that the pull request still has was added.
                 | ([.labelled.nodes[] | select((.label.name | ascii_downcase | IN($l[])) and (.label.name | ascii_downcase | IN($wait[]))) | .createdAt] | max // "") as $labelled
                 | [ (any($l[]; IN($wait[])) and (any($l[]; . == $exempt) | not)),
                     $labelled,
                     # The most recent commit, comment or submitted review from the author.
                     ([.commits.nodes[0].commit.committedDate,
-                      (.replies.nodes[] | select($author != "" and .author.login == $author) | .submittedAt // .createdAt)] | max // ""),
-                    # The replies are complete back to the label when the window is not full,
-                    # or when its oldest reply from anyone is not newer than the label.
-                    ((.replies.nodes | length) < 100 or ([.replies.nodes[] | .submittedAt // .createdAt] | min) <= $labelled)
+                      ($replies[][] | select($author != "" and .author.login == $author) | .submittedAt // .createdAt)] | max // ""),
+                    # The comments and the reviews are each complete back to the label when the window is not full,
+                    # or when its oldest item from anyone is not newer than the label.
+                    all($replies[]; length < 100 or ([.[] | .submittedAt // .createdAt] | min) <= $labelled)
                   ] | map(tostring) | join("|")')
             IFS="|" read -r ELIGIBLE LABELLED REPLIED COMPLETE <<< "$STATE"
 
