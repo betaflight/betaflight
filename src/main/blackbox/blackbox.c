@@ -2247,6 +2247,10 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_RATE, "%d", psasProfileSnapshot.psas_trim_rate);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_LIMIT, "%d", psasProfileSnapshot.psas_trim_limit);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_TAU_RESET, "%d", psasProfileSnapshot.psas_trim_tau_reset);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_TAU_RESET, "%d", psasProfileSnapshot.psas_trim_tau_reset);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_ROLL]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_PITCH]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_YAW]);
 #endif // ENABLE_PSAS
 
         default:
