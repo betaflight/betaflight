@@ -790,6 +790,9 @@ telemetry_hott_unittest_SRC := \
 		$(USER_DIR)/io/serial_resource.c \
 		$(USER_DIR)/common/gps_conversion.c
 
+telemetry_hott_unittest_DEFINES := \
+		USE_VARIO=
+
 
 telemetry_frsky_hub_unittest_SRC := \
 		$(USER_DIR)/telemetry/frsky_hub.c

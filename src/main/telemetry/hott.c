@@ -82,23 +82,26 @@
 #include "sensors/barometer.h"
 #include "sensors/sensors.h"
 
+#include "scheduler/scheduler.h"
+
 #include "telemetry/hott.h"
 #include "telemetry/telemetry.h"
 
 #if defined(USE_HOTT_TEXTMODE) && defined(USE_CMS)
-#include "scheduler/scheduler.h"
 #include "io/displayport_hott.h"
 
-#define HOTT_TEXTMODE_TASK_PERIOD 1000
 #define HOTT_TEXTMODE_RX_SCHEDULE 5000
 #define HOTT_TEXTMODE_TX_DELAY_US 1000
 #endif
 
 //#define HOTT_DEBUG
 
-#define HOTT_MESSAGE_PREPARATION_FREQUENCY_5_HZ ((1000 * 1000) / 5)
+#define HOTT_MESSAGE_PREPARATION_FREQUENCY_10_HZ ((1000 * 1000) / 10)
 #define HOTT_RX_SCHEDULE 4000
-#define HOTT_TX_DELAY_US 3000
+#define HOTT_TX_DELAY_US 1000
+// One byte is sent per telemetry task run, at least HOTT_TX_DELAY_US apart. The task has to run
+// at least this often for the bytes to actually be sent about HOTT_TX_DELAY_US apart.
+#define HOTT_TASK_RATE_HZ 1000
 #define MILLISECONDS_IN_A_SECOND 1000
 
 static uint32_t rxSchedule = HOTT_RX_SCHEDULE;
@@ -124,6 +127,7 @@ static serialPortIdentifier_e telemetryPort = SERIAL_PORT_NONE;
 
 static bool hottTelemetryEnabled =  false;
 static portSharing_e hottPortSharing;
+static timeDelta_t telemetryTaskPeriodUs = 0; // task period before HoTT raised it, 0 if not raised
 
 static HOTT_GPS_MSG_t hottGPSMessage;
 static HOTT_EAM_MSG_t hottEAMMessage;
@@ -131,7 +135,6 @@ static HOTT_EAM_MSG_t hottEAMMessage;
 #if defined(USE_HOTT_TEXTMODE) && defined(USE_CMS)
 static hottTextModeMsg_t hottTextModeMessage;
 static bool textmodeIsAlive = false;
-static int32_t telemetryTaskPeriod = 0;
 
 static void initialiseTextmodeMessage(hottTextModeMsg_t *msg)
 {
@@ -180,6 +183,19 @@ static void initialiseMessages(void)
 #endif
 }
 
+#ifdef USE_VARIO
+// Climb rate as used by the GPS and EAM messages.
+// vario is in cm/s. climbrateL/H: 0.01 m/s steps, 30000 = 0 m/s.
+// climbrate3s: m/3s, 120 = 0 m/3s, limited to the byte range (-40 to +45 m/s).
+STATIC_UNIT_TESTED void hottEncodeClimbrate(int32_t vario, uint8_t *climbrateL, uint8_t *climbrateH, uint8_t *climbrate3s)
+{
+    const uint16_t climbrate = 30000 + vario;
+    *climbrateL = climbrate & 0x00FF;
+    *climbrateH = climbrate >> 8;
+    *climbrate3s = constrain(3 * vario / 100 + HOTT_EAM_OFFSET_M3S, 0, UINT8_MAX);
+}
+#endif
+
 #ifdef USE_GPS
 STATIC_UNIT_TESTED void addGPSCoordinates(HOTT_GPS_MSG_t *hottGPSMessage, int32_t latitude, int32_t longitude)
 {
@@ -212,8 +228,13 @@ void hottPrepareGPSResponse(HOTT_GPS_MSG_t *hottGPSMessage)
 {
     hottGPSMessage->gps_satelites = gpsSol.numSat;
 
+    // Report climb rate regardless of GPS fix
+    hottEncodeClimbrate(getEstimatedVario(), &hottGPSMessage->climbrate_L, &hottGPSMessage->climbrate_H, &hottGPSMessage->climbrate3s);
+
     if (!STATE(GPS_FIX)) {
         hottGPSMessage->gps_fix_char = GPS_FIX_CHAR_NONE;
+        hottGPSMessage->home_direction = 0;
+        hottGPSMessage->flight_direction = 0;
         return;
     }
 
@@ -240,7 +261,8 @@ void hottPrepareGPSResponse(HOTT_GPS_MSG_t *hottGPSMessage)
     hottGPSMessage->altitude_L = hottGpsAltitude & 0x00FF;
     hottGPSMessage->altitude_H = hottGpsAltitude >> 8;
 
-    hottGPSMessage->home_direction = GPS_directionToHome / 10;
+    hottGPSMessage->home_direction = GPS_directionToHome / 20;
+    hottGPSMessage->flight_direction = gpsSol.groundCourse / 20;
 }
 #endif
 
@@ -304,10 +326,7 @@ static inline void hottEAMUpdateAltitude(HOTT_EAM_MSG_t *hottEAMMessage)
 #ifdef USE_VARIO
 static inline void hottEAMUpdateClimbrate(HOTT_EAM_MSG_t *hottEAMMessage)
 {
-    const int32_t vario = getEstimatedVario();
-    hottEAMMessage->climbrate_L = (30000 + vario) & 0x00FF;
-    hottEAMMessage->climbrate_H = (30000 + vario) >> 8;
-    hottEAMMessage->climbrate3s = 120 + (vario / 100);
+    hottEncodeClimbrate(getEstimatedVario(), &hottEAMMessage->climbrate_L, &hottEAMMessage->climbrate_H, &hottEAMMessage->climbrate3s);
 }
 #endif
 
@@ -331,8 +350,30 @@ static void hottSerialWrite(uint8_t c)
     serialWrite(hottPort, c);
 }
 
+// Called from the telemetry task, so only after tasksInit() has set the task's base period
+// (e.g. 500 Hz for CRSF and Jeti receivers), which is kept for hottRestoreTaskRate().
+static void hottRaiseTaskRate(void)
+{
+    if (telemetryTaskPeriodUs > 0) {
+        return;
+    }
+    taskInfo_t taskInfo;
+    getTaskInfo(TASK_TELEMETRY, &taskInfo);
+    telemetryTaskPeriodUs = taskInfo.desiredPeriodUs;
+    rescheduleTask(TASK_TELEMETRY, MIN(telemetryTaskPeriodUs, TASK_PERIOD_HZ(HOTT_TASK_RATE_HZ)));
+}
+
+static void hottRestoreTaskRate(void)
+{
+    if (telemetryTaskPeriodUs > 0) {
+        rescheduleTask(TASK_TELEMETRY, telemetryTaskPeriodUs);
+        telemetryTaskPeriodUs = 0;
+    }
+}
+
 void freeHoTTTelemetryPort(void)
 {
+    hottRestoreTaskRate();
     closeSerialPort(hottPort);
     hottPort = NULL;
     hottTelemetryEnabled = false;
@@ -460,24 +501,12 @@ static void hottPrepareMessages(void)
 #if defined(USE_HOTT_TEXTMODE) && defined(USE_CMS)
 static void hottTextmodeStart(void)
 {
-    // Increase menu speed
-    taskInfo_t taskInfo;
-    getTaskInfo(TASK_TELEMETRY, &taskInfo);
-    telemetryTaskPeriod = taskInfo.desiredPeriodUs;
-    rescheduleTask(TASK_TELEMETRY, TASK_PERIOD_HZ(HOTT_TEXTMODE_TASK_PERIOD));
-
     rxSchedule = HOTT_TEXTMODE_RX_SCHEDULE;
     txDelayUs = HOTT_TEXTMODE_TX_DELAY_US;
 }
 
 static void hottTextmodeStop(void)
 {
-    // Set back to avoid slow down of the FC
-    if (telemetryTaskPeriod > 0) {
-        rescheduleTask(TASK_TELEMETRY, telemetryTaskPeriod);
-        telemetryTaskPeriod = 0;
-    }
-
     rxSchedule = HOTT_RX_SCHEDULE;
     txDelayUs = HOTT_TX_DELAY_US;
 }
@@ -651,7 +680,7 @@ static void hottSendTelemetryData(void)
 
 static inline bool shouldPrepareHoTTMessages(uint32_t currentMicros)
 {
-    return currentMicros - lastMessagesPreparedAt >= HOTT_MESSAGE_PREPARATION_FREQUENCY_5_HZ;
+    return currentMicros - lastMessagesPreparedAt >= HOTT_MESSAGE_PREPARATION_FREQUENCY_10_HZ;
 }
 
 static inline bool shouldCheckForHoTTRequest(void)
@@ -685,7 +714,9 @@ void handleHoTTTelemetry(timeUs_t currentTimeUs)
         return;
     }
 
-    if (shouldPrepareHoTTMessages(currentTimeUs)) {
+    hottRaiseTaskRate();
+
+    if (!hottIsSending && shouldPrepareHoTTMessages(currentTimeUs)) {
         hottPrepareMessages();
         lastMessagesPreparedAt = currentTimeUs;
     }
