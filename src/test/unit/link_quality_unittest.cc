@@ -56,6 +56,8 @@ extern "C" {
     #include "io/serial.h"
 
     #include "osd/osd.h"
+    #include "msp/msp_box.h"
+
     #include "osd/osd_elements.h"
     #include "osd/osd_warnings.h"
 
@@ -489,6 +491,8 @@ extern "C" {
     }
 
     bool featureIsEnabled(uint32_t) { return true; }
+    const box_t *findBoxByBoxId(boxId_e) { return NULL; }
+    const char *getBoxName(const box_t *, int *len) { *len = 0; return ""; }
     void beeperConfirmationBeeps(uint8_t) {}
     bool isBeeperOn() { return false; }
     uint8_t getCurrentPidProfileIndex() { return 0; }
