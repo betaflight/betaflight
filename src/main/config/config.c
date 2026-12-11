@@ -237,6 +237,13 @@ static void validateAndFixConfig(void)
     telemetryValidateProviders();
 #endif
 
+#ifdef USE_TELEMETRY_MAVLINK
+    // mavlink_sysid sits in what was the tail padding of telemetryConfig_t, so configs saved before it load 0
+    if (telemetryConfig()->mavlink_sysid == 0) {
+        telemetryConfigMutable()->mavlink_sysid = 1;
+    }
+#endif
+
     if (rxConfig()->mincheck > RX_MIN_CHECK_MAX) {
         rxConfigMutable()->mincheck = RX_MIN_CHECK_MAX;
     }

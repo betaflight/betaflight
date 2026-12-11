@@ -140,6 +140,7 @@ protected:
         gcsSysid = GCS_SYS;
         gcsFresh = false;
         gcsLastSeenMs = 0;
+        telemetryConfigMutable()->mavlink_sysid = FC_SYS;
         gcsLossActive = false;
         mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_AUTO_LAND;
 

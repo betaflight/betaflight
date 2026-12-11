@@ -1590,6 +1590,7 @@ const clivalue_t valueTable[] = {
     { "mavlink_extra1_rate", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 50 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_extra1_rate) },
     { "mavlink_extra2_rate", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 50 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_extra2_rate) },
     { "mavlink_extra3_rate", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 50 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_extra3_rate) },
+    { "mavlink_sysid", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 255 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_sysid) },
     { "mavlink_gcs_sysid", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 255 }, PG_MAVLINK_GCS_CONFIG, offsetof(mavlinkGcsConfig_t, sysid) },
 #if ENABLE_MAVLINK_GCS_FAILSAFE
     { "mavlink_gcs_fs_timeout", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 60 }, PG_MAVLINK_GCS_CONFIG, offsetof(mavlinkGcsConfig_t, failsafeTimeoutS) },

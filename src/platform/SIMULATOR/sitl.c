@@ -78,8 +78,6 @@
 #include "io/gps.h"
 #include "io/gps_virtual.h"
 
-#include "telemetry/mavlink.h"
-
 #include "dyad.h"
 #include "udplink.h"
 #include "sitl_attitude.h"
@@ -205,7 +203,6 @@ static void gpxTrackClose(void)
 }
 
 int sitlPortOffset = 0; // INSTANCE_PORT_STRIDE * --instance, also used by serial_tcp.c
-uint8_t mavlinkSystemId = 1; // --sysid, the MAVLINK_SYSTEM_ID of telemetry/mavlink*.c
 #define PORT_PWM_RAW    (9001 + sitlPortOffset)    // Out
 #define PORT_PWM        (9002 + sitlPortOffset)    // Out
 #define PORT_STATE      (9003 + sitlPortOffset)    // In
@@ -225,7 +222,6 @@ int targetParseArgs(int argc, char * argv[])
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
             printf("  --instance <n>     Add %d * n to all UDP and TCP ports, to run multiple instances\n", INSTANCE_PORT_STRIDE);
-            printf("  --sysid <n>        MAVLink system ID (default: 1), to tell instances apart\n");
             printf("  --gpx              Write GPS track to sitl_track.gpx\n");
             printf("  --help, -h         Show this help message\n");
             exit(0);
@@ -246,16 +242,6 @@ int targetParseArgs(int argc, char * argv[])
                 exit(1);
             }
             sitlPortOffset = INSTANCE_PORT_STRIDE * instance;
-        } else if (strcmp(argv[i], "--sysid") == 0 && i + 1 < argc) {
-            const char *arg = argv[++i];
-            char *end;
-            const long sysid = strtol(arg, &end, 10);
-            const bool isNumber = end != arg && *end == '\0';
-            if (!isNumber || sysid < 1 || sysid > 255) {
-                fprintf(stderr, "[SITL] Invalid sysid: %s (must be 1 to 255)\n", arg);
-                exit(1);
-            }
-            mavlinkSystemId = sysid;
         } else if (strcmp(argv[i], "--gpx") == 0) {
             gpxEnabled = true;
         } else {
