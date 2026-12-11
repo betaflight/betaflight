@@ -26,6 +26,7 @@ Betaflight has a framework for most tasks. Use it. Do not write a second solutio
 | Name a setting | `PARAM_NAME_*` defines. Do not use string literals. | `src/main/fc/parameter_names.h` |
 | Make a curve | Piecewise linear interpolation | `src/main/common/pwl.h` |
 | Send data to the app | MSP handlers | `src/main/msp/msp.c`, `msp_protocol.h` |
+| Talk to a ground station | MAVLink, as `common.xml` defines it | `src/main/telemetry/mavlink*.c`, `lib/modules/mavlink` |
 | Run code periodically | Scheduler tasks (`DEFINE_TASK`) | `src/main/fc/tasks.c` |
 | Use a pin | IO tags and resource owners | `src/main/drivers/io.h`, `resource.h` |
 | Use a timer or DMA | Timer and DMA allocation | `src/main/drivers/timer.h`, `dma_reqmap.h` |
@@ -60,7 +61,7 @@ Betaflight has a framework for most tasks. Use it. Do not write a second solutio
   - Define a capability flag in `src/platform/<VENDOR>/target/<MCU>/target.h`. New flags obey the *Feature flags* rules below.
   - Test that flag in `src/main`. For example, `USE_PID_DENOM_CHECK` is defined in the APM32F405 `target.h` and tested in `src/main/config/config.c`.
   - Put the MCU-specific implementation in `src/platform/<VENDOR>/`, behind a common function that `src/main` calls.
-  - For the simulator, use `ENABLE_SIMULATOR`, not `SIMULATOR_BUILD`.
+  - The simulator and the unit tests are platforms too. Do not test `UNIT_TEST`, `ENABLE_SIMULATOR`, `SIMULATOR_BUILD` or `SITL` in `src/main`. Use a capability flag that the SITL `target.h`, `src/test/unit/platform.h` or a test's `_DEFINES` in `src/test/Makefile` sets, or `HOSTED_BUILD` for code that cannot build under a host OS. `make checks` finds these.
   - `make checks` finds only full target names (for example `STM32F405`). It does not find family names such as `STM32F7`. Check your change yourself.
 - **Real time.** Do not use dynamic memory allocation. Do not block or wait in interrupt handlers or scheduler tasks.
 - **Hot path.** Do not add work to the gyro or PID task without a measurement of the cycle cost. Use the `tasks` CLI command or a debug mode. Tell the result in the pull request.
@@ -100,6 +101,13 @@ The CLI, MSP, blackbox logs and saved configurations must stay compatible. Obey 
   `git show <last release tag>:src/main/msp/msp_protocol.h | grep API_VERSION_MINOR`
   If `master` already has a higher value, do not change it again.
 - **Debug fields.** Each `DEBUG_SET()` call needs a `//!<` annotation that tells the label and unit of the field. The app and the blackbox log viewer read these annotations. The grammar is in `src/main/build/debug.h`. See [Debug Field Annotations](https://betaflight.com/docs/development/debugging/Debug-Field-Annotations).
+- **MAVLink follows the specification.** Ground stations such as QGroundControl and Mission Planner depend on it. Obey these rules:
+  - Use messages, commands, enums and microservices (mission, parameter, command) as [mavlink.io](https://mavlink.io/en/) and `message_definitions/common.xml` in `lib/modules/mavlink` define them. Do not give a field a meaning that the specification does not give it.
+  - Do not add custom messages or commands.
+  - Do not use a message, command or enum value that `common.xml` marks as `deprecated`. Use its replacement.
+  - If Betaflight does not support a command, item or value, reply with the result that the specification gives, for example `MAV_RESULT_UNSUPPORTED`, `MAV_RESULT_DENIED` or `MAV_MISSION_UNSUPPORTED`. Do not accept it and then ignore it.
+  - Check the range of all command and mission item parameters. Check for `NaN` with `floatIsFinite()`, except where the specification gives `NaN` a meaning, for example "no change".
+  - In the pull request, link the part of the specification that you implemented.
 - **Other repositories.** If the change needs work in the app, blackbox log viewer or Lua scripts, tell this in the pull request and link the matching pull request. For example, a new MSP message, debug mode or OSD item.
 
 ## 4. Verification
