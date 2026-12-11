@@ -456,8 +456,15 @@ static bool rescuePlanFlying(void)
 
 static float legCruiseMpsFor(const waypoint_t *wp)
 {
-    const uint16_t speedCmS = (fp.speedOverrideCmS > 0 && !rescuePlanFlying()) ? fp.speedOverrideCmS : wp->speed;
-    const float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : autopilotConfig()->maxVelocity * 0.01f;
+    const bool rescue = rescuePlanFlying();
+    const float maxVelocityMps = autopilotConfig()->maxVelocity * 0.01f;
+    const uint16_t speedCmS = (fp.speedOverrideCmS > 0 && !rescue) ? fp.speedOverrideCmS : wp->speed;
+    float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : maxVelocityMps;
+    if (!rescue) {
+        // A waypoint's own speed (CLI or MAVLink mission) is capped as a speed override is. The rescue
+        // plan keeps gps_rescue_ground_speed, which may be above ap_max_velocity.
+        cruiseMps = MIN(cruiseMps, maxVelocityMps);
+    }
     return MAX(cruiseMps, FP_MIN_CRUISE_MPS);
 }
 

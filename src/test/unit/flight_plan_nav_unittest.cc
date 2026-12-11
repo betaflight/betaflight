@@ -1717,6 +1717,26 @@ TEST_F(FlightPlanNavTest, SpeedOverrideSetsLegCruiseCappedToMaxVelocity)
     EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 4.0f, 0.01f);
 }
 
+// A waypoint's own speed (from the CLI or a MAVLink mission) is capped at ap_max_velocity,
+// as a speed override is.
+TEST_F(FlightPlanNavTest, WaypointSpeedIsCappedToMaxVelocity)
+{
+    autopilotConfigMutable()->maxVelocity = 800;
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 5000, UINT16_MAX);
+
+    flightPlanNavEngage();
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 8.0f, 0.01f);
+}
+
+TEST_F(FlightPlanNavTest, WaypointSpeedBelowMaxVelocityIsKept)
+{
+    autopilotConfigMutable()->maxVelocity = 800;
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 350, UINT16_MAX);
+
+    flightPlanNavEngage();
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 3.5f, 0.01f);
+}
+
 TEST_F(FlightPlanNavTest, SpeedOverrideClearedByDisarm)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 400, UINT16_MAX);
