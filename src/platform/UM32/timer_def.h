@@ -169,7 +169,7 @@
 #endif
 
 #define DEF_TIM_DMA__BTCH_TIM1_CH1    D(2, 1,  2)  //BIT_BANG PACER, AIO-MOTOR1
-#define DEF_TIM_DMA__BTCH_TIM1_CH2    D(2, 6,  1), D(2, 6,  2)  //LED PA9-LGU6, DPWM6 PA9-RGT6
+#define DEF_TIM_DMA__BTCH_TIM1_CH2    D(2, 6,  1), D(2, 2,  2)  //LED PA9-LGU6, DPWM6 PA9-RGT6
 #define DEF_TIM_DMA__BTCH_TIM1_CH3    D(2, 6,  1)
 #define DEF_TIM_DMA__BTCH_TIM1_CH4    D(2, 4,  1)
 
@@ -178,14 +178,14 @@
 #define DEF_TIM_DMA__BTCH_TIM2_CH3    D(1, 1,  0) //BIT_BANG PACER
 #define DEF_TIM_DMA__BTCH_TIM2_CH4    D(1, 6,  1)
 
-#define DEF_TIM_DMA__BTCH_TIM3_CH1    D(1, 4,  2), D(1, 4,  1)
+#define DEF_TIM_DMA__BTCH_TIM3_CH1    D(1, 4,  2)
 #define DEF_TIM_DMA__BTCH_TIM3_CH2    D(1, 5,  1)
 #define DEF_TIM_DMA__BTCH_TIM3_CH3    D(1, 7,  1)  //AIO-MOTOR3
 #define DEF_TIM_DMA__BTCH_TIM3_CH4    D(1, 2,  1)
 
 #define DEF_TIM_DMA__BTCH_TIM4_CH1    D(1, 0,  3)
 #define DEF_TIM_DMA__BTCH_TIM4_CH2    D(1, 3,  2)
-#define DEF_TIM_DMA__BTCH_TIM4_CH3    D(1, 7,  2)
+#define DEF_TIM_DMA__BTCH_TIM4_CH3    D(1, 7,  1)
 #define DEF_TIM_DMA__BTCH_TIM4_CH4    D(1, 8,  1)
 
 #define DEF_TIM_DMA__BTCH_TIM5_CH1    D(1, 2,  1)

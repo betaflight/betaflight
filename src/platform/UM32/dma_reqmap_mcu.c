@@ -77,7 +77,7 @@ static const dmaTimerMapping_t dmaTimerMapping[] = {
     // in sync: timer_def.h feeds timerHardware, this feeds dmaGet*ByTimer.
 
     { (timerResource_t *)TIM1, TC(CH1), { DMA(2, 1, 2) } },  //BIT_BANG PACER
-    { (timerResource_t *)TIM1, TC(CH2), { DMA(2, 6, 1), DMA(2, 6, 2) } },
+    { (timerResource_t *)TIM1, TC(CH2), { DMA(2, 6, 1), DMA(2, 2, 2) } },
     { (timerResource_t *)TIM1, TC(CH3), { DMA(2, 6, 1) } },
     { (timerResource_t *)TIM1, TC(CH4), { DMA(2, 4, 1) } },
 
@@ -85,14 +85,14 @@ static const dmaTimerMapping_t dmaTimerMapping[] = {
     { (timerResource_t *)TIM2, TC(CH3), { DMA(1, 1, 0) } }, //BIT_BANG PACER
     { (timerResource_t *)TIM2, TC(CH4), { DMA(1, 6, 1) } },
 
-    { (timerResource_t *)TIM3, TC(CH1), { DMA(1, 4, 2), DMA(1, 4, 1) } },
+    { (timerResource_t *)TIM3, TC(CH1), { DMA(1, 4, 2) } },
     { (timerResource_t *)TIM3, TC(CH2), { DMA(1, 5, 1) } },
     { (timerResource_t *)TIM3, TC(CH3), { DMA(1, 7, 1) } },
     { (timerResource_t *)TIM3, TC(CH4), { DMA(1, 2, 1) } },
 
     { (timerResource_t *)TIM4, TC(CH1), { DMA(1, 0, 3) } },
     { (timerResource_t *)TIM4, TC(CH2), { DMA(1, 3, 2) } },
-    { (timerResource_t *)TIM4, TC(CH3), { DMA(1, 7, 2) } },
+    { (timerResource_t *)TIM4, TC(CH3), { DMA(1, 7, 1) } },
     { (timerResource_t *)TIM4, TC(CH4), { DMA(1, 8, 1) } },
 
     { (timerResource_t *)TIM5, TC(CH1), { DMA(1, 2, 1) } },
