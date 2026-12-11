@@ -737,14 +737,22 @@ char osdGetTemperatureSymbolForSelectedUnit(void)
 #ifdef USE_RANGEFINDER
 static void osdElementLidarDist(osdElementParms_t *element)
 {
-    int16_t dist = rangefinderGetLatestAltitude();
+    const int32_t dist = rangefinderGetLatestAltitude();
+    const int32_t maxRange = positionConfig()->rangefinder_max_range_cm;
 
     if (dist > 0) {
+        // Show the arrow when the reading is in the trusted range.
+        // Flash the arrow when the reading is in the lowest quarter of that range.
+        const bool inRange = dist <= maxRange;
+        const bool nearGround = dist * 4 <= maxRange;
+        const char suffix = (inRange && !(nearGround && blinkState)) ? SYM_ARROW_SMALL_DOWN : ' ';
 
-        tfp_sprintf(element->buff, "RF:%3d", dist);
+        osdPrintFloat(element->buff, SYM_NONE, osdGetMetersToSelectedUnit(dist) / 100.0f, "RF:%01u", 2, true, osdGetMetersToSelectedUnitSymbol());
 
+        const size_t len = strlen(element->buff);
+        element->buff[len] = suffix;
+        element->buff[len + 1] = '\0';
     } else {
-
         tfp_sprintf(element->buff, "RF:---");
     }
 }
