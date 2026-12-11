@@ -39,8 +39,11 @@ extern "C" {
     #include "flight/flight_plan_nav.h"
     #include "io/gps.h"
     #include "pg/flight_plan.h"
+    #include "pg/pg_ids.h"
     #include "telemetry/mavlink.h"
     #include "telemetry/mavlink_mission.h"
+
+    PG_REGISTER(telemetryConfig_t, telemetryConfig, PG_TELEMETRY_CONFIG, 0);
 
     // --- runtime_config backing globals (STATE / FLIGHT_MODE) ---
     uint8_t armingFlags;
@@ -110,6 +113,7 @@ protected:
         navSetIndexArg = -1;
 
         memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+        telemetryConfigMutable()->mavlink_sysid = FC_SYS;
 
         mavMissionInit();
     }

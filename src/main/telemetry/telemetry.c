@@ -88,6 +88,7 @@ void pgResetFn_telemetryConfig(telemetryConfig_t *telemetryConfig)
     telemetryConfig->mavlink_extra2_rate = 1;
     telemetryConfig->mavlink_extra3_rate = 1;
     telemetryConfig->crsf_tlm_accgyro = 0;
+    telemetryConfig->mavlink_sysid = 1;
 #ifdef USE_TELEMETRY_PROVIDERS
     for (unsigned i = 0; i < MAX_TELEMETRY_PROVIDERS; i++) {
         telemetryConfig->providers[i].protocol = TELEMETRY_PROTOCOL_NONE;

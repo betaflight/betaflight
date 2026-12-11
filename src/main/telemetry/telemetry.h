@@ -164,6 +164,7 @@ typedef struct telemetryConfig_s {
     uint8_t mavlink_extra3_rate;
     uint8_t crsf_tlm_accgyro;
     telemetryProvider_t providers[MAX_TELEMETRY_PROVIDERS];
+    uint8_t mavlink_sysid; // MAVLink system ID of this flight controller, 1 to 255
 } telemetryConfig_t;
 
 PG_DECLARE(telemetryConfig_t, telemetryConfig);

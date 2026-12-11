@@ -32,7 +32,11 @@ extern "C" {
     #include "pg/autopilot.h"
     #include "pg/flight_plan.h"
     #include "flight/flight_plan_nav.h"
+    #include "pg/pg_ids.h"
     #include "telemetry/mavlink_mission.h"
+    #include "telemetry/telemetry.h"
+
+    PG_REGISTER(telemetryConfig_t, telemetryConfig, PG_TELEMETRY_CONFIG, 0);
 
     uint16_t flightModeFlags = 0;
     uint8_t stateFlags = 0;
@@ -107,6 +111,8 @@ protected:
 
         flightPlanConfig_t *plan = flightPlanConfigMutable();
         memset(plan, 0, sizeof(*plan));
+
+        telemetryConfigMutable()->mavlink_sysid = 1;
 
         s_navActive = false;
         s_navInjected = false;

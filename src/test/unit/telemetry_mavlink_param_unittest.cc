@@ -52,6 +52,7 @@ extern "C" {
 
     PG_DECLARE(paramTestConfig_t, paramTestConfig);
     PG_REGISTER(paramTestConfig_t, paramTestConfig, PG_RESERVED_FOR_TESTING_1, 0);
+    PG_REGISTER(telemetryConfig_t, telemetryConfig, PG_TELEMETRY_CONFIG, 0);
 
     static const char * const lookupYawMode[] = { "FIXED", NULL, "COURSE" };
 
@@ -117,6 +118,7 @@ protected:
         paramTestConfig_t *cfg = paramTestConfigMutable();
         memset(cfg, 0, sizeof(*cfg));
         cfg->maxVelocity = 500;
+        telemetryConfigMutable()->mavlink_sysid = FC_SYS;
         streamRateChanges = 0;
         txHasRoom = true;
         sentMessages = &sent;

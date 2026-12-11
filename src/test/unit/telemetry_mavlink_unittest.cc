@@ -386,6 +386,7 @@ protected:
         cfg->mavlink_extra2_rate = 0;
         cfg->mavlink_extra3_rate = 0;
         cfg->mavlink_min_txbuff = 35;
+        cfg->mavlink_sysid = FC_SYS;
 
         mavlink_reset_channel_status(MAVLINK_COMM_0);
 
@@ -1059,6 +1060,23 @@ TEST_F(MavlinkTelemetryTest, CommandForAnotherSystemIsIgnored)
     commandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, FC_SYS, MAV_COMP_ID_CAMERA);
     EXPECT_EQ(countOf(MAVLINK_MSG_ID_COMMAND_ACK), 0);
     EXPECT_EQ(disarmCalls, 0);
+}
+
+TEST_F(MavlinkTelemetryTest, SystemIdFollowsMavlinkSysid)
+{
+    telemetryConfigMutable()->mavlink_sysid = 7;
+    enableStreams(1);
+    sent.clear();
+    tick(1100);
+    const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_HEARTBEAT);
+    ASSERT_NE(m, nullptr);
+    EXPECT_EQ(m->sysid, 7);
+
+    sent.clear();
+    commandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, FC_SYS, FC_COMP);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_COMMAND_ACK), 0);
+    commandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, 7, FC_COMP);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
 }
 
 TEST_F(MavlinkTelemetryTest, BroadcastCommandIsAccepted)
