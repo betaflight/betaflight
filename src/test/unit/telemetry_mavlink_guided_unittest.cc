@@ -70,10 +70,30 @@ extern "C" {
         startIndex = index;
         return startResult;
     }
+
+    // The mission protocol, as far as the commands reach it. Mission items here: a
+    // DO_CHANGE_SPEED item leads each waypoint, so waypoint index = item seq / 2.
+    void mavMissionInit(void) {}
+    bool mavMissionHandleMessage(const mavlink_message_t *) { return false; }
+    void mavMissionUpdate(timeMs_t) {}
+    void mavMissionSendCurrent(void) {}
+    void mavMissionSaveIfDisarmed(void) {}
+    static unsigned missionItemCount = 20;
+    uint16_t mavMissionItemCount(void) { return missionItemCount; }
+    bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
+    {
+        if (seq >= missionItemCount) {
+            return false;
+        }
+        *index = seq / 2;
+        return true;
+    }
     static bool missionTakesOff;
     static int32_t missionTakeoffAltCm;
-    bool flightPlanNavMissionTakeoffAltitude(uint8_t, int32_t *altCm)
+    static int takeoffCheckIndex;
+    bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
     {
+        takeoffCheckIndex = index;
         *altCm = missionTakeoffAltCm;
         return missionTakesOff;
     }
@@ -127,6 +147,8 @@ protected:
         startIndex = -1;
         startResult = true;
         missionTakesOff = false;
+        takeoffCheckIndex = -1;
+        missionItemCount = 20;
         missionTakeoffAltCm = HERE_ALT_CM + 1000;
         speedOverrideCmS = -1;
         altitudeAvailable = true;
@@ -301,6 +323,16 @@ TEST_F(MavlinkGuidedTest, RepositionNeedsChangeModeUnlessAlreadyGuided)
     EXPECT_EQ(speedOverrideCmS, 500);
 }
 
+// A speed that is not a finite speed above 0 sets no speed override.
+TEST_F(MavlinkGuidedTest, RepositionTakesOnlyAFiniteSpeed)
+{
+    for (float speed : { (float)NAN, (float)INFINITY }) {
+        speedOverrideCmS = -1;
+        EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, speed, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, -33.6f, 151.3f, 60.0f), MAV_RESULT_ACCEPTED) << speed;
+        EXPECT_EQ(speedOverrideCmS, -1) << speed;
+    }
+}
+
 TEST_F(MavlinkGuidedTest, RepositionWithoutAPositionHoldsHere)
 {
     sent.clear();
@@ -372,9 +404,44 @@ TEST_F(MavlinkGuidedTest, MissionStartStartsAtTheFirstItem)
     EXPECT_EQ(overrideMask, 0u);
 
     startResult = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 2);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+}
+
+// The first item is a mission item seq: speed items are not stored waypoints.
+TEST_F(MavlinkGuidedTest, MissionStartMapsTheFirstItemToItsWaypoint)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 7), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 3);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
+
+    // A seq is not limited to the range of a waypoint index
+    missionItemCount = 400;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 150);
+    missionItemCount = 20;
+}
+
+// The mission is flown to its end: the last item is the mission's last, or 0
+// for the whole mission.
+TEST_F(MavlinkGuidedTest, MissionStartRunsToTheLastItem)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 19), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 2);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 2);
+
+    startIndex = -1;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 10), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 4, -1), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
 }
 
 TEST_F(MavlinkGuidedTest, AMissionThatTakesOffStartsFromTheGround)
@@ -439,6 +506,40 @@ TEST_F(MavlinkGuidedTest, AGroundMissionStartThatFailsLeavesTheThrottleLatch)
     EXPECT_EQ(overrideMask, 0u);
 }
 
+// The takeoff check and the start use the same waypoint: the first item is a
+// mission item seq, and a speed item leads the TAKEOFF.
+TEST_F(MavlinkGuidedTest, AGroundMissionStartChecksTheTakeoffOfTheMappedWaypoint)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(takeoffCheckIndex, 1);
+    EXPECT_EQ(startIndex, 1);
+    EXPECT_TRUE(throttleRaised);
+
+    // A seq above 255 is mapped, not truncated
+    throttleRaised = false;
+    missionItemCount = 400;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(takeoffCheckIndex, 150);
+    EXPECT_EQ(startIndex, 150);
+}
+
+// A seq that is not in the mission is denied before the takeoff check.
+TEST_F(MavlinkGuidedTest, AGroundMissionStartOfAnUnknownItemIsDenied)
+{
+    throttleRaised = false;
+    missionTakesOff = true;
+    ENABLE_STATE(GPS_FIX_HOME);
+
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(takeoffCheckIndex, -1);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_FALSE(throttleRaised);
+}
+
 TEST_F(MavlinkGuidedTest, GuidedCommandFromTheGcsEndsAFailsafe)
 {
     failsafeActive = true;
@@ -474,7 +575,7 @@ TEST_F(MavlinkGuidedTest, MissionStartFromTheGcsEndsAFailsafe)
     EXPECT_EQ(startIndex, -1);
 
     failsafeRecoverable = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 1);
     EXPECT_EQ(recoveryRequests, 1);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
@@ -519,6 +620,54 @@ TEST_F(MavlinkGuidedTest, ChangeSpeedTakesOnlyHorizontalSpeeds)
     EXPECT_EQ(speedOverrideCmS, 400);
 }
 
+// common.xml gives the speed -1 (no change) and -2 (default) only: other
+// negative speeds are refused, as a speed of 0 is.
+TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesOtherNegativeSpeeds)
+{
+    for (float speed : { -0.5f, -1.5f, -3.0f, -100.0f }) {
+        EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, speed), MAV_RESULT_DENIED) << speed;
+    }
+    EXPECT_EQ(speedOverrideCmS, -1);
+}
+
+// A NaN speed is no speed: it is refused, not taken as "no change" or "default".
+TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesANanSpeed)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, floatNan()), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, (float)INFINITY), MAV_RESULT_DENIED);
+    EXPECT_EQ(speedOverrideCmS, -1);
+}
+
+// Betaflight sets no throttle: a throttle change is refused, not ignored.
+TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesAThrottleChange)
+{
+    for (float throttle : { 50.0f, 100.0f, -3.0f, (float)NAN }) {
+        EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 4.0f, throttle), MAV_RESULT_DENIED) << throttle;
+    }
+    EXPECT_EQ(speedOverrideCmS, -1);
+
+    for (float throttle : { -1.0f, -2.0f, 0.0f }) {
+        speedOverrideCmS = -1;
+        EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 4.0f, throttle), MAV_RESULT_ACCEPTED) << throttle;
+        EXPECT_EQ(speedOverrideCmS, 400) << throttle;
+    }
+}
+
+// The speed type is a SPEED_TYPE value, not a value rounded down to one.
+TEST_F(MavlinkGuidedTest, ChangeSpeedTakesOnlyWholeSpeedTypes)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, 0.7f, 4.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, NAN, 4.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(speedOverrideCmS, -1);
+}
+
+// The command rounds the speed as a mission item does: 2.349 m/s is 235 cm/s.
+TEST_F(MavlinkGuidedTest, ChangeSpeedRoundsAsAMissionItemDoes)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 2.349f), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(speedOverrideCmS, 235);
+}
+
 TEST_F(MavlinkGuidedTest, OrbitFliesAGuidedOrbit)
 {
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 25.0f, 3.0f, 0, 4.0f * M_PIf, -33.6f, 151.3f, 60.0f), MAV_RESULT_ACCEPTED);
@@ -536,6 +685,10 @@ TEST_F(MavlinkGuidedTest, OrbitFliesAGuidedOrbit)
 
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, NAN, NAN, 0, 0), MAV_RESULT_ACCEPTED);
     EXPECT_FLOAT_EQ(guidedRadiusM, 0.0f);
+
+    // An infinite speed is no speed: the orbit flies the default speed
+    EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 25.0f, INFINITY, 0, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(guidedPlan[0].speed, 0);
 
     guidedPlan.clear();
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 0.5f), MAV_RESULT_DENIED);

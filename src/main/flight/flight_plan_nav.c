@@ -454,11 +454,24 @@ static bool rescuePlanFlying(void)
 #endif
 }
 
+// The cruise speed for a leg at speedCmS (0 = ap_max_velocity). A waypoint's own speed (CLI or
+// MAVLink mission) is capped at ap_max_velocity, as a speed override is. Only the rescue plan is
+// not capped: it keeps gps_rescue_ground_speed, which may be above ap_max_velocity.
+static float cruiseMpsForSpeed(uint16_t speedCmS, bool capAtMaxVelocity)
+{
+    const float maxVelocityMps = autopilotConfig()->maxVelocity * 0.01f;
+    float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : maxVelocityMps;
+    if (capAtMaxVelocity) {
+        cruiseMps = MIN(cruiseMps, maxVelocityMps);
+    }
+    return MAX(cruiseMps, FP_MIN_CRUISE_MPS);
+}
+
 static float legCruiseMpsFor(const waypoint_t *wp)
 {
-    const uint16_t speedCmS = (fp.speedOverrideCmS > 0 && !rescuePlanFlying()) ? fp.speedOverrideCmS : wp->speed;
-    const float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : autopilotConfig()->maxVelocity * 0.01f;
-    return MAX(cruiseMps, FP_MIN_CRUISE_MPS);
+    const bool rescue = rescuePlanFlying();
+    const uint16_t speedCmS = (fp.speedOverrideCmS > 0 && !rescue) ? fp.speedOverrideCmS : wp->speed;
+    return cruiseMpsForSpeed(speedCmS, !rescue);
 }
 
 // DELAY: clamp cruise so the rest of the leg (current position → target) takes the rest of the
@@ -2109,10 +2122,8 @@ static uint16_t orbitPeriodAtRadiusDs(uint16_t speedCmS, float radiusM)
     UNUSED(radiusM);
     return flightPlanWingOrbitPeriodDs();
 #else
-    float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : autopilotConfig()->maxVelocity * 0.01f;
-    if (cruiseMps < FP_MIN_CRUISE_MPS) {
-        cruiseMps = FP_MIN_CRUISE_MPS;
-    }
+    // Mission and guided orbits only, never the rescue plan: capped as legCruiseMpsFor() caps them.
+    const float cruiseMps = cruiseMpsForSpeed(speedCmS, true);
     const float rateRads = MIN(cruiseMps, radiusM * FP_PATTERN_MAX_RATE_RADS) / radiusM;
     const float periodDs = 10.0f * 2.0f * M_PIf / rateRads;
     return (periodDs >= (float)UINT16_MAX) ? UINT16_MAX : (uint16_t)lrintf(periodDs);
