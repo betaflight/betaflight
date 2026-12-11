@@ -554,7 +554,12 @@ static void sdcardSpi_init(const sdcardConfig_t *config, const spiPinConfig_t *s
         return;
     }
 
-    spiSetBusInstance(&sdcard.dev, config->device);
+    if (!spiSetBusInstance(&sdcard.dev, config->device)) {
+        // SPI bus not available (e.g. its pins are not valid for this MCU), so the card cannot be used
+        sdcard.enabled = false;
+        sdcard.state = SDCARD_STATE_NOT_PRESENT;
+        return;
+    }
 
     IO_t chipSelectIO;
     if (config->chipSelectTag) {
