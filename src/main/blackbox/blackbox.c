@@ -1512,7 +1512,6 @@ static void writeGPSFrame(timeUs_t currentTimeUs)
  */
 static void loadMainState(timeUs_t currentTimeUs)
 {
-#ifndef UNIT_TEST
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
 
     blackboxCurrent->time = currentTimeUs;
@@ -1614,10 +1613,6 @@ static void loadMainState(timeUs_t currentTimeUs)
     blackboxCurrent->planeSAS.yaw_roll_cross_link = lrintf(psasData.yaw.rollToYawCrossLink * 10.0f);
     blackboxCurrent->planeSAS.yaw_trimming = lrintf(psasData.yaw.trimming * 10.0f);
 #endif
-
-#else
-    UNUSED(currentTimeUs);
-#endif // UNIT_TEST
 }
 
 /**
