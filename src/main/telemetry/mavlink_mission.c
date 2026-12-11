@@ -552,7 +552,8 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         break;
     }
 
-    const uint8_t current = (index == missionCursor()) ? 1 : 0;
+    // The item MISSION_CURRENT reports: at a CLI yaw rate, the item that it leads to.
+    const uint8_t current = (seq == missionItemSeq(plan, missionCursor())) ? 1 : 0;
 
     mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
         partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL_INT, command, current, 1,

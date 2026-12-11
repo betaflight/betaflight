@@ -1292,6 +1292,14 @@ TEST_F(MavlinkMissionSpeedTest, AYawRateIsNoMissionItem)
     s_navIndex = 1;
     EXPECT_EQ(current().seq, 2);
     EXPECT_EQ(current().total, 5);
+
+    // and a download marks that item as current, as MISSION_CURRENT does
+    const auto atYawRate = download();
+    ASSERT_EQ(atYawRate.size(), 5u);
+    for (unsigned seq = 0; seq < atYawRate.size(); seq++) {
+        EXPECT_EQ(atYawRate[seq].current, seq == 2 ? 1 : 0) << seq;
+    }
+
     s_navIndex = 3;
     EXPECT_EQ(current().seq, 4);
 }
