@@ -1216,6 +1216,43 @@ TEST_F(MavlinkMissionSpeedTest, UploadRejectsANonsenseSpeed)
     }
 }
 
+// Negative speeds other than -1 and -2 are refused, not taken as "no change" or "default".
+TEST_F(MavlinkMissionSpeedTest, UploadRejectsOtherNegativeSpeeds)
+{
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    for (float speed : { -0.5f, -1.5f, -3.0f, -100.0f }) {
+        std::vector<mavlink_mission_item_int_t> items = { speedItem(speed), waypointItem(1, 1) };
+        items[1].seq = 1;
+        EXPECT_EQ(upload(items).type, MAV_MISSION_INVALID_PARAM2) << speed;
+        EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+    }
+}
+
+// A throttle change is refused with INVALID_PARAM3, not accepted and ignored.
+TEST_F(MavlinkMissionSpeedTest, UploadRejectsAThrottleChange)
+{
+    storeSpeedPlan();
+    const flightPlanConfig_t stored = *flightPlanConfig();
+
+    for (float throttle : { 50.0f, -3.0f, std::numeric_limits<float>::quiet_NaN() }) {
+        std::vector<mavlink_mission_item_int_t> items = { speedItem(4.0f), waypointItem(1, 1) };
+        items[0].param3 = throttle;
+        items[1].seq = 1;
+        EXPECT_EQ(upload(items).type, MAV_MISSION_INVALID_PARAM3) << throttle;
+        EXPECT_EQ(0, memcmp(&stored, flightPlanConfig(), sizeof(stored)));
+    }
+
+    for (float throttle : { -1.0f, -2.0f, 0.0f }) {
+        std::vector<mavlink_mission_item_int_t> items = { speedItem(4.0f), waypointItem(1, 1) };
+        items[0].param3 = throttle;
+        items[1].seq = 1;
+        EXPECT_EQ(upload(items).type, MAV_MISSION_ACCEPTED) << throttle;
+        EXPECT_EQ(flightPlanConfig()->waypoints[0].speed, 400) << throttle;
+    }
+}
+
 // MAVLink has no command for a yaw rate limit (NAV_SET_YAW_SPEED's param2 is a
 // vehicle speed): a CLI YAW_RATE stays stored but is no mission item.
 TEST_F(MavlinkMissionSpeedTest, AYawRateIsNoMissionItem)

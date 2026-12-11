@@ -935,11 +935,6 @@ static uint8_t handleSetHome(const mavlinkCommand_t *cmd)
 }
 
 #if ENABLE_FLIGHT_PLAN
-static uint16_t speedParamToCmS(float speedMps)
-{
-    return (uint16_t)constrainf(speedMps * 100.0f, 1.0f, UINT16_MAX);
-}
-
 static uint8_t handleNavLand(const mavlinkCommand_t *cmd)
 {
 #ifdef USE_WING
@@ -1033,7 +1028,7 @@ static uint8_t handleReposition(const mavlinkCommand_t *cmd)
     const waypoint_t wp = guidedWaypoint(cmd, WAYPOINT_TYPE_HOLD);
     const uint8_t result = flyGuided(&wp, 0.0f, cmd->senderSysid);
     if (result == MAV_RESULT_ACCEPTED && cmd->param[0] > 0.0f) {
-        flightPlanNavSetSpeedOverride(speedParamToCmS(cmd->param[0]));
+        flightPlanNavSetSpeedOverride(mavlinkSpeedToCmS(cmd->param[0]));
     }
     return result;
 }
@@ -1114,19 +1109,20 @@ static uint8_t handleMissionStart(float firstItemF, float lastItemF, uint32_t se
     return MAV_RESULT_ACCEPTED;
 }
 
-static uint8_t handleChangeSpeed(float speedTypeF, float speedMps)
+static uint8_t handleChangeSpeed(float speedType, float speedMps, float throttle)
 {
-    uint32_t speedType;
-    if (!cmdParamToUint32(speedTypeF, SPEED_TYPE_GROUNDSPEED, &speedType) || !floatIsFinite(speedMps) || speedMps == 0.0f) {
+    uint16_t speedCmS = 0;
+    const mavlinkChangeSpeedResult_e decoded = mavlinkDecodeChangeSpeed(speedType, speedMps, throttle, &speedCmS);
+    if (decoded >= MAVLINK_SPEED_INVALID_TYPE) {
         return MAV_RESULT_DENIED;
     }
     if (!ARMING_FLAG(ARMED)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
-    if (speedMps <= -1.5f) {
+    if (decoded == MAVLINK_SPEED_SET) {
+        flightPlanNavSetSpeedOverride(speedCmS);
+    } else if (decoded == MAVLINK_SPEED_DEFAULT) {
         flightPlanNavSetSpeedOverride(0);
-    } else if (speedMps > 0.0f) {
-        flightPlanNavSetSpeedOverride(speedParamToCmS(speedMps));
     }
     return MAV_RESULT_ACCEPTED;
 }
@@ -1148,7 +1144,7 @@ static uint8_t handleOrbit(const mavlinkCommand_t *cmd)
     }
     waypoint_t wp = guidedWaypoint(cmd, WAYPOINT_TYPE_HOLD);
     wp.pattern = WAYPOINT_PATTERN_ORBIT;
-    wp.speed = (speedMps > 0.0f) ? speedParamToCmS(speedMps) : 0;
+    wp.speed = (speedMps > 0.0f) ? mavlinkSpeedToCmS(speedMps) : 0;
     if (orbitsRad > 0.0f) {
         const float periodDs = flightPlanNavGuidedOrbitPeriodDs(wp.speed, radiusM);
         wp.duration = (uint16_t)constrainf(orbitsRad / (2.0f * M_PIf) * periodDs, 1.0f, UINT16_MAX);
@@ -1230,7 +1226,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_MISSION_START:
         return handleMissionStart(param[0], param[1], cmd->senderSysid);
     case MAV_CMD_DO_CHANGE_SPEED:
-        return handleChangeSpeed(param[0], param[1]);
+        return handleChangeSpeed(param[0], param[1], param[2]);
     case MAV_CMD_DO_ORBIT:
         return handleOrbit(cmd);
 #endif

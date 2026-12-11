@@ -617,34 +617,29 @@ static bool param4MayBeNan(uint16_t command)
     }
 }
 
-// MAV_CMD_DO_CHANGE_SPEED in an upload: param2 is the ground speed for the
-// positional waypoints that follow, -1 keeps the speed in effect and -2 returns
-// to the default (the autopilot max velocity). Param1 is the speed type: an
-// airspeed is taken as ground speed (a multirotor flies one as the other); a
-// climb or descent speed is no leg speed, and is rejected as the
-// DO_CHANGE_SPEED command rejects it. Throttle is ignored.
+// MAV_CMD_DO_CHANGE_SPEED in an upload sets the speed of the positional
+// waypoints that follow: a speed, -1 to keep the speed in effect, or -2 for the
+// default (the autopilot max velocity). It is decoded as the command is.
 static bool decodeChangeSpeed(const mavlink_mission_item_int_t *it, uint16_t *speedCmS, uint8_t *resultOut)
 {
-    if (it->param1 != SPEED_TYPE_AIRSPEED && it->param1 != SPEED_TYPE_GROUNDSPEED) {
+    switch (mavlinkDecodeChangeSpeed(it->param1, it->param2, it->param3, speedCmS)) {
+    case MAVLINK_SPEED_SET:
+    case MAVLINK_SPEED_NO_CHANGE:
+        return true;
+    case MAVLINK_SPEED_DEFAULT:
+        *speedCmS = 0;
+        return true;
+    case MAVLINK_SPEED_INVALID_TYPE:
         *resultOut = MAV_MISSION_INVALID_PARAM1;
         return false;
-    }
-    if (!floatIsFinite(it->param2)) {
+    case MAVLINK_SPEED_INVALID_THROTTLE:
+        *resultOut = MAV_MISSION_INVALID_PARAM3;
+        return false;
+    case MAVLINK_SPEED_INVALID_SPEED:
+    default:
         *resultOut = MAV_MISSION_INVALID_PARAM2;
         return false;
     }
-    if (it->param2 > 0.0f) {
-        // Rounded, so that a downloaded speed uploads unchanged.
-        *speedCmS = (uint16_t)lrintf(constrainf(it->param2 * 100.0f, 1.0f, UINT16_MAX));
-    } else if (it->param2 <= -1.5f) {
-        *speedCmS = 0;
-    } else if (it->param2 == 0.0f) {
-        // A speed of 0 is no speed to fly a leg at (DO_CHANGE_SPEED as a
-        // command is denied for it as well).
-        *resultOut = MAV_MISSION_INVALID_PARAM2;
-        return false;
-    }
-    return true;
 }
 
 static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t speedCmS, waypoint_t *wp,

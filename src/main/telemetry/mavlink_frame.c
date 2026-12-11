@@ -82,4 +82,39 @@ mavlinkFrameAltResult_e mavlinkFrameAltToAmslCm(uint8_t frame, float altM, int32
     }
 }
 
+// A speed in m/s, as a speed in cm/s above 0. Rounded, so that a speed sent back
+// to the GCS (a downloaded mission item) is received unchanged.
+uint16_t mavlinkSpeedToCmS(float speedMps)
+{
+    return (uint16_t)lrintf(constrainf(speedMps * 100.0f, 1.0f, UINT16_MAX));
+}
+
+// MAV_CMD_DO_CHANGE_SPEED (common.xml): param1 is a SPEED_TYPE, param2 the
+// speed in m/s (-1 no change, -2 the default), param3 the throttle in percent
+// (-1 no change, -2 the default).
+// A multirotor flies an airspeed as a ground speed. A climb or descent speed is
+// no horizontal speed, so it is refused. A speed of 0 is no speed to fly at.
+// Betaflight sets no throttle: a throttle change is refused, and only "no change",
+// "default" and 0 (the value that GCSes send when they set no throttle) are accepted.
+mavlinkChangeSpeedResult_e mavlinkDecodeChangeSpeed(float speedType, float speedMps, float throttle, uint16_t *speedCmS)
+{
+    if (speedType != SPEED_TYPE_AIRSPEED && speedType != SPEED_TYPE_GROUNDSPEED) {
+        return MAVLINK_SPEED_INVALID_TYPE;
+    }
+    if (throttle != -1.0f && throttle != -2.0f && throttle != 0.0f) {
+        return MAVLINK_SPEED_INVALID_THROTTLE;
+    }
+    if (speedMps == -1.0f) {
+        return MAVLINK_SPEED_NO_CHANGE;
+    }
+    if (speedMps == -2.0f) {
+        return MAVLINK_SPEED_DEFAULT;
+    }
+    if (!floatIsFinite(speedMps) || speedMps <= 0.0f) {
+        return MAVLINK_SPEED_INVALID_SPEED;
+    }
+    *speedCmS = mavlinkSpeedToCmS(speedMps);
+    return MAVLINK_SPEED_SET;
+}
+
 #endif

@@ -610,6 +610,46 @@ TEST_F(MavlinkGuidedTest, ChangeSpeedTakesOnlyHorizontalSpeeds)
     EXPECT_EQ(speedOverrideCmS, 400);
 }
 
+// common.xml gives the speed -1 (no change) and -2 (default) only: other
+// negative speeds are refused, as a speed of 0 is.
+TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesOtherNegativeSpeeds)
+{
+    for (float speed : { -0.5f, -1.5f, -3.0f, -100.0f }) {
+        EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, speed), MAV_RESULT_DENIED) << speed;
+    }
+    EXPECT_EQ(speedOverrideCmS, -1);
+}
+
+// Betaflight sets no throttle: a throttle change is refused, not ignored.
+TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesAThrottleChange)
+{
+    for (float throttle : { 50.0f, 100.0f, -3.0f, (float)NAN }) {
+        EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 4.0f, throttle), MAV_RESULT_DENIED) << throttle;
+    }
+    EXPECT_EQ(speedOverrideCmS, -1);
+
+    for (float throttle : { -1.0f, -2.0f, 0.0f }) {
+        speedOverrideCmS = -1;
+        EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 4.0f, throttle), MAV_RESULT_ACCEPTED) << throttle;
+        EXPECT_EQ(speedOverrideCmS, 400) << throttle;
+    }
+}
+
+// The speed type is a SPEED_TYPE value, not a value rounded down to one.
+TEST_F(MavlinkGuidedTest, ChangeSpeedTakesOnlyWholeSpeedTypes)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, 0.7f, 4.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, NAN, 4.0f), MAV_RESULT_DENIED);
+    EXPECT_EQ(speedOverrideCmS, -1);
+}
+
+// The command rounds the speed as a mission item does: 2.349 m/s is 235 cm/s.
+TEST_F(MavlinkGuidedTest, ChangeSpeedRoundsAsAMissionItemDoes)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, 2.349f), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(speedOverrideCmS, 235);
+}
+
 TEST_F(MavlinkGuidedTest, OrbitFliesAGuidedOrbit)
 {
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 25.0f, 3.0f, 0, 4.0f * M_PIf, -33.6f, 151.3f, 60.0f), MAV_RESULT_ACCEPTED);
