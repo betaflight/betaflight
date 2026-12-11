@@ -621,7 +621,18 @@ static const char * const lookupTableMavlinkGcsFsAction[] = {
 
 #if ENABLE_PSAS
 static const char * const lookupTablePsasSpeedCurveMode[] = {
-    "TPA", "AIRSPEED_TPA", "SPEED_GPS", "AIRSPEED_PITOT"
+    "TPA",
+    "AIRSPEED_TPA",
+#ifdef USE_GPS
+    "SPEED_GPS",
+#else
+    "",
+#endif
+#ifdef USE_PITOT
+    "AIRSPEED_PITOT",
+#else
+    "",
+#endif
 };
 #endif
 
