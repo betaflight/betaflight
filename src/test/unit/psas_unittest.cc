@@ -1208,3 +1208,58 @@ TEST_F(PsasTest, FixSelectedOutsidePsasKeepsHeldTrimOnReentry)
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
 }
+
+// A profile change that disables the active ADJUSTMENT axis must re-pick
+// among enabled axes and keep ADJUSTMENT, not fall back to OFF.
+TEST(PsasTrimming, InitRePicksAxisWhenActiveAxisDisabled)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    psasTrimmingData.state = TRIMMING_ADJUSTMENT;
+    psasTrimmingData.activeAxis = FD_PITCH;  // will be disabled below
+    testRcDeflection[FD_ROLL] = 0.3f;        // enabled, non-zero
+
+    psasProfile_t profile = {};
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;  // PITCH disabled
+    profile.psas_trim_lowpass_time = 0;
+    profile.psas_trim_limit = 50;
+
+    psasTrimmingInit(&profile);
+
+    EXPECT_EQ(getPsasTrimmingState(), TRIMMING_ADJUSTMENT);
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_ROLL);
+}
+
+// Lowering the trim limit must clamp a held FIX output.
+TEST(PsasTrimming, InitClampsHeldFixOutputToNewLimit)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    psasTrimmingData.state = TRIMMING_FIX;
+    psasTrimmingData.output[FD_ROLL] = 40.0f;
+
+    psasProfile_t profile = {};
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;
+    profile.psas_trim_lowpass_time = 0;
+    profile.psas_trim_limit = 10;
+
+    psasTrimmingInit(&profile);
+
+    EXPECT_EQ(getPsasTrimmingState(), TRIMMING_FIX);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), 10.0f);
+}
+
+// A disabled axis must not leak a held FIX output into psasData.
+TEST(PsasTrimming, InitZeroesOutputForDisabledAxisInFix)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    psasTrimmingData.state = TRIMMING_FIX;
+    psasTrimmingData.output[FD_PITCH] = 30.0f;
+
+    psasProfile_t profile = {};
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;  // PITCH disabled
+    profile.psas_trim_lowpass_time = 0;
+    profile.psas_trim_limit = 50;
+
+    psasTrimmingInit(&profile);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 0.0f);
+}
