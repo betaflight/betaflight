@@ -48,7 +48,7 @@ static void virtualGyroInit(gyroDev_t *gyro)
         printf("Create gyro lock error!\n");
     }
 #endif
-    virtualGyroDev = gyro; // Set last: a non-NULL pointer tells sitl.c's udpThread the sensor is ready (on ARM, only atomics would guarantee this order)
+    __atomic_store_n(&virtualGyroDev, gyro, __ATOMIC_RELEASE); // Set last: a non-NULL pointer tells sitl.c's udpThread the sensor is ready
 }
 
 void virtualGyroSet(gyroDev_t *gyro, int16_t x, int16_t y, int16_t z)
@@ -110,7 +110,7 @@ static void virtualAccInit(accDev_t *acc)
         printf("Create acc lock error!\n");
     }
 #endif
-    virtualAccDev = acc; // Set last: a non-NULL pointer tells sitl.c's udpThread the sensor is ready (on ARM, only atomics would guarantee this order)
+    __atomic_store_n(&virtualAccDev, acc, __ATOMIC_RELEASE); // Set last: a non-NULL pointer tells sitl.c's udpThread the sensor is ready
 }
 
 void virtualAccSet(accDev_t *acc, int16_t x, int16_t y, int16_t z)
