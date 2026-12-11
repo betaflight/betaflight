@@ -640,11 +640,26 @@ float getStickDeflectionWithCurves(int axis)
     return unlimitedSetpoint[axis] / MAX(getMaxRcRate(axis), 1.0f);
 }
 
+static float computeUnlimitedSetpoint(int axis, float angleRate)
+{
+    // PSAS mixes the pilot yaw stick, also while the autopilot sets the yaw rate.
+    // rcDeflection is zeroed under autopilot, so use rcCommand directly for yaw.
+    if (axis == FD_YAW && yawFromAutopilot) {
+        const float rcCommandf = rcCommand[axis];
+        return applyRates(axis, rcCommandf, fabsf(rcCommandf));
+    }
+    return angleRate;
+}
+
 static void refreshUnlimitedSetpoint(void)
 {
     for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
+        // No new RC data: derive angleRate from the current deflection.
+        // For yaw under autopilot rcDeflection is zero, so fall back to
+        // rcCommand via computeUnlimitedSetpoint().
         const float rcCommandf = rcDeflection[axis];
-        unlimitedSetpoint[axis] = applyRates(axis, rcCommandf, fabsf(rcCommandf));
+        const float angleRate = applyRates(axis, rcCommandf, fabsf(rcCommandf));
+        unlimitedSetpoint[axis] = computeUnlimitedSetpoint(axis, angleRate);
     }
 }
 #endif
@@ -696,10 +711,7 @@ FAST_CODE void processRcCommand(void)
             }
 
 #if ENABLE_PSAS
-            // PSAS mixes the pilot yaw stick, also while the autopilot sets the yaw rate
-            unlimitedSetpoint[axis] = (axis == FD_YAW && yawFromAutopilot)
-                ? applyRates(axis, rcCommand[axis], fabsf(rcCommand[axis]))
-                : angleRate;
+            unlimitedSetpoint[axis] = computeUnlimitedSetpoint(axis, angleRate);
 #endif
 
             rawSetpoint[axis] = constrainf(angleRate, -1.0f * currentControlRateProfile->rate_limit[axis], 1.0f * currentControlRateProfile->rate_limit[axis]);
