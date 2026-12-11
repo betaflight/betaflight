@@ -97,6 +97,9 @@ extern "C" {
 #endif // USE_GPS
     bool pitotIsCalibrated(void) { return pitotCalibrated; }
     uint8_t getCurrentPsasProfileIndex(void) { return currentPsasProfileIndex; }
+    float computeUnlimitedSetpoint(int axis, float angleRate);
+    void setYawFromAutopilotForTest(bool value);
+    void setApplyRatesForTest(float (*fn)(const int axis, float rcCommandf, float rcCommandfAbs));
 }
 
 class PsasTest : public ::testing::Test {
@@ -1263,3 +1266,41 @@ TEST(PsasTrimming, InitZeroesOutputForDisabledAxisInFix)
 
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 0.0f);
 }
+
+// Test-only rate function: returns the input stick scaled by 100, so the
+// expected value is easy to compute and independent of the rate profile.
+static float testApplyRates(const int axis, float rcCommandf, float rcCommandfAbs)
+{
+    UNUSED(axis);
+    UNUSED(rcCommandfAbs);
+    return rcCommandf * 100.0f;
+}
+
+// computeUnlimitedSetpoint() must use the pilot yaw stick under autopilot,
+// because rcDeflection is zeroed there, and pass through angleRate otherwise.
+TEST_F(PsasTest, ComputeUnlimitedSetpointUsesPilotYawUnderAutopilot)
+{
+    setApplyRatesForTest(testApplyRates);
+
+    const float angleRate = 123.0f;
+
+    // No autopilot: all axes pass angleRate through unchanged.
+    setYawFromAutopilotForTest(false);
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_ROLL, angleRate), angleRate);
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_PITCH, angleRate), angleRate);
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_YAW, angleRate), angleRate);
+
+    // Autopilot: yaw uses rcCommand[YAW] through applyRates, others unchanged.
+    setYawFromAutopilotForTest(true);
+    rcCommand[FD_YAW] = 0.5f;
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_YAW, angleRate), 0.5f * 100.0f);
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_ROLL, angleRate), angleRate);
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_PITCH, angleRate), angleRate);
+
+    // Negative stick must follow the sign.
+    rcCommand[FD_YAW] = -0.25f;
+    EXPECT_FLOAT_EQ(computeUnlimitedSetpoint(FD_YAW, angleRate), -0.25f * 100.0f);
+
+    setYawFromAutopilotForTest(false);
+}
+
