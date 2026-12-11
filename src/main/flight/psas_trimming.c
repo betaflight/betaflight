@@ -124,9 +124,6 @@ void psasTrimmingUpdate(void)
     } else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT) {
         const uint8_t activeAxis = psasTrimmingData.activeAxis;
         const float stickFiltered = psasTrimmingData.stickFiltered[activeAxis];
-        if (fabsf(stickFiltered) < psasTrimmingData.deadband) {
-            return;
-        }
         psasTrimmingData.output[activeAxis] += deadBand(stickFiltered, psasTrimmingData.deadband) * psasTrimmingData.rate * pidRuntime.dT;
         psasTrimmingData.output[activeAxis] = constrainf(psasTrimmingData.output[activeAxis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
     }
