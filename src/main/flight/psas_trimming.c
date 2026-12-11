@@ -35,7 +35,6 @@
 
 STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
 
-// The PSAS trimming init is in disarm state only
 void psasTrimmingInit(const psasProfile_t *psasProfile)
 {
     psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
@@ -43,7 +42,6 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
     psasTrimmingData.outputRange = psasProfile->psas_trim_limit;
     psasTrimmingData.tauReset = psasProfile->psas_trim_tau_reset * 0.001f;
     psasTrimmingData.enabledMask = psasProfile->psas_trim_enabled_mask;
-    psasTrimmingData.state = TRIMMING_OFF;
 
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
@@ -51,7 +49,9 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
 
         if (isPsasTrimmingChannelEnabled(axis)) {
             psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
-            psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
+            if (psasTrimmingData.state == TRIMMING_OFF) {
+                psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
+            }
         } else {
             psasTrimmingData.neutralPos[axis] = 0.0f;
             psasTrimmingData.output[axis] = 0.0f;
