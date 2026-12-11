@@ -971,6 +971,55 @@ static void handleCount(const mavlink_message_t *msg)
     sendRequestInt(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, 0);
 }
 
+// Stage one item of a mission upload. A speed item is not stored: it sets the
+// speed of the waypoints that follow.
+static bool stageMissionItem(const mavlink_mission_item_int_t *it, uint8_t *resultOut)
+{
+    if (it->command == MAV_CMD_DO_CHANGE_SPEED) {
+        if (!decodeChangeSpeed(it, &m.stagedSpeedCmS, resultOut)) {
+            return false;
+        }
+    } else {
+        waypoint_t wp;
+        if (!mapMavCmdToWaypoint(it, m.stagedSpeedCmS, &wp, resultOut)) {
+            return false;
+        }
+        if (m.stagedCount >= MAX_WAYPOINTS) {
+            *resultOut = MAV_MISSION_NO_SPACE;
+            return false;
+        }
+        stagedWaypoints[m.stagedCount++] = wp;
+    }
+    setSpeedItemBit(stagedSpeedItems, it->seq, it->command == MAV_CMD_DO_CHANGE_SPEED);
+    return true;
+}
+
+// The last item of a mission upload is in: replace the stored mission with the staged one.
+static void storeStagedMission(void)
+{
+    // Speed items alone are no mission: stored, they would leave no waypoints,
+    // and so neither the items nor a plan id to download. A mission is cleared
+    // with a count of 0 or MISSION_CLEAR_ALL.
+    if (m.stagedCount == 0) {
+        abortUpload(MAV_MISSION_INVALID);
+        return;
+    }
+
+    // Do not replace the mission while the executor flies it: it reads the
+    // waypoint table directly.
+    if (flightPlanNavIsFlyingMission()) {
+        abortUpload(MAV_MISSION_DENIED);
+        return;
+    }
+
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    memcpy(plan->waypoints, stagedWaypoints, m.stagedCount * sizeof(stagedWaypoints[0]));
+    plan->waypointCount = m.stagedCount;
+    keepUploadNumbering(plan, m.totalCount);
+    missionStoreChanged();
+    acceptUpload();
+}
+
 static void handleItemInt(const mavlink_message_t *msg)
 {
     mavlink_mission_item_int_t it;
@@ -1019,25 +1068,10 @@ static void handleItemInt(const mavlink_message_t *msg)
     }
 
     uint8_t result = MAV_MISSION_ACCEPTED;
-    if (it.command == MAV_CMD_DO_CHANGE_SPEED) {
-        // Not stored: it sets the speed of the waypoints that follow.
-        if (!decodeChangeSpeed(&it, &m.stagedSpeedCmS, &result)) {
-            abortUpload(result);
-            return;
-        }
-    } else {
-        waypoint_t wp;
-        if (!mapMavCmdToWaypoint(&it, m.stagedSpeedCmS, &wp, &result)) {
-            abortUpload(result);
-            return;
-        }
-        if (m.stagedCount >= MAX_WAYPOINTS) {
-            abortUpload(MAV_MISSION_NO_SPACE);
-            return;
-        }
-        stagedWaypoints[m.stagedCount++] = wp;
+    if (!stageMissionItem(&it, &result)) {
+        abortUpload(result);
+        return;
     }
-    setSpeedItemBit(stagedSpeedItems, it.seq, it.command == MAV_CMD_DO_CHANGE_SPEED);
 
     m.nextSeq++;
     m.lastActivityMs = millis();
@@ -1047,29 +1081,7 @@ static void handleItemInt(const mavlink_message_t *msg)
         sendRequestInt(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, m.nextSeq);
         return;
     }
-
-    // Upload complete. Speed items alone are no mission: stored, they would
-    // leave no waypoints, and so neither the items nor a plan id to download.
-    // A mission is cleared with a count of 0 or MISSION_CLEAR_ALL.
-    if (m.stagedCount == 0) {
-        abortUpload(MAV_MISSION_INVALID);
-        return;
-    }
-
-    // Do not replace the mission while the executor flies it: it reads the
-    // waypoint table directly.
-    if (flightPlanNavIsFlyingMission()) {
-        abortUpload(MAV_MISSION_DENIED);
-        return;
-    }
-
-    // Replace the active mission with the staged items.
-    flightPlanConfig_t *plan = flightPlanConfigMutable();
-    memcpy(plan->waypoints, stagedWaypoints, m.stagedCount * sizeof(stagedWaypoints[0]));
-    plan->waypointCount = m.stagedCount;
-    keepUploadNumbering(plan, m.totalCount);
-    missionStoreChanged();
-    acceptUpload();
+    storeStagedMission();
 }
 
 static void handleClearAll(const mavlink_message_t *msg)
