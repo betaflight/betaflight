@@ -971,6 +971,13 @@ huffman_unittest_SRC := \
 huffman_unittest_DEFINES := \
 		USE_HUFFMAN=
 
+hx711_unittest_SRC := \
+		$(USER_DIR)/build/atomic.c \
+		$(USER_DIR)/drivers/hx711.c
+
+hx711_unittest_DEFINES := \
+		ENABLE_HX711=1
+
 rcdevice_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/bitarray.c \
