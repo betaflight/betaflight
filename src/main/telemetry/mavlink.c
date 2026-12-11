@@ -1027,7 +1027,7 @@ static uint8_t handleReposition(const mavlinkCommand_t *cmd)
     }
     const waypoint_t wp = guidedWaypoint(cmd, WAYPOINT_TYPE_HOLD);
     const uint8_t result = flyGuided(&wp, 0.0f, cmd->senderSysid);
-    if (result == MAV_RESULT_ACCEPTED && cmd->param[0] > 0.0f) {
+    if (result == MAV_RESULT_ACCEPTED && floatIsFinite(cmd->param[0]) && cmd->param[0] > 0.0f) {
         flightPlanNavSetSpeedOverride(mavlinkSpeedToCmS(cmd->param[0]));
     }
     return result;
@@ -1144,7 +1144,8 @@ static uint8_t handleOrbit(const mavlinkCommand_t *cmd)
     }
     waypoint_t wp = guidedWaypoint(cmd, WAYPOINT_TYPE_HOLD);
     wp.pattern = WAYPOINT_PATTERN_ORBIT;
-    wp.speed = (speedMps > 0.0f) ? mavlinkSpeedToCmS(speedMps) : 0;
+    // NaN (and any speed that is not above 0) is the default speed
+    wp.speed = (floatIsFinite(speedMps) && speedMps > 0.0f) ? mavlinkSpeedToCmS(speedMps) : 0;
     if (orbitsRad > 0.0f) {
         const float periodDs = flightPlanNavGuidedOrbitPeriodDs(wp.speed, radiusM);
         wp.duration = (uint16_t)constrainf(orbitsRad / (2.0f * M_PIf) * periodDs, 1.0f, UINT16_MAX);

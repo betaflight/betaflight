@@ -96,13 +96,18 @@ uint16_t mavlinkSpeedToCmS(float speedMps)
 // no horizontal speed, so it is refused. A speed of 0 is no speed to fly at.
 // Betaflight sets no throttle: a throttle change is refused, and only "no change",
 // "default" and 0 (the value that GCSes send when they set no throttle) are accepted.
+// Each param is checked as finite before it is compared: the firmware builds with
+// -ffast-math, so a comparison with a NaN has no defined result.
 mavlinkChangeSpeedResult_e mavlinkDecodeChangeSpeed(float speedType, float speedMps, float throttle, uint16_t *speedCmS)
 {
-    if (speedType != SPEED_TYPE_AIRSPEED && speedType != SPEED_TYPE_GROUNDSPEED) {
+    if (!floatIsFinite(speedType) || (speedType != SPEED_TYPE_AIRSPEED && speedType != SPEED_TYPE_GROUNDSPEED)) {
         return MAVLINK_SPEED_INVALID_TYPE;
     }
-    if (throttle != -1.0f && throttle != -2.0f && throttle != 0.0f) {
+    if (!floatIsFinite(throttle) || (throttle != -1.0f && throttle != -2.0f && throttle != 0.0f)) {
         return MAVLINK_SPEED_INVALID_THROTTLE;
+    }
+    if (!floatIsFinite(speedMps)) {
+        return MAVLINK_SPEED_INVALID_SPEED;
     }
     if (speedMps == -1.0f) {
         return MAVLINK_SPEED_NO_CHANGE;
@@ -110,7 +115,7 @@ mavlinkChangeSpeedResult_e mavlinkDecodeChangeSpeed(float speedType, float speed
     if (speedMps == -2.0f) {
         return MAVLINK_SPEED_DEFAULT;
     }
-    if (!floatIsFinite(speedMps) || speedMps <= 0.0f) {
+    if (speedMps <= 0.0f) {
         return MAVLINK_SPEED_INVALID_SPEED;
     }
     *speedCmS = mavlinkSpeedToCmS(speedMps);

@@ -323,6 +323,16 @@ TEST_F(MavlinkGuidedTest, RepositionNeedsChangeModeUnlessAlreadyGuided)
     EXPECT_EQ(speedOverrideCmS, 500);
 }
 
+// A speed that is not a finite speed above 0 sets no speed override.
+TEST_F(MavlinkGuidedTest, RepositionTakesOnlyAFiniteSpeed)
+{
+    for (float speed : { (float)NAN, (float)INFINITY }) {
+        speedOverrideCmS = -1;
+        EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, speed, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, -33.6f, 151.3f, 60.0f), MAV_RESULT_ACCEPTED) << speed;
+        EXPECT_EQ(speedOverrideCmS, -1) << speed;
+    }
+}
+
 TEST_F(MavlinkGuidedTest, RepositionWithoutAPositionHoldsHere)
 {
     sent.clear();
@@ -620,6 +630,14 @@ TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesOtherNegativeSpeeds)
     EXPECT_EQ(speedOverrideCmS, -1);
 }
 
+// A NaN speed is no speed: it is refused, not taken as "no change" or "default".
+TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesANanSpeed)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, floatNan()), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_CHANGE_SPEED, SPEED_TYPE_GROUNDSPEED, (float)INFINITY), MAV_RESULT_DENIED);
+    EXPECT_EQ(speedOverrideCmS, -1);
+}
+
 // Betaflight sets no throttle: a throttle change is refused, not ignored.
 TEST_F(MavlinkGuidedTest, ChangeSpeedRefusesAThrottleChange)
 {
@@ -667,6 +685,10 @@ TEST_F(MavlinkGuidedTest, OrbitFliesAGuidedOrbit)
 
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, NAN, NAN, 0, 0), MAV_RESULT_ACCEPTED);
     EXPECT_FLOAT_EQ(guidedRadiusM, 0.0f);
+
+    // An infinite speed is no speed: the orbit flies the default speed
+    EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 25.0f, INFINITY, 0, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(guidedPlan[0].speed, 0);
 
     guidedPlan.clear();
     EXPECT_EQ(command(MAV_CMD_DO_ORBIT, 0.5f), MAV_RESULT_DENIED);
