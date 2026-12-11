@@ -632,6 +632,10 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
                 pidData[axis].S = 0;
                 pidData[axis].Sum = 0;
             }
+            // If the pilot selected OFF while PSAS was inactive, drop any held
+            // trim before the first update so it is not re-applied and decayed.
+            // TRIMMING_FIX and TRIMMING_ADJUSTMENT keep their output.
+            psasTrimmingClearOutputIfOff();
             isActivePSAS = true;
         }
 
