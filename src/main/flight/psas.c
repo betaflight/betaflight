@@ -205,6 +205,17 @@ void psasCopyProfile(uint8_t dstPsasProfileIndex, uint8_t srcPsasProfileIndex)
     }
 }
 
+static inline int16_t saturateToInt16(float value)
+{
+    if (value > 32767.0f) {
+        return 32767;
+    }
+    if (value < -32768.0f) {
+        return 32768;
+    }
+    return lrintf(value);
+}
+
 static void FAST_CODE_NOINLINE computeLiftCoefficient(float accelZ, float *liftCoef, float *liftCoefVelocity)
 {
     static float liftCoefLast = 0.0f; // liftCoefLast is full defined after timeForValid time, its first value does not matter after any re-init
@@ -277,7 +288,7 @@ STATIC_UNIT_TESTED float FAST_CODE_NOINLINE updateAccelZHoldingController(float 
 
     DEBUG_SET(DEBUG_PSAS, 3, lrintf(accelReq * 10.0f)); //!< Accel Z required [unit:0.1g]
     DEBUG_SET(DEBUG_PSAS, 4, lrintf(accelDelta * 10.0f)); //!< Accel Z delta [unit:0.1g]
-    DEBUG_SET(DEBUG_PSAS, 5, lrintf(deltaAccP * 10.0f)); //!< Accel Z P [unit:0.1%]
+    DEBUG_SET(DEBUG_PSAS, 5, saturateToInt16(deltaAccP * 10.0f)); //!< Accel Z P [unit:0.1%]
 
     return deltaAccP;
 }
@@ -328,7 +339,7 @@ static bool FAST_CODE_NOINLINE updateAngleOfAttackLimiter(float liftCoef, float 
         psasData.pitch.I -= psasData.pitch.I / psasRuntime.aoa_limiter_tau_return * pidRuntime.dT; // The psas_aoa_limiter_tau_return can not be zero - the CLI minimum value is 1.
     }
 
-    DEBUG_SET(DEBUG_PSAS, 6, lrintf(fminf(fmaxf(liftCoefDiff * 100.0f, -32768.0f), 32767.0f))); //!< Lift coeff delta [unit:0.01]
+    DEBUG_SET(DEBUG_PSAS, 6, saturateToInt16(liftCoefDiff * 100.0f)); //!< Lift coeff delta [unit:0.01]
     DEBUG_SET(DEBUG_PSAS, 7, isLimitAoA ? 1 : 0); //!< AoA limiter is on
 
     return isLimitAoA;
@@ -603,7 +614,7 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
                        psasData.yaw.stability + psasData.yaw.rollToYawCrossLink + psasData.yaw.trimming;
     psasData.yaw.Sum = constrainf(psasData.yaw.Sum, -100.0f, 100.0f);
 
-    DEBUG_SET(DEBUG_PSAS, 2, lrintf(liftCoef * 100.0f)); //!< Lift coefficient [unit:0.01]
+    DEBUG_SET(DEBUG_PSAS, 2, saturateToInt16(liftCoef * 100.0f)); //!< Lift coefficient [unit:0.01]
 }
 
 uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
