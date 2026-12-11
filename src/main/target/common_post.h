@@ -386,6 +386,10 @@
 #endif
 #endif
 
+#if !defined(USE_I2C) || defined(USE_SOFT_I2C) || defined(USE_I3C_AS_I2C)
+#undef I2C_TRAIT_TRACKED_TRANSFER
+#endif
+
 // Remove USE_BARO_BMP280 and USE_BARO_MS5611 if USE_I2C is not defined.
 #if !defined(USE_I2C)
 #if defined(USE_BARO_BMP280)
@@ -393,6 +397,17 @@
 #endif
 #if defined(USE_BARO_MS5611)
 #undef USE_BARO_MS5611
+#endif
+#endif
+
+#if !I2C_TRAIT_TRACKED_TRANSFER || !defined(USE_BARO)
+#undef ENABLE_BARO_ICP20100
+#define ENABLE_BARO_ICP20100 0
+#elif !defined(ENABLE_BARO_ICP20100)
+#ifdef USE_BARO_ICP20100
+#define ENABLE_BARO_ICP20100 1
+#else
+#define ENABLE_BARO_ICP20100 0
 #endif
 #endif
 
