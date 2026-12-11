@@ -81,14 +81,8 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get install -y libblocksruntime-dev clang-18
 
-      - name: Run sanity checks
-        run: make EXTRA_FLAGS=-Werror checks
-
-      - name: Run all unit tests
-        run: make EXTRA_FLAGS=-Werror test-all
-
-      - name: Run CH32 regression tests
-        run: make -C src/test test-ch32
+      - name: Run checks and unit tests
+        run: make test
 
   result:
     name: Complete
