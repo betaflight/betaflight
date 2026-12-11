@@ -4775,61 +4775,68 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         if (dataSize < expectedSize) {
             return MSP_RESULT_ERROR;
         }
-        currentPsasProfile->psas_stick_gain[0] = sbufReadU8Constrained(src, 5, 200);
-        currentPsasProfile->psas_stick_gain[1] = sbufReadU8Constrained(src, 5, 200);
-        currentPsasProfile->psas_stick_gain[2] = MIN(sbufReadU8(src), 200);
-        currentPsasProfile->psas_damping_gain[0] = MIN(sbufReadU16(src), 300);
-        currentPsasProfile->psas_damping_gain[1] = MIN(sbufReadU16(src), 500);
-        currentPsasProfile->psas_damping_gain[2] = MIN(sbufReadU16(src), 500);
-        currentPsasProfile->psas_pitch_damping_filter_freq = MIN(sbufReadU16(src), 1000);
-        currentPsasProfile->psas_accel_z_filter_freq = MIN(sbufReadU8(src), 100);
-        currentPsasProfile->psas_pitch_stability_gain = MIN(sbufReadU16(src), 300);
-        currentPsasProfile->psas_pitch_accel_p_gain = MIN(sbufReadU16(src), 1000);
-        currentPsasProfile->psas_pitch_accel_i_gain = sbufReadU8(src);
-        currentPsasProfile->psas_pitch_accel_max = MAX(sbufReadU8(src), 20);
-        currentPsasProfile->psas_pitch_accel_min = MAX(sbufReadU8(src), 10);
-        currentPsasProfile->psas_yaw_damping_filter_freq = MIN(sbufReadU16(src), 100);
-        currentPsasProfile->psas_accel_y_filter_freq = MIN(sbufReadU8(src), 100);
-        currentPsasProfile->psas_yaw_stability_gain = MIN(sbufReadU16(src), 300);
-        currentPsasProfile->psas_wing_load = MIN(sbufReadU16(src), 1500);
-        currentPsasProfile->psas_air_density = sbufReadU16Constrained(src, 800, 1300);
-        currentPsasProfile->psas_lift_c_limit = sbufReadU8Constrained(src, 5, 20);
-        currentPsasProfile->psas_aoa_limiter_gain = sbufReadU8(src);
-        currentPsasProfile->psas_lift_coef_filter_freq = MAX(sbufReadU8(src), 10);
-        currentPsasProfile->psas_aoa_limiter_forecast_time = sbufReadU8(src);
-        currentPsasProfile->psas_aoa_limiter_tau_return = sbufReadU8Constrained(src, 1, 50);
-        currentPsasProfile->psas_servo_time = sbufReadU16Constrained(src, 5, 1000);
-        currentPsasProfile->psas_roll_yaw_clift_start = MIN(sbufReadU8(src), 20);
-        currentPsasProfile->psas_roll_yaw_clift_stop = MIN(sbufReadU8(src), 20);
-        currentPsasProfile->psas_roll_to_yaw_link = sbufReadU8(src);
-        currentPsasProfile->psas_speed_curve_enabled_mask = sbufReadU8(src) & 63; // the mask uses 6 bit
-        currentPsasProfile->psas_speed_optimum_vref = MAX(sbufReadU8(src), 1);
-        currentPsasProfile->psas_speed_main_curve_power =  sbufReadU8Constrained(src, 5, 30);
-        currentPsasProfile->psas_speed_roll_stick_curve_power = sbufReadU8Constrained(src, 5, 30);
-        currentPsasProfile->psas_speed_main_curve_min = sbufReadU16Constrained(src, 1, 100);
-        currentPsasProfile->psas_speed_main_curve_max = sbufReadU16Constrained(src, 100, 500);
-        currentPsasProfile->psas_speed_stick_curve_min = sbufReadU16Constrained(src, 10, 100);
-        currentPsasProfile->psas_speed_stick_curve_max = sbufReadU16Constrained(src, 100, 500);
-        currentPsasProfile->psas_speed_curve_mode = sbufReadLookupIndex(src, TABLE_PSAS_SPEED_CURVE_MODE);
+        // Parse into a temporary copy so a rejected request leaves the live
+        // profile untouched.
+        psasProfile_t tempProfile = *currentPsasProfile;
+
+        tempProfile.psas_stick_gain[0] = sbufReadU8Constrained(src, 5, 200);
+        tempProfile.psas_stick_gain[1] = sbufReadU8Constrained(src, 5, 200);
+        tempProfile.psas_stick_gain[2] = MIN(sbufReadU8(src), 200);
+        tempProfile.psas_damping_gain[0] = MIN(sbufReadU16(src), 300);
+        tempProfile.psas_damping_gain[1] = MIN(sbufReadU16(src), 500);
+        tempProfile.psas_damping_gain[2] = MIN(sbufReadU16(src), 500);
+        tempProfile.psas_pitch_damping_filter_freq = MIN(sbufReadU16(src), 1000);
+        tempProfile.psas_accel_z_filter_freq = MIN(sbufReadU8(src), 100);
+        tempProfile.psas_pitch_stability_gain = MIN(sbufReadU16(src), 300);
+        tempProfile.psas_pitch_accel_p_gain = MIN(sbufReadU16(src), 1000);
+        tempProfile.psas_pitch_accel_i_gain = sbufReadU8(src);
+        tempProfile.psas_pitch_accel_max = MAX(sbufReadU8(src), 20);
+        tempProfile.psas_pitch_accel_min = MAX(sbufReadU8(src), 10);
+        tempProfile.psas_yaw_damping_filter_freq = MIN(sbufReadU16(src), 100);
+        tempProfile.psas_accel_y_filter_freq = MIN(sbufReadU8(src), 100);
+        tempProfile.psas_yaw_stability_gain = MIN(sbufReadU16(src), 300);
+        tempProfile.psas_wing_load = MIN(sbufReadU16(src), 1500);
+        tempProfile.psas_air_density = sbufReadU16Constrained(src, 800, 1300);
+        tempProfile.psas_lift_c_limit = sbufReadU8Constrained(src, 5, 20);
+        tempProfile.psas_aoa_limiter_gain = sbufReadU8(src);
+        tempProfile.psas_lift_coef_filter_freq = MAX(sbufReadU8(src), 10);
+        tempProfile.psas_aoa_limiter_forecast_time = sbufReadU8(src);
+        tempProfile.psas_aoa_limiter_tau_return = sbufReadU8Constrained(src, 1, 50);
+        tempProfile.psas_servo_time = sbufReadU16Constrained(src, 5, 1000);
+        tempProfile.psas_roll_yaw_clift_start = MIN(sbufReadU8(src), 20);
+        tempProfile.psas_roll_yaw_clift_stop = MIN(sbufReadU8(src), 20);
+        tempProfile.psas_roll_to_yaw_link = sbufReadU8(src);
+        tempProfile.psas_speed_curve_enabled_mask = sbufReadU8(src) & 63; // the mask uses 6 bit
+        tempProfile.psas_speed_optimum_vref = MAX(sbufReadU8(src), 1);
+        tempProfile.psas_speed_main_curve_power =  sbufReadU8Constrained(src, 5, 30);
+        tempProfile.psas_speed_roll_stick_curve_power = sbufReadU8Constrained(src, 5, 30);
+        tempProfile.psas_speed_main_curve_min = sbufReadU16Constrained(src, 1, 100);
+        tempProfile.psas_speed_main_curve_max = sbufReadU16Constrained(src, 100, 500);
+        tempProfile.psas_speed_stick_curve_min = sbufReadU16Constrained(src, 10, 100);
+        tempProfile.psas_speed_stick_curve_max = sbufReadU16Constrained(src, 100, 500);
+        tempProfile.psas_speed_curve_mode = sbufReadLookupIndex(src, TABLE_PSAS_SPEED_CURVE_MODE);
 #ifndef USE_GPS
-        if (currentPsasProfile->psas_speed_curve_mode == SPEED_CURVE_MODE_SPEED_GPS) {
+        if (tempProfile.psas_speed_curve_mode == SPEED_CURVE_MODE_SPEED_GPS) {
             return MSP_RESULT_ERROR;
         }
 #endif
 #ifndef USE_PITOT
-        if (currentPsasProfile->psas_speed_curve_mode == SPEED_CURVE_MODE_AIRSPEED_PITOT) {
+        if (tempProfile.psas_speed_curve_mode == SPEED_CURVE_MODE_AIRSPEED_PITOT) {
             return MSP_RESULT_ERROR;
         }
 #endif
-        currentPsasProfile->psas_trim_enabled_mask = sbufReadU8(src) & 7; // the mask uses 3 bit
-        currentPsasProfile->psas_trim_deadband = sbufReadU8Constrained(src, 5, 100);
-        currentPsasProfile->psas_trim_lowpass_time = sbufReadU16Constrained(src, 200, 3000);
-        currentPsasProfile->psas_trim_rate = sbufReadU8Constrained(src, 5, 100);
-        currentPsasProfile->psas_trim_limit = sbufReadU8Constrained(src, 10, 80);
-        currentPsasProfile->psas_trim_tau_reset = sbufReadU16Constrained(src, 50, 2000);
-        currentPsasProfile->psas_trim_neutral[0] = sbufReadS8Constrained(src, -75, 75);
-        currentPsasProfile->psas_trim_neutral[1] = sbufReadS8Constrained(src, -75, 75);
-        currentPsasProfile->psas_trim_neutral[2] = sbufReadS8Constrained(src, -75, 75);
+        tempProfile.psas_trim_enabled_mask = sbufReadU8(src) & 7; // the mask uses 3 bit
+        tempProfile.psas_trim_deadband = sbufReadU8Constrained(src, 5, 100);
+        tempProfile.psas_trim_lowpass_time = sbufReadU16Constrained(src, 200, 3000);
+        tempProfile.psas_trim_rate = sbufReadU8Constrained(src, 5, 100);
+        tempProfile.psas_trim_limit = sbufReadU8Constrained(src, 10, 80);
+        tempProfile.psas_trim_tau_reset = sbufReadU16Constrained(src, 50, 2000);
+        tempProfile.psas_trim_neutral[0] = sbufReadS8Constrained(src, -75, 75);
+        tempProfile.psas_trim_neutral[1] = sbufReadS8Constrained(src, -75, 75);
+        tempProfile.psas_trim_neutral[2] = sbufReadS8Constrained(src, -75, 75);
+
+        // Commit only after validation succeeded.
+        *currentPsasProfile = tempProfile;
         psasInit(currentPsasProfile);
         break;
     }
