@@ -69,9 +69,13 @@ const timerHardware_t fullTimerHardware[FULL_TIMER_CHANNEL_COUNT] = {
       DEF_TIM(TIM2, CH4, PA3, 0, 0),
       DEF_TIM(TIM2, CH4, PB11, 0, 0),
 
+      DEF_TIM(TIM3, CH1, PA6, 0, 0),
+      DEF_TIM(TIM3, CH1, PB4, 0, 0),
+      DEF_TIM(TIM3, CH1, PC6, 0, 0),
       DEF_TIM(TIM3, CH2, PA7, 0, 0),
       DEF_TIM(TIM3, CH2, PB5, 0, 0),
       DEF_TIM(TIM3, CH2, PC7, 0, 0),
+      DEF_TIM(TIM3, CH3, PB0, 0, 0),
       DEF_TIM(TIM3, CH3, PC8, 0, 0),
       DEF_TIM(TIM3, CH4, PB1, 0, 0),
       DEF_TIM(TIM3, CH4, PC9, 0, 0),
@@ -80,9 +84,15 @@ const timerHardware_t fullTimerHardware[FULL_TIMER_CHANNEL_COUNT] = {
       DEF_TIM(TIM4, CH1, PD12, 0, 0),
       DEF_TIM(TIM4, CH2, PB7, 0, 0),
       DEF_TIM(TIM4, CH2, PD13, 0, 0),
+      DEF_TIM(TIM4, CH3, PB8, 0, 0),
       DEF_TIM(TIM4, CH4, PB9, 0, 0),
 
       DEF_TIM(TIM5, CH1, PA0, 0, 0),
+      DEF_TIM(TIM5, CH1, PC0, 0, 0),
+      DEF_TIM(TIM5, CH2, PA1, 0, 0),
+      DEF_TIM(TIM5, CH2, PC1, 0, 0),
+      DEF_TIM(TIM5, CH3, PA2, 0, 0),
+      DEF_TIM(TIM5, CH3, PC2, 0, 0),
       DEF_TIM(TIM5, CH4, PA3, 0, 0),
       DEF_TIM(TIM5, CH4, PC3, 0, 0),
 
@@ -104,6 +114,7 @@ const timerHardware_t fullTimerHardware[FULL_TIMER_CHANNEL_COUNT] = {
       DEF_TIM(TIM10, CH2, PA15, 0, 0),
       DEF_TIM(TIM10, CH3, PB2, 0, 0),
       DEF_TIM(TIM10, CH3, PC11, 0, 0),
+      DEF_TIM(TIM10, CH4, PC10, 0, 0),
 
       DEF_TIM(TIM11, CH1, PB9, 0, 0),
       DEF_TIM(TIM11, CH2, PD2, 0, 0),
