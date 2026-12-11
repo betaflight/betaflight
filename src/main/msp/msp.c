@@ -4197,6 +4197,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
 
 #ifdef USE_GPS
     case MSP2_SENSOR_GPS:
+        if (sbufBytesRemaining(src) < 52) {
+            return MSP_RESULT_ERROR;
+        }
         (void)sbufReadU8(src);              // instance
         (void)sbufReadU16(src);             // gps_week
         gpsSol.time = sbufReadU32(src);     // ms_tow
@@ -4209,10 +4212,13 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         gpsSol.llh.lon = sbufReadU32(src);
         gpsSol.llh.lat = sbufReadU32(src);
         gpsSol.llh.altCm = sbufReadU32(src); // alt
-        int32_t ned_vel_north = (int32_t)sbufReadU32(src);  // ned_vel_north
-        int32_t ned_vel_east = (int32_t)sbufReadU32(src);   // ned_vel_east
-        gpsSol.groundSpeed = (uint16_t)sqrtf((ned_vel_north * ned_vel_north) + (ned_vel_east * ned_vel_east));
-        (void)sbufReadU32(src);             // ned_vel_down
+        int32_t ned_vel_north = constrain((int32_t)sbufReadU32(src), INT16_MIN, INT16_MAX); // ned_vel_north, cm/s
+        int32_t ned_vel_east = constrain((int32_t)sbufReadU32(src), INT16_MIN, INT16_MAX);   // ned_vel_east, cm/s
+        gpsSol.velned.velN = ned_vel_north;
+        gpsSol.velned.velE = ned_vel_east;
+        gpsSol.groundSpeed = (uint16_t)sqrtf(((float)ned_vel_north * ned_vel_north) + ((float)ned_vel_east * ned_vel_east));
+        gpsSol.velned.velD = constrain((int32_t)sbufReadU32(src), INT16_MIN, INT16_MAX); // ned_vel_down, cm/s
+        gpsSol.speed3d = (uint16_t)sqrtf(((float)gpsSol.groundSpeed * gpsSol.groundSpeed) + ((float)gpsSol.velned.velD * gpsSol.velned.velD)); // cm/s
         gpsSol.groundCourse = ((uint16_t)sbufReadU16(src) % 36000) / 10; // incoming value expected to be in centidegrees, output value in decidegrees
         (void)sbufReadU16(src);             // true_yaw
         (void)sbufReadU16(src);             // year
