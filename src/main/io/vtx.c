@@ -183,7 +183,7 @@ static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 #if defined(VTX_SETTINGS_FREQCMD)
 static bool vtxProcessFrequency(vtxDevice_t *vtxDevice)
 {
-    // Pit mode frequency switching stays disarmed-only.
+    // While armed, the VTX does not change to the pit mode frequency. With armed updates on, it can change back from it.
     if (!isVtxUpdateAllowed() || (ARMING_FLAG(ARMED) && isPitModeFrequencyActive())) {
         return false;
     }
