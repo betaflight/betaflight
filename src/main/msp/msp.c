@@ -4707,6 +4707,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             }
 
             const unsigned textLength = MIN(textSpace, sbufReadU8(src));
+            if (sbufBytesRemaining(src) < (int)textLength) {
+                return MSP_RESULT_ERROR;
+            }
             textVar[textLength] = '\0';
             sbufReadData(src, textVar, textLength);
 
