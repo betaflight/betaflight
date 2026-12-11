@@ -45,22 +45,30 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
 
     if(psasTrimmingData.enabledMask == 0) {
         psasTrimmingData.state = TRIMMING_OFF;
+    }else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT
+           && !isPsasTrimmingChannelEnabled(psasTrimmingData.activeAxis)) {
+        // The active axis was disabled by a profile change. Re-pick among the
+        // still-enabled axes so the switch position (ADJUSTMENT) keeps working
+        // without requiring the pilot to toggle it.
+        estimateActiveTrimAxis();
     }
 
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
-        psasTrimmingData.stickLowpass[axis].state = 0.0f;
-
         if (isPsasTrimmingChannelEnabled(axis)) {
             psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
             if (psasTrimmingData.state == TRIMMING_OFF) {
                 psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
+            } else {
+                // Keep a held trim, but inside the current limit
+                psasTrimmingData.output[axis] = constrainf(psasTrimmingData.output[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
             }
         } else {
             psasTrimmingData.neutralPos[axis] = 0.0f;
             psasTrimmingData.output[axis] = 0.0f;
         }
     }
+    psasTrimmingResetStickFilters();
 }
 
 // Apply trim to bigger stick deflection
