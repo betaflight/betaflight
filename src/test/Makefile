@@ -428,6 +428,14 @@ gps_nmea_unittest_DEFINES := \
 		USE_GPS= \
 		USE_GPS_NMEA=
 
+rtc_time_unittest_SRC := \
+		$(USER_DIR)/common/time.c \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/typeconversion.c
+
+rtc_time_unittest_DEFINES := \
+		USE_RTC_TIME=
+
 
 dronecan_gnss_unittest_SRC := \
 		$(TEST_DIR)/dronecan_gnss_libcanard.c
