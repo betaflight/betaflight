@@ -1101,21 +1101,48 @@ TEST_F(PsasTest, FailsafeBlocksPsasEntry)
     EXPECT_EQ(psasHandleMode(), PSAS_WORK);
 }
 
-// After leaving PSAS in ADJUSTMENT with a stick deflection, centering the
-// stick and re-entering must not add trim from the stale filter state.
-TEST(PsasTrimming, ResetStickFiltersOnExitPreventsStaleTrim)
+// Leaving PSAS must reset the trim stick filter so a stale state does not
+// add trim on re-entry. The filter needs a nonzero delay for this to be
+// observable: a gain of 1.0 discards history on the first update.
+TEST_F(PsasTest, PsasExitResetsStickFiltersPreventsStaleTrim)
 {
-    setupTrimming(0x07, 1, 100, 50, 100);
-    testRcDeflection[FD_ROLL] = 0.5f;
+    // Enable trimming and give the stick filter a real time constant so its
+    // state persists between updates.
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;
+    profile.psas_trim_lowpass_time = 500;   // ms
+    profile.psas_trim_rate = 100;           // 1.0
+    profile.psas_trim_deadband = 1;         // 0.1%
+    profile.psas_trim_limit = 50;
+    profile.psas_trim_tau_reset = 100;      // ms
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     setPsasTrimmingState(TRIMMING_ADJUSTMENT);
-    for (int i = 0; i < 1000; i++) psasTrimmingUpdate(); // fill the filter
 
-    psasTrimmingResetStickFilters();
+    // Build up filter history with a half-stick input.
+    testRcDeflection[FD_ROLL] = 0.5f;
+    for (int i = 0; i < 500; i++) {
+        psasHandleMode();   // drives psasTrimmingUpdate()
+    }
+    const float accumulated = getPsasTrimmingOutput(FD_ROLL);
+    ASSERT_GT(accumulated, 0.0f);
+
+    // Leave PSAS while still in ADJUSTMENT.
+    flightModeFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+
+    // Center the stick and wait: without a filter reset, the stale state
+    // would still exceed the deadband on re-entry.
     testRcDeflection[FD_ROLL] = 0.0f;
 
-    const float before = getPsasTrimmingOutput(FD_ROLL);
-    for (int i = 0; i < 1000; i++) psasTrimmingUpdate();
-    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), before); // no drift
+    // Re-enter PSAS and run the same number of updates.
+    flightModeFlags = PSAS_MODE;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    for (int i = 0; i < 500; i++) {
+        psasHandleMode();
+    }
+
+    // With the reset in place, centered input adds no trim.
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), accumulated);
 }
 
 // TRIMMING_FIX must keep the held output across the filter reset.
