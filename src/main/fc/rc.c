@@ -696,12 +696,10 @@ FAST_CODE void processRcCommand(void)
             }
 
 #if ENABLE_PSAS
-            if (axis == FD_YAW && yawFromAutopilot) {
-                const float rcCommandf = rcCommand[axis];
-                unlimitedSetpoint[axis] = applyRates(axis, rcCommandf, fabsf(rcCommandf));
-            } else {
-                unlimitedSetpoint[axis] = angleRate;
-            }
+            // PSAS mixes the pilot yaw stick, also while the autopilot sets the yaw rate
+            unlimitedSetpoint[axis] = (axis == FD_YAW && yawFromAutopilot)
+                ? applyRates(axis, rcCommand[axis], fabsf(rcCommand[axis]))
+                : angleRate;
 #endif
 
             rawSetpoint[axis] = constrainf(angleRate, -1.0f * currentControlRateProfile->rate_limit[axis], 1.0f * currentControlRateProfile->rate_limit[axis]);
