@@ -293,8 +293,8 @@ static void updateState(const fdm_packet* pkt)
     static double last_timestamp = 0; // in seconds
     static uint64_t last_realtime = 0; // in uS
 
-    if (!virtualAccDev || !virtualGyroDev) {
-        return; // The simulator can send state before init() creates the virtual sensors
+    if (!virtualGyroDev) {
+        return; // The simulator can send state before init() creates the virtual gyro
     }
 
     const uint64_t realtime_now = micros64_real();
@@ -319,7 +319,9 @@ static void updateState(const fdm_packet* pkt)
     x = constrain(accX * ACC_SCALE, -32767, 32767);
     y = constrain(accY * ACC_SCALE, -32767, 32767);
     z = constrain(accZ * ACC_SCALE, -32767, 32767);
-    virtualAccSet(virtualAccDev, x, y, z);
+    if (virtualAccDev) { // NULL before init() and with acc_hardware = NONE
+        virtualAccSet(virtualAccDev, x, y, z);
+    }
 
     // Map simulator IMU angular velocity (FRD sensor frame) onto Betaflight gyro
     // axes; see sitlGyroBodyFromSim() for the frame conversion.
