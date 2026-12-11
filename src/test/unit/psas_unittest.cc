@@ -1132,3 +1132,52 @@ TEST(PsasTrimming, ResetStickFiltersKeepsHeldOutputInFix)
     for (int i = 0; i < 100; i++) psasTrimmingUpdate();
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), held);
 }
+
+// If the pilot selects OFF while PSAS is inactive, a held FIX trim must not
+// be re-applied and decayed on re-entry.
+TEST_F(PsasTest, OffSelectedOutsidePsasDropsHeldTrimOnReentry)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    // Accumulate some trim and hold it in FIX.
+    psasTrimmingData.output[FD_ROLL] = 20.0f;
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    // Leave PSAS: FIX output is retained by the exit cleanup.
+    flightModeFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+    EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
+
+    // Pilot selects OFF while PSAS is inactive (output still held).
+    setPsasTrimmingState(TRIMMING_OFF);
+    EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
+
+    // Re-enter PSAS: output must be reset to neutral before the first update.
+    flightModeFlags = PSAS_MODE;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL],
+                    psasTrimmingData.neutralPos[FD_ROLL]);
+}
+
+// TRIMMING_FIX selected outside PSAS must keep the held output on re-entry.
+TEST_F(PsasTest, FixSelectedOutsidePsasKeepsHeldTrimOnReentry)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_ROLL;
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    psasTrimmingData.output[FD_ROLL] = 20.0f;
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    flightModeFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+
+    // State is still FIX; re-entry must not clear the held output.
+    flightModeFlags = PSAS_MODE;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
+}
