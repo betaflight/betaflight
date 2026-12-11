@@ -304,6 +304,120 @@ TEST(VtxTest, ArmedLocksBandAndChannelButNotPower)
     EXPECT_EQ(2, vtxSettingsConfig()->power);
 }
 
+// A VTX device whose vTable implements only what the frequency path of vtxUpdate() calls.
+static uint16_t stubFrequency = 5740;
+static unsigned stubSetFrequencyCount = 0;
+
+static void stubProcess(vtxDevice_t *vtxDevice, timeUs_t currentTimeUs) { UNUSED(vtxDevice); UNUSED(currentTimeUs); }
+static void stubSetFrequency(vtxDevice_t *vtxDevice, uint16_t freq) { UNUSED(vtxDevice); stubFrequency = freq; stubSetFrequencyCount++; }
+static bool stubGetFrequency(const vtxDevice_t *vtxDevice, uint16_t *pFreq) { UNUSED(vtxDevice); *pFreq = stubFrequency; return true; }
+static bool stubGetPowerIndex(const vtxDevice_t *vtxDevice, uint8_t *pIndex) { UNUSED(vtxDevice); *pIndex = 1; return true; }
+
+static const vtxVTable_t stubVTable = {
+    .process = stubProcess,
+    .getDeviceType = nullptr,
+    .isReady = nullptr,
+    .setBandAndChannel = nullptr,
+    .setPowerByIndex = nullptr,
+    .setPitMode = nullptr,
+    .setFrequency = stubSetFrequency,
+    .getBandAndChannel = nullptr,
+    .getPowerIndex = stubGetPowerIndex,
+    .getFrequency = stubGetFrequency,
+    .getStatus = nullptr,
+    .getPowerLevels = nullptr,
+    .serializeCustomDeviceStatus = nullptr,
+};
+
+static vtxDevice_t stubVtxDevice = { .vTable = &stubVTable };
+
+// Band/channel/frequency are applied only while disarmed by default. With vtx_armed_updates
+// enabled the settings must reach the VTX while armed as well.
+TEST(VtxTest, ArmedUpdatesRequireConfiguration)
+{
+    // given
+    vtxCommonSetDevice(&stubVtxDevice);
+    vtxSettingsConfigMutable()->band = 0;
+    vtxSettingsConfigMutable()->freq = 5800;
+    vtxSettingsConfigMutable()->pitModeFreq = 0;
+    vtxSettingsConfigMutable()->power = 1;
+    vtxSettingsConfigMutable()->armedUpdates = 0;
+    stubFrequency = 5740;
+    stubSetFrequencyCount = 0;
+
+    // when armed with the default configuration
+    ENABLE_ARMING_FLAG(ARMED);
+    for (int i = 0; i < 4; i++) {  // a full pass over the VTX update schedule
+        vtxUpdate(0);
+    }
+    DISABLE_ARMING_FLAG(ARMED);
+
+    // expect
+    EXPECT_EQ(0u, stubSetFrequencyCount);
+    EXPECT_EQ(5740, stubFrequency);
+
+    // when updates while armed are enabled
+    vtxSettingsConfigMutable()->armedUpdates = 1;
+    ENABLE_ARMING_FLAG(ARMED);
+    for (int i = 0; i < 4; i++) {
+        vtxUpdate(0);
+    }
+    DISABLE_ARMING_FLAG(ARMED);
+
+    // expect
+    EXPECT_EQ(5800, stubFrequency);
+
+    // cleanup
+    vtxCommonSetDevice(&testVtxDevice);
+    vtxSettingsConfigMutable()->armedUpdates = 0;
+}
+
+// Pit mode frequency switching stays disarmed-only, even with armed updates enabled.
+TEST(VtxTest, ArmedPitFrequencyNotApplied)
+{
+    // given — pit mode active on AUX1, updates while armed enabled
+    const modeActivationCondition_t savedCondition = *modeActivationConditionsMutable(0);
+    const float savedAux1 = rcData[AUX1];
+
+    vtxCommonSetDevice(&stubVtxDevice);
+    vtxSettingsConfigMutable()->band = 0;
+    vtxSettingsConfigMutable()->freq = 5800;
+    vtxSettingsConfigMutable()->pitModeFreq = 5300;
+    vtxSettingsConfigMutable()->power = 1;
+    vtxSettingsConfigMutable()->armedUpdates = 1;
+    stubFrequency = 5740;
+    stubSetFrequencyCount = 0;
+
+    modeActivationConditionsMutable(0)->auxChannelIndex = 0;
+    modeActivationConditionsMutable(0)->modeId = BOXVTXPITMODE;
+    modeActivationConditionsMutable(0)->range.startStep = CHANNEL_VALUE_TO_STEP(1750);
+    modeActivationConditionsMutable(0)->range.endStep = CHANNEL_VALUE_TO_STEP(CHANNEL_RANGE_MAX);
+    analyzeModeActivationConditions();
+    rcData[AUX1] = rcUsToNorm(1800);
+    updateActivatedModes();
+    EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
+
+    // when armed
+    ENABLE_ARMING_FLAG(ARMED);
+    for (int i = 0; i < 4; i++) {
+        vtxUpdate(0);
+    }
+    DISABLE_ARMING_FLAG(ARMED);
+
+    // expect — the pit frequency is not sent
+    EXPECT_EQ(0u, stubSetFrequencyCount);
+    EXPECT_EQ(5740, stubFrequency);
+
+    // cleanup — leave pit mode inactive for the tests that run after this one
+    *modeActivationConditionsMutable(0) = savedCondition;
+    analyzeModeActivationConditions();
+    rcData[AUX1] = savedAux1;
+    updateActivatedModes();
+
+    vtxCommonSetDevice(&testVtxDevice);
+    vtxSettingsConfigMutable()->armedUpdates = 0;
+}
+
 // STUBS
 extern "C" {
     uint8_t activePidLoopDenom = 1;

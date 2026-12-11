@@ -65,6 +65,7 @@ void pgResetFn_vtxSettingsConfig(vtxSettingsConfig_t *vtxSettingsConfig)
     vtxSettingsConfig->pitModeFreq = VTX_TABLE_DEFAULT_PITMODE_FREQ;
     vtxSettingsConfig->lowPowerDisarm = VTX_LOW_POWER_DISARM_OFF;
     vtxSettingsConfig->softserialAlt = 0;
+    vtxSettingsConfig->armedUpdates = 0;
 #if defined(USE_VTX_SMARTAUDIO) && defined(VTX_SMARTAUDIO_UART)
     vtxSettingsConfig->vtx_type = VTXDEV_SMARTAUDIO;
     vtxSettingsConfig->vtx_uart = VTX_SMARTAUDIO_UART;
@@ -123,6 +124,13 @@ void vtxInit(void)
     }
 }
 
+#if defined(VTX_SETTINGS_FREQCMD)
+static bool isPitModeFrequencyActive(void)
+{
+    return IS_RC_MODE_ACTIVE(BOXVTXPITMODE) && vtxSettingsConfig()->pitModeFreq;
+}
+#endif
+
 STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
 {
     vtxSettingsConfig_t settings = {
@@ -135,7 +143,7 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
     };
 
 #if defined(VTX_SETTINGS_FREQCMD)
-    if (IS_RC_MODE_ACTIVE(BOXVTXPITMODE) && settings.pitModeFreq) {
+    if (isPitModeFrequencyActive()) {
         settings.band = 0;
         settings.freq = settings.pitModeFreq;
         settings.power = VTX_TABLE_DEFAULT_POWER;
@@ -151,9 +159,14 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
     return settings;
 }
 
+static bool isVtxUpdateAllowed(void)
+{
+    return !ARMING_FLAG(ARMED) || vtxSettingsConfig()->armedUpdates;
+}
+
 static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 {
-    if (!ARMING_FLAG(ARMED)) {
+    if (isVtxUpdateAllowed()) {
         uint8_t vtxBand;
         uint8_t vtxChan;
         if (vtxCommonGetBandAndChannel(vtxDevice, &vtxBand, &vtxChan)) {
@@ -170,14 +183,17 @@ static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 #if defined(VTX_SETTINGS_FREQCMD)
 static bool vtxProcessFrequency(vtxDevice_t *vtxDevice)
 {
-    if (!ARMING_FLAG(ARMED)) {
-        uint16_t vtxFreq;
-        if (vtxCommonGetFrequency(vtxDevice, &vtxFreq)) {
-            const vtxSettingsConfig_t settings = vtxGetSettings();
-            if (vtxFreq != settings.freq) {
-                vtxCommonSetFrequency(vtxDevice, settings.freq);
-                return true;
-            }
+    // Pit mode frequency switching stays disarmed-only.
+    if (!isVtxUpdateAllowed() || (ARMING_FLAG(ARMED) && isPitModeFrequencyActive())) {
+        return false;
+    }
+
+    uint16_t vtxFreq;
+    if (vtxCommonGetFrequency(vtxDevice, &vtxFreq)) {
+        const vtxSettingsConfig_t settings = vtxGetSettings();
+        if (vtxFreq != settings.freq) {
+            vtxCommonSetFrequency(vtxDevice, settings.freq);
+            return true;
         }
     }
     return false;
@@ -291,7 +307,7 @@ void vtxUpdate(timeUs_t currentTimeUs)
             currentSchedule = (currentSchedule + 1) % VTX_PARAM_COUNT;
         } while (!vtxUpdatePending && currentSchedule != startingSchedule);
 
-        if (!ARMING_FLAG(ARMED) || vtxUpdatePending) {
+        if (isVtxUpdateAllowed() || vtxUpdatePending) {
             vtxCommonProcess(vtxDevice, currentTimeUs);
         }
     }
