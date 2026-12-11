@@ -382,13 +382,13 @@ Sector 0     0x08000000 - 0x08000FFF 4 Kbytes
 Sector 1     0x08001000 - 0x08001FFF 4 Kbytes
 Sector 2     0x08002000 - 0x08002FFF 4 Kbytes
 ...
-Sector 511   0x081FE000 - 0x081FEFFF 4 Kbytes
-Sector 512   0x081FF000 - 0x081FFFFF 4 Kbytes
+Sector 958   0x083BE000 - 0x083BEFFF 4 Kbytes
+Sector 959   0x083BF000 - 0x083BFFFF 4 Kbytes
 */
 
 void getFLASHSectorForEEPROM(void)
 {
-    if ((uint32_t)&__config_start > 0x081FE000) {
+    if ((uint32_t)&__config_start > 0x083BF000) {
         // Not good
         while (1) {
             failureMode(FAILURE_CONFIG_STORE_FAILURE);

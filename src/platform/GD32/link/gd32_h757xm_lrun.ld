@@ -1,10 +1,10 @@
 /*
 *****************************************************************************
 **
-**  File        : gd32_h757xi_lrun.ld
+**  File        : gd32_h757xm_lrun.ld
 **
 **  Abstract    : LRUN (Load from flash, Run from RAM) linker script for
-**                GD32H757xI. The image is stored in FLASH1 and copied to AXI
+**                GD32H757xM. The image is stored in FLASH1 and copied to AXI
 **                SRAM by Reset_Handler.
 **
 *****************************************************************************
@@ -15,7 +15,7 @@ MEMORY
 {
     FLASH (rx)            : ORIGIN = 0x08000000, LENGTH = 128K
     FLASH_CONFIG (r)      : ORIGIN = 0x08020000, LENGTH = 128K
-    FLASH1 (rx)           : ORIGIN = 0x08040000, LENGTH = 1792K
+    FLASH1 (rx)           : ORIGIN = 0x08040000, LENGTH = 3584K
 
     SYSTEM_MEMORY (rx)    : ORIGIN = 0x1FF00000, LENGTH = 64K
 
