@@ -619,7 +619,9 @@ static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
 
 uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
 {
-    bool isPSAS = isFixedWing() && FLIGHT_MODE(PSAS_MODE);
+    bool isPSAS = isFixedWing() &&
+                  FLIGHT_MODE(PSAS_MODE) &&
+                  !FLIGHT_MODE(FAILSAFE_MODE);
     if (isPSAS) {
         if (!isActivePSAS) {
             for (int axis = FD_ROLL; axis <= FD_YAW; ++axis) {
