@@ -1120,6 +1120,21 @@ TEST_F(FlightPlanNavTest, OrbitPeriodMatchesRateCapAndCruiseLimit)
     EXPECT_EQ(flightPlanNavOrbitPeriodDs(100), 628);
 }
 
+// A turn count converts at the speed the orbit is flown: a speed above ap_max_velocity is
+// flown at ap_max_velocity, so it converts as ap_max_velocity does.
+TEST_F(FlightPlanNavTest, OrbitPeriodUsesTheSpeedCappedAtMaxVelocity)
+{
+    autopilotConfigMutable()->maxVelocity = 100;
+    autopilotConfigMutable()->waypointHoldRadius = 1000;
+    // 10 m radius at 1 m/s: 0.1 rad/s -> 2π/0.1 ≈ 62.8 s, also for a stored 5 m/s
+    EXPECT_EQ(flightPlanNavOrbitPeriodDs(500), 628);
+    EXPECT_EQ(flightPlanNavOrbitPeriodDs(100), 628);
+    EXPECT_EQ(flightPlanNavGuidedOrbitPeriodDs(500, 10.0f), 628);
+    // Below the cap the speed is kept: 2 m/s under a 5 m/s cap -> 0.2 rad/s -> ≈ 31.4 s
+    autopilotConfigMutable()->maxVelocity = 500;
+    EXPECT_EQ(flightPlanNavOrbitPeriodDs(200), 314);
+}
+
 TEST_F(FlightPlanNavTest, SetCurrentIndexReTargetsWhileActive)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
