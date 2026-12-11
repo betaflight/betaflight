@@ -286,8 +286,8 @@ STATIC_UNIT_TESTED float FAST_CODE_NOINLINE updateAccelZHoldingController(float 
     psasData.pitch.I += servoVelocity * pidRuntime.dT;
     float deltaAccP = accelDelta * psasRuntime.pitch_accel_p_gain;
 
-    DEBUG_SET(DEBUG_PSAS, 3, lrintf(accelReq * 10.0f)); //!< Accel Z required [unit:0.1g]
-    DEBUG_SET(DEBUG_PSAS, 4, lrintf(accelDelta * 10.0f)); //!< Accel Z delta [unit:0.1g]
+    DEBUG_SET(DEBUG_PSAS, 3, saturateToInt16(accelReq * 10.0f)); //!< Accel Z required [unit:0.1g]
+    DEBUG_SET(DEBUG_PSAS, 4, saturateToInt16(accelDelta * 10.0f)); //!< Accel Z delta [unit:0.1g]
     DEBUG_SET(DEBUG_PSAS, 5, saturateToInt16(deltaAccP * 10.0f)); //!< Accel Z P [unit:0.1%]
 
     return deltaAccP;
@@ -450,7 +450,7 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
             psasRuntime.speed_gains.main[axis] = mainCurve;
         }
     }
-    DEBUG_SET(DEBUG_PSAS, 0, lrintf(mainCurve * 100.0f)); //!< Main speed curve [unit:%]
+    DEBUG_SET(DEBUG_PSAS, 0, saturateToInt16(mainCurve * 100.0f)); //!< Main speed curve [unit:%]
 
     float stickCurve = constrainf(curve, psasProfile->psas_speed_stick_curve_min * 0.01f, psasProfile->psas_speed_stick_curve_max * 0.01f);
     if ((psasProfile->psas_speed_curve_enabled_mask & (1 << (FD_PITCH + XYZ_AXIS_COUNT))) != 0) {
@@ -459,7 +459,7 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
     if ((psasProfile->psas_speed_curve_enabled_mask & (1 << (FD_YAW + XYZ_AXIS_COUNT))) != 0) {
         psasRuntime.speed_gains.stick[FD_YAW] = stickCurve;
     }
-    DEBUG_SET(DEBUG_PSAS, 1, lrintf(stickCurve * 100.0f)); //!< Stick speed curve [unit:%]
+    DEBUG_SET(DEBUG_PSAS, 1, saturateToInt16(stickCurve * 100.0f)); //!< Stick speed curve [unit:%]
 
     if ((psasProfile->psas_speed_curve_enabled_mask & (1 << (FD_ROLL + XYZ_AXIS_COUNT))) != 0) {
         float rollStickCurve = computePower(speedRelation, psasProfile->psas_speed_roll_stick_curve_power);
