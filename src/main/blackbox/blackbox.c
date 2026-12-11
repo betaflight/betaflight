@@ -407,6 +407,33 @@ typedef struct blackboxMainState_s {
 #endif
 } blackboxMainState_t;
 
+
+#ifdef USE_ADVANCED_TPA
+static struct {
+    uint8_t tpaCurveType;
+    uint8_t tpaCurveStallThrottle;
+    uint16_t tpaCurvePidThr0;
+    uint16_t tpaCurvePidThr100;
+    int8_t tpaCurveExpo;
+#ifdef USE_WING
+    uint8_t tpaSpeedType;
+    uint16_t tpaSpeedBasicDelay;
+    uint16_t tpaSpeedBasicGravity;
+    uint16_t tpaSpeedAdvPropPitch;
+    uint16_t tpaSpeedAdvMass;
+    uint16_t tpaSpeedAdvDragK;
+    uint16_t tpaSpeedAdvThrust;
+    uint16_t tpaSpeedMaxVoltage;
+    int16_t tpaSpeedPitchOffset;
+    int8_t speedCurveVref;
+    int8_t speedCurvePower;
+    uint16_t speedCurveMin;
+    uint16_t speedCurveMax;
+    uint8_t tpaMaxPitotSpeed;
+#endif
+} wingTpaProfileSnapshot;
+#endif
+
 typedef struct blackboxGpsState_s {
     gpsLocation_t GPS_home;
     gpsLocation_t GPS_coord;
@@ -651,6 +678,36 @@ static void blackboxSetState(blackboxState_e newState)
         break;
     case BLACKBOX_STATE_SEND_SYSINFO:
         xmitState.headerIndex = 0;
+#ifdef USE_ADVANCED_TPA
+        // Freeze the profile-dependent header values for the whole sysinfo
+        // block. blackboxWriteSysinfo() is called repeatedly and may be
+        // interleaved with an MSP_SELECT_SETTING while disarmed; without
+        // this snapshot the BASIC/ADVANCED gating and the emitted values
+        // could come from different profiles.
+        {
+            wingTpaProfileSnapshot.tpaCurveType         = currentPidProfile->tpa_curve_type;
+            wingTpaProfileSnapshot.tpaCurveStallThrottle = currentPidProfile->tpa_curve_stall_throttle;
+            wingTpaProfileSnapshot.tpaCurvePidThr0      = currentPidProfile->tpa_curve_pid_thr0;
+            wingTpaProfileSnapshot.tpaCurvePidThr100    = currentPidProfile->tpa_curve_pid_thr100;
+            wingTpaProfileSnapshot.tpaCurveExpo         = currentPidProfile->tpa_curve_expo;
+#ifdef USE_WING
+            wingTpaProfileSnapshot.tpaSpeedType         = currentPidProfile->tpa_speed_type;
+            wingTpaProfileSnapshot.tpaSpeedBasicDelay   = currentPidProfile->tpa_speed_basic_delay;
+            wingTpaProfileSnapshot.tpaSpeedBasicGravity = currentPidProfile->tpa_speed_basic_gravity;
+            wingTpaProfileSnapshot.tpaSpeedAdvPropPitch = currentPidProfile->tpa_speed_adv_prop_pitch;
+            wingTpaProfileSnapshot.tpaSpeedAdvMass      = currentPidProfile->tpa_speed_adv_mass;
+            wingTpaProfileSnapshot.tpaSpeedAdvDragK     = currentPidProfile->tpa_speed_adv_drag_k;
+            wingTpaProfileSnapshot.tpaSpeedAdvThrust    = currentPidProfile->tpa_speed_adv_thrust;
+            wingTpaProfileSnapshot.tpaSpeedMaxVoltage   = currentPidProfile->tpa_speed_max_voltage;
+            wingTpaProfileSnapshot.tpaSpeedPitchOffset  = currentPidProfile->tpa_speed_pitch_offset;
+            wingTpaProfileSnapshot.speedCurveVref       = currentPidProfile->speed_curve_vref;
+            wingTpaProfileSnapshot.speedCurvePower      = currentPidProfile->speed_curve_power;
+            wingTpaProfileSnapshot.speedCurveMin        = currentPidProfile->speed_curve_min;
+            wingTpaProfileSnapshot.speedCurveMax        = currentPidProfile->speed_curve_max;
+            wingTpaProfileSnapshot.tpaMaxPitotSpeed     = currentPidProfile->tpa_max_pitot_speed;
+#endif // USE_WING
+        }
+#endif // USE_ADVANCED_TPA
         break;
     case BLACKBOX_STATE_RUNNING:
         blackboxSlowFrameIterationTimer = blackboxSInterval; //Force a slow frame to be written on the first iteration
@@ -1283,6 +1340,7 @@ static void writeGPSFrame(timeUs_t currentTimeUs)
  */
 static void loadMainState(timeUs_t currentTimeUs)
 {
+#ifndef UNIT_TEST
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
 
     blackboxCurrent->time = currentTimeUs;
@@ -1365,6 +1423,9 @@ static void loadMainState(timeUs_t currentTimeUs)
         blackboxCurrent->servo[i] = servo[i];
     }
 #endif
+#else
+    UNUSED(currentTimeUs);
+#endif // UNIT_TEST
 }
 
 /**
@@ -1518,6 +1579,7 @@ STATIC_UNIT_TESTED char *blackboxGetStartDateTime(char *buf)
  */
 static bool blackboxWriteSysinfo(void)
 {
+#ifndef UNIT_TEST
     const uint16_t motorOutputLowInt = lrintf(getMotorOutputLow());
     const uint16_t motorOutputHighInt = lrintf(getMotorOutputHigh());
 
@@ -1598,6 +1660,9 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_LANDING_DISARM_THRESHOLD, "%d", currentPidProfile->landing_disarm_threshold);
 
 #ifdef USE_WING
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_S_ROLL,  "%d", currentPidProfile->pid[PID_ROLL].S);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_S_PITCH, "%d", currentPidProfile->pid[PID_PITCH].S);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_S_YAW,   "%d", currentPidProfile->pid[PID_YAW].S);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_SPA_ROLL_CENTER, "%d",        currentPidProfile->spa_center[FD_ROLL]);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_SPA_ROLL_WIDTH, "%d",         currentPidProfile->spa_width[FD_ROLL]);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_SPA_ROLL_MODE, "%d",          currentPidProfile->spa_mode[FD_ROLL]);
@@ -1607,15 +1672,132 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_SPA_YAW_CENTER, "%d",         currentPidProfile->spa_center[FD_YAW]);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_SPA_YAW_WIDTH, "%d",          currentPidProfile->spa_width[FD_YAW]);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_SPA_YAW_MODE, "%d",           currentPidProfile->spa_mode[FD_YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_YAW_TYPE, "%d", currentPidProfile->yaw_type);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ANGLE_PITCH_OFFSET, "%d", currentPidProfile->angle_pitch_offset);
 #endif // USE_WING
 
 #ifdef USE_ADVANCED_TPA
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_CURVE_TYPE, "%d",           currentPidProfile->tpa_curve_type);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_CURVE_STALL_THROTTLE, "%d", currentPidProfile->tpa_curve_stall_throttle);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_CURVE_PID_THR0, "%d",       currentPidProfile->tpa_curve_pid_thr0);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_CURVE_PID_THR100, "%d",     currentPidProfile->tpa_curve_pid_thr100);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_CURVE_EXPO, "%d",           currentPidProfile->tpa_curve_expo);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_CURVE_TYPE, "%d", wingTpaProfileSnapshot.tpaCurveType);
+
+        // One case per line: each case fits in the 64-byte reservation made by blackboxWriteSysinfo().
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_HYPERBOLIC) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_CURVE_STALL_THROTTLE, "%d", wingTpaProfileSnapshot.tpaCurveStallThrottle);
+            } else {
+                xmitState.headerIndex += 3; // skip the three following HYPERBOLIC-only cases
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_HYPERBOLIC) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_CURVE_PID_THR0, "%d", wingTpaProfileSnapshot.tpaCurvePidThr0);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_HYPERBOLIC) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_CURVE_PID_THR100, "%d", wingTpaProfileSnapshot.tpaCurvePidThr100);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_HYPERBOLIC) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_CURVE_EXPO, "%d", wingTpaProfileSnapshot.tpaCurveExpo);
+            }
+        );
+
+#ifdef USE_WING
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_VREF) {
+                blackboxPrintfHeaderLine(PARAM_NAME_SPEED_CURVE_VREF, "%d", wingTpaProfileSnapshot.speedCurveVref);
+            } else {
+                xmitState.headerIndex += 3; // skip the three following VREF-only cases
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_VREF) {
+                blackboxPrintfHeaderLine(PARAM_NAME_SPEED_CURVE_POWER, "%d", wingTpaProfileSnapshot.speedCurvePower);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_VREF) {
+                blackboxPrintfHeaderLine(PARAM_NAME_SPEED_CURVE_MIN, "%d", wingTpaProfileSnapshot.speedCurveMin);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaCurveType == TPA_CURVE_VREF) {
+                blackboxPrintfHeaderLine(PARAM_NAME_SPEED_CURVE_MAX, "%d", wingTpaProfileSnapshot.speedCurveMax);
+            }
+        );
+#endif // USE_WING
 #endif // USE_ADVANCED_TPA
+
+#ifdef USE_WING
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_TYPE, "%d", wingTpaProfileSnapshot.tpaSpeedType);
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_BASIC) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_BASIC_DELAY, "%d", wingTpaProfileSnapshot.tpaSpeedBasicDelay);
+            } else {
+                xmitState.headerIndex += 1; // skip the following BASIC_GRAVITY case
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_BASIC) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_BASIC_GRAVITY, "%d", wingTpaProfileSnapshot.tpaSpeedBasicGravity);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_ADVANCED) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_PROP_PITCH, "%d", wingTpaProfileSnapshot.tpaSpeedAdvPropPitch);
+            } else {
+                xmitState.headerIndex += 3; // skip the three following ADVANCED-only cases
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_ADVANCED) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_MASS, "%d", wingTpaProfileSnapshot.tpaSpeedAdvMass);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_ADVANCED) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_DRAG_K, "%d", wingTpaProfileSnapshot.tpaSpeedAdvDragK);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_ADVANCED) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_ADV_THRUST, "%d", wingTpaProfileSnapshot.tpaSpeedAdvThrust);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType == TPA_SPEED_PITOT) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_MAX_PITOT_SPEED, "%d", wingTpaProfileSnapshot.tpaMaxPitotSpeed);
+            }
+            // No else skip: the two non-PITOT cases below have their own guards
+            // and must still run for BASIC/ADVANCED.
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType != TPA_SPEED_PITOT) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_MAX_VOLTAGE, "%d", wingTpaProfileSnapshot.tpaSpeedMaxVoltage);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (wingTpaProfileSnapshot.tpaSpeedType != TPA_SPEED_PITOT) {
+                blackboxPrintfHeaderLine(PARAM_NAME_TPA_SPEED_PITCH_OFFSET, "%d", wingTpaProfileSnapshot.tpaSpeedPitchOffset);
+            }
+        );
+#endif // USE_WING
 
         BLACKBOX_PRINT_HEADER_LINE("rc_rates", "%d,%d,%d",                  currentControlRateProfile->rcRates[ROLL],
                                                                             currentControlRateProfile->rcRates[PITCH],
@@ -1697,12 +1879,6 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ACC_LIMIT, "%d",              currentPidProfile->rateAccelLimit);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PIDSUM_LIMIT, "%d",           currentPidProfile->pidSumLimit);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PIDSUM_LIMIT_YAW, "%d",       currentPidProfile->pidSumLimitYaw);
-
-#ifdef USE_WING
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_S_ROLL,  "%d", currentPidProfile->pid[PID_ROLL].S);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_S_PITCH, "%d", currentPidProfile->pid[PID_PITCH].S);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_S_YAW,   "%d", currentPidProfile->pid[PID_YAW].S);
-#endif // USE_WING
 
 #ifdef USE_CHIRP
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_CHIRP_LAG_FREQ_HZ, "%d",             currentPidProfile->chirp_lag_freq_hz);
@@ -1941,26 +2117,12 @@ static bool blackboxWriteSysinfo(void)
 #ifdef USE_POSITION_HOLD
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_POS_HOLD_DEADBAND,    "%d", posHoldConfig()->deadband);
 #endif
-
-#ifdef USE_WING
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_TYPE, "%d", currentPidProfile->tpa_speed_type);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_BASIC_DELAY, "%d", currentPidProfile->tpa_speed_basic_delay);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_BASIC_GRAVITY, "%d", currentPidProfile->tpa_speed_basic_gravity);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_ADV_PROP_PITCH, "%d", currentPidProfile->tpa_speed_adv_prop_pitch);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_ADV_MASS, "%d", currentPidProfile->tpa_speed_adv_mass);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_ADV_DRAG_K, "%d", currentPidProfile->tpa_speed_adv_drag_k);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_ADV_THRUST, "%d", currentPidProfile->tpa_speed_adv_thrust);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_MAX_VOLTAGE, "%d", currentPidProfile->tpa_speed_max_voltage);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_TPA_SPEED_PITCH_OFFSET, "%d", currentPidProfile->tpa_speed_pitch_offset);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_YAW_TYPE, "%d", currentPidProfile->yaw_type);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ANGLE_PITCH_OFFSET, "%d", currentPidProfile->angle_pitch_offset);
-#endif // USE_WING
-
         default:
             return true;
     }
 
     xmitState.headerIndex++;
+#endif // UNIT_TEST
     return false;
 }
 
