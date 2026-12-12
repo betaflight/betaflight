@@ -168,12 +168,15 @@ extern "C" {
 
     static int disarmCalls;
     static flightLogDisarmReason_e lastDisarmReason;
+    static timeUs_t lastDisarmTimeUs;
     void disarm(flightLogDisarmReason_e reason)
     {
         disarmCalls++;
         lastDisarmReason = reason;
+        lastDisarmTimeUs++;
         DISABLE_ARMING_FLAG(ARMED);
     }
+    timeUs_t getLastDisarmTimeUs(void) { return lastDisarmTimeUs; }
     static int tryArmCalls;
     static bool tryArmSucceeds;
     void tryArm(void)
@@ -181,8 +184,15 @@ extern "C" {
         tryArmCalls++;
         if (tryArmSucceeds) {
             ENABLE_ARMING_FLAG(ARMED);
+            if (STATE(GPS_FIX)) {
+                ENABLE_STATE(GPS_FIX_HOME);
+            }
         }
     }
+#ifdef USE_SERIALRX_MAVLINK
+    static bool sticksGcsNeutral;
+    bool mavlinkRxOnGcsNeutral(void) { return sticksGcsNeutral; }
+#endif
     static armingDisableFlags_e armingDisableFlags;
     armingDisableFlags_e getArmingDisableFlags(void) { return armingDisableFlags; }
     bool isArmingDisabled(void) { return armingDisableFlags != 0; }
@@ -210,6 +220,7 @@ extern "C" {
         overrideMask = 0;
         overrideClears++;
     }
+    bool IS_RC_MODE_ACTIVE(boxId_e boxId) { return (overrideMask & (1u << boxId)) != 0; }
 
     static bool failsafeActive;
     bool failsafeIsActive(void) { return failsafeActive; }
@@ -336,6 +347,9 @@ protected:
         disarmCalls = 0;
         tryArmCalls = 0;
         tryArmSucceeds = false;
+#ifdef USE_SERIALRX_MAVLINK
+        sticksGcsNeutral = false;
+#endif
         overrideMask = 0;
         overrideClears = 0;
         failsafeActive = false;
@@ -1122,6 +1136,51 @@ TEST_F(MavlinkTelemetryTest, ArmWhileArmedIsAccepted)
     EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(tryArmCalls, 0);
 }
+
+#ifdef USE_SERIALRX_MAVLINK
+TEST_F(MavlinkTelemetryTest, ArmOnGcsNeutralSticksIsDeniedInAStickMode)
+{
+    tryArmSucceeds = true;
+    sticksGcsNeutral = true;
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+
+    const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_STATUSTEXT);
+    ASSERT_NE(m, nullptr);
+    mavlink_statustext_t st;
+    mavlink_msg_statustext_decode(m, &st);
+    EXPECT_EQ(st.severity, MAV_SEVERITY_CRITICAL);
+    EXPECT_EQ(std::string(st.text, strnlen(st.text, sizeof(st.text))), "Arming denied: no stick input");
+
+    rcModeSetExternalOverride(BOXANGLE, true);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+}
+
+TEST_F(MavlinkTelemetryTest, ArmOnGcsNeutralSticksIsAllowedInAModeThatFliesItself)
+{
+    tryArmSucceeds = true;
+    sticksGcsNeutral = true;
+    rcModeSetExternalOverride(BOXPOSHOLD, true);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 1);
+
+    DISABLE_ARMING_FLAG(ARMED);
+    rcModeClearExternalOverrides();
+    rcModeSetExternalOverride(BOXAUTOPILOT, true);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 2);
+}
+
+TEST_F(MavlinkTelemetryTest, DisarmOnGcsNeutralSticksIsAlwaysHonoured)
+{
+    ENABLE_ARMING_FLAG(ARMED);
+    sticksGcsNeutral = true;
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(disarmCalls, 1);
+}
+#endif
 #else
 TEST_F(MavlinkTelemetryTest, ArmUnsupportedWithoutRemoteArm)
 {

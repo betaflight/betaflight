@@ -92,6 +92,7 @@ extern "C" {
     bool failsafeCanRecover(void) { return failsafeRecoverable; }
     static bool navMayReplace;
     bool flightPlanNavMayReplacePlan(void) { return navMayReplace; }
+    uint8_t gnssGetMinSats(void) { return 8; }
 }
 
 #define HERE_LAT -335000001
@@ -602,6 +603,272 @@ TEST_F(MavlinkGuidedTest, TakeoffWaitsUntilTheCraftCanFlyItself)
     EXPECT_TRUE(guidedPlan.empty());
     EXPECT_FALSE(throttleRaised);
     EXPECT_EQ(overrideMask, 0u);
+}
+
+class MavlinkGroundStartTest : public MavlinkGuidedTest {
+protected:
+    void SetUp() override
+    {
+        MavlinkGuidedTest::SetUp();
+        DISABLE_ARMING_FLAG(ARMED);
+        throttleRaised = false;
+        gpsSol.numSat = 8;
+        tryArmSucceeds = true;
+    }
+
+    uint8_t takeoff()
+    {
+        return command(MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, NAN, NAN, (HERE_ALT_CM + 1000) / 100.0f);
+    }
+
+    std::string lastStatusText()
+    {
+        const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_STATUSTEXT);
+        if (!m) {
+            return "";
+        }
+        mavlink_statustext_t st;
+        mavlink_msg_statustext_decode(m, &st);
+        return std::string(st.text, strnlen(st.text, sizeof(st.text)));
+    }
+};
+
+TEST_F(MavlinkGroundStartTest, TakeoffArmsThenClimbsOnceThePositionIsValid)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 1);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+
+    positionReady = true;
+    tick(100);
+    ASSERT_EQ(guidedPlan.size(), 2u);
+    EXPECT_EQ(guidedPlan[0].type, WAYPOINT_TYPE_TAKEOFF);
+    EXPECT_EQ(guidedPlan[0].altitude, HERE_ALT_CM + 1000);
+    EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+    EXPECT_TRUE(throttleRaised);
+    EXPECT_EQ(disarmCalls, 0);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffWithNoPositionAfterArmingDisarms)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    tick(4900);
+    EXPECT_EQ(disarmCalls, 0);
+    sent.clear();
+    tick(200);
+    EXPECT_EQ(disarmCalls, 1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_TRUE(guidedPlan.empty());
+    const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_STATUSTEXT);
+    ASSERT_NE(m, nullptr);
+    mavlink_statustext_t st;
+    mavlink_msg_statustext_decode(m, &st);
+    EXPECT_EQ(std::string(st.text, strnlen(st.text, sizeof(st.text))), "Takeoff aborted: no position");
+}
+
+TEST_F(MavlinkGroundStartTest, RepeatedTakeoffWhileWaitingIsAccepted)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 1);
+}
+
+TEST_F(MavlinkGroundStartTest, AModeChangeWhileWaitingCancelsTheTakeoff)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    setMode(MODE_ANGLE);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, ADisarmWhileWaitingCancelsTheTakeoff)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_COMPONENT_ARM_DISARM, 0), MAV_RESULT_ACCEPTED);
+    positionReady = true;
+    tryArmCalls = 0;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_EQ(tryArmCalls, 0);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffDoesNotArmWithoutTheSatsToSetHome)
+{
+    gpsSol.numSat = 7;
+    EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(lastStatusText(), "Takeoff denied: no home position");
+    DISABLE_STATE(GPS_FIX);
+    gpsSol.numSat = 8;
+    EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(lastStatusText(), "Takeoff denied: no GPS fix");
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffDoesNotArmWhileArmingIsDisabled)
+{
+    armingDisableFlags = ARMING_DISABLED_THROTTLE;
+    EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffThatCannotArmStaysOnTheGround)
+{
+    tryArmSucceeds = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 1);
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_EQ(overrideMask, 0u);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffThatCannotStartDisarms)
+{
+    guidedAccepted = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(disarmCalls, 1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_FALSE(throttleRaised);
+}
+
+TEST_F(MavlinkGroundStartTest, MissionThatTakesOffArmsThenStarts)
+{
+    missionTakesOff = true;
+    positionReady = false;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 1);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    tick(100);
+    EXPECT_EQ(startIndex, -1);
+
+    positionReady = true;
+    tick(100);
+    EXPECT_EQ(startIndex, 0);
+    EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+    EXPECT_TRUE(throttleRaised);
+}
+
+TEST_F(MavlinkGroundStartTest, RelativeTakeoffWithNoHomeClimbsAboveHere)
+{
+    DISABLE_STATE(GPS_FIX_HOME);
+    sent.clear();
+    commandInt(MAV_CMD_NAV_TAKEOFF, 0, INT32_MAX, INT32_MAX, 10.0f, 0, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    tick(100);
+    ASSERT_EQ(guidedPlan.size(), 2u);
+    EXPECT_EQ(guidedPlan[0].altitude, HERE_ALT_CM + 1000);
+}
+
+TEST_F(MavlinkGroundStartTest, AMissionReplacedWhileWaitingIsCheckedAgain)
+{
+    missionTakesOff = true;
+    positionReady = false;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    missionTakesOff = false;
+    positionReady = true;
+    sent.clear();
+    tick(100);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(overrideMask, 0u);
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, ADisarmAndArmBeforeTheNextUpdateCancelsTheTakeoff)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    disarm(DISARM_REASON_SERIAL_COMMAND);
+    ENABLE_ARMING_FLAG(ARMED);
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffWaitsForTheAltitudeAfterArming)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    altitudeAvailable = false;
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+
+    altitudeAvailable = true;
+    tick(100);
+    EXPECT_EQ(guidedPlan.size(), 2u);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffWhileArmingIsDisabledRepeatsTheReason)
+{
+    armingDisableFlags = ARMING_DISABLED_THROTTLE;
+    tick(1000);
+    sent.clear();
+    tick(1000);
+    EXPECT_EQ(lastOf(MAVLINK_MSG_ID_STATUSTEXT), nullptr);
+
+    EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
+    tick(1000);
+    EXPECT_EQ(lastStatusText(), "Arming disabled: THROTTLE");
+}
+
+TEST_F(MavlinkGroundStartTest, AModeChangeFromTheRadioWhileWaitingCancelsTheTakeoff)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    ENABLE_FLIGHT_MODE(ANGLE_MODE);
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, ClosingTheLinkWhileWaitingDisarms)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    freeMAVLinkTelemetryPort();
+    EXPECT_EQ(disarmCalls, 1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, MissionThatCannotStartDisarms)
+{
+    missionTakesOff = true;
+    startResult = false;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(disarmCalls, 1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, MissionThatDoesNotTakeOffDoesNotArm)
+{
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(lastStatusText(), "Mission denied: no takeoff item");
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_EQ(startIndex, -1);
 }
 
 TEST_F(MavlinkGuidedTest, TakeoffInTheAirGoesToTheHeightAndHolds)
