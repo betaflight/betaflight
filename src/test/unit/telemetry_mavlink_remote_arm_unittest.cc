@@ -19,5 +19,10 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Compiles the same tests as telemetry_mavlink_unittest.cc with ENABLE_REMOTE_ARM.
+// Compiles the same tests as telemetry_mavlink_unittest.cc with ENABLE_REMOTE_ARM and MAVLink serial RX.
 #include "telemetry_mavlink_unittest.cc"
+
+extern "C" {
+    bool mavlinkGetNextQueueMessage(mavlink_message_t *, timeMs_t *) { return false; }
+    void mavlinkRxHandleManualControl(const mavlink_message_t *) {}
+}
