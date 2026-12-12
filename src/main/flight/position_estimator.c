@@ -468,6 +468,8 @@ static zStepGate_t baroStepGate;
 #ifdef USE_RANGEFINDER
 static float rangefinderAltOffsetCm = 0.0f;
 static bool rangefinderOffsetSet = false;
+static bool rangefinderArmReanchorPending = false;
+static bool wasArmed = false;
 static bool rangefinderDataAvailable = false;
 static timeUs_t rangefinderTimestampUs = 0;
 static timeDelta_t rangefinderHoldDurationUs = 0;
@@ -553,6 +555,8 @@ void positionEstimatorInit(void)
 #ifdef USE_RANGEFINDER
     rangefinderAltOffsetCm = 0.0f;
     rangefinderOffsetSet = false;
+    rangefinderArmReanchorPending = false;
+    wasArmed = ARMING_FLAG(ARMED);
     rangefinderDataAvailable = false;
     rangefinderTimestampUs = 0;
     rangefinderHoldDurationUs = 0;
@@ -963,7 +967,7 @@ static float baroGroundEffectRScale(timeUs_t nowUs)
 static void feedBaroMeasurements(timeUs_t nowUs)
 {
 #ifdef USE_BARO
-    if (positionConfig()->altitude_reference == ALTITUDE_REFERENCE_POWER_ON) {
+    if (positionConfig()->altitude_reference != ALTITUDE_REFERENCE_EACH_ARM) {
         if (!baroIsCalibrated()) {
             baroCalibrationPending = true;
             baroCalibrationAwaitingSample = false;
@@ -993,7 +997,7 @@ static void feedBaroMeasurements(timeUs_t nowUs)
         return;
     }
 
-    if (positionConfig()->altitude_reference == ALTITUDE_REFERENCE_POWER_ON && !baroIsCalibrated()) {
+    if (positionConfig()->altitude_reference != ALTITUDE_REFERENCE_EACH_ARM && !baroIsCalibrated()) {
         return;
     }
 
@@ -1003,12 +1007,12 @@ static void feedBaroMeasurements(timeUs_t nowUs)
         }
 
         if (!baroOffsetSet) {
-            // Capture the POWER_ON baseline from the first post-calibration sample.
+            // Capture the persistent-reference baseline from the first calibrated sample.
             baroAltOffsetCm = baroAltCm;
             baroOffsetSet = true;
         } else {
             // Calibration changes the barometer's altitude frame. Align its first new
-            // sample to the current estimate so POWER_ON altitude remains continuous.
+            // sample to the current estimate so the altitude reference remains continuous.
             const float currentAltitudeCm = kalmanGetPosition(&kfUp);
             baroAltOffsetCm = baroAltCm - currentAltitudeCm;
             baroStepGate.lastAcceptedCm = currentAltitudeCm;
@@ -1112,7 +1116,16 @@ static void feedRangefinderMeasurements(timeUs_t nowUs)
         return;
     }
 
-    if (!rangefinderOffsetSet) {
+    if (rangefinderArmReanchorPending) {
+        // The rangefinder sees the ground below the craft, which may differ after a
+        // re-arm. Keep the estimator frame continuous and anchor this ground to it.
+        rangefinderAltOffsetCm = altCm - kalmanGetPosition(&kfUp);
+        rangefinderStepGate.lastAcceptedCm = kalmanGetPosition(&kfUp);
+        rangefinderStepGate.hasReference = true;
+        rangefinderStepGate.consecutiveRejects = 0;
+        rangefinderOffsetSet = true;
+        rangefinderArmReanchorPending = false;
+    } else if (!rangefinderOffsetSet) {
         // The rangefinder measures distance to the ground, not height above the
         // estimator origin, so the offset stands for the ground height beneath us.
         //
@@ -1345,6 +1358,14 @@ static void crossCalibrateOffsets(sensorCalEntry_t *sources, int count, float kf
 
 void positionEstimatorUpdate(void)
 {
+#ifdef USE_RANGEFINDER
+    const bool isArmed = ARMING_FLAG(ARMED);
+    if (isArmed && !wasArmed) {
+        rangefinderArmReanchorPending = true;
+    }
+    wasArmed = isArmed;
+#endif
+
     const timeUs_t nowUs = micros();
     const float dt = HZ_TO_INTERVAL(TASK_POSITION_RATE_HZ);
 
@@ -1552,6 +1573,7 @@ void positionEstimatorResetZ(void)
 #ifdef USE_RANGEFINDER
     rangefinderAltOffsetCm = 0.0f;
     rangefinderOffsetSet = false;
+    rangefinderArmReanchorPending = false;
     rangefinderStepGate = (zStepGate_t){ 0 };
 #endif
 #if defined(USE_BARO) && defined(USE_RANGEFINDER)

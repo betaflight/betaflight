@@ -764,6 +764,8 @@ extern "C" {
     uint8_t armingFlags;
 
     pidProfile_t *currentPidProfile;
+    static float testPositionEstimatorAltitudeCm = 0.0f;
+    static unsigned testPositionEstimatorResetCount = 0;
 
     uint16_t enableFlightMode(flightModeFlags_e mask) {
         return flightModeFlags |= (mask);
@@ -801,12 +803,90 @@ extern "C" {
 
     void positionEstimatorInit(void) { }
     void positionEstimatorUpdate(void) { }
-    void positionEstimatorResetZ(void) { }
+    void positionEstimatorResetZ(void) { testPositionEstimatorResetCount++; testPositionEstimatorAltitudeCm = 0.0f; }
     bool positionEstimatorIsValidZ(void) { return false; }
-    float positionEstimatorGetAltitudeCm(void) { return 0.0f; }
+    float positionEstimatorGetAltitudeCm(void) { return testPositionEstimatorAltitudeCm; }
     float positionEstimatorGetVerticalVelocity(void) { return 0.0f; }
     float positionEstimatorGetVerticalAcceleration(void) { return 0.0f; }
     float positionEstimatorGetTrustZ(void) { return 0.0f; }
     static positionEstimate3d_t stubEstimate = {};
     const positionEstimate3d_t *positionEstimatorGetEstimate(void) { return &stubEstimate; }
+}
+
+TEST(PositionAltitudeReferenceTest, ControlAltitudeIsRelativeToEachArm)
+{
+    armingFlags = 0;
+    testPositionEstimatorAltitudeCm = 0.0f;
+    testPositionEstimatorResetCount = 0;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_POWER_ON;
+    positionInit();
+
+    testPositionEstimatorAltitudeCm = 500.0f;
+    armingFlags = ARMED;
+    positionUpdate();
+    EXPECT_NEAR(getAltitudeCmControl(), 0.0f, 1.0f);
+    EXPECT_EQ(getEstimatedAltitudeCm(), 500);
+
+    testPositionEstimatorAltitudeCm = 650.0f;
+    positionUpdate();
+    EXPECT_NEAR(getAltitudeCmControl(), 150.0f, 1.0f);
+
+    armingFlags = 0;
+    positionUpdate();
+    testPositionEstimatorAltitudeCm = 900.0f;
+    armingFlags = ARMED;
+    positionUpdate();
+
+    EXPECT_NEAR(getAltitudeCmControl(), 0.0f, 1.0f);
+    EXPECT_EQ(getEstimatedAltitudeCm(), 900);
+    EXPECT_EQ(testPositionEstimatorResetCount, 0u);
+}
+
+TEST(PositionAltitudeReferenceTest, FirstArmModeResetsOnlyOnItsFirstArm)
+{
+    armingFlags = 0;
+    testPositionEstimatorAltitudeCm = 0.0f;
+    testPositionEstimatorResetCount = 0;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_FIRST_ARM;
+    positionInit();
+
+    testPositionEstimatorAltitudeCm = 500.0f;
+    armingFlags = ARMED;
+    positionUpdate();
+    EXPECT_EQ(testPositionEstimatorResetCount, 1u);
+    EXPECT_NEAR(getAltitudeCmControl(), 0.0f, 1.0f);
+
+    testPositionEstimatorAltitudeCm = 250.0f;
+    positionUpdate();
+    armingFlags = 0;
+    positionUpdate();
+    testPositionEstimatorAltitudeCm = 300.0f;
+    armingFlags = ARMED;
+    positionUpdate();
+
+    EXPECT_EQ(testPositionEstimatorResetCount, 1u);
+    EXPECT_NEAR(getAltitudeCmControl(), 0.0f, 1.0f);
+    EXPECT_EQ(getEstimatedAltitudeCm(), 300);
+}
+
+TEST(PositionAltitudeReferenceTest, EachArmModeKeepsResettingOnArmAndDisarm)
+{
+    armingFlags = 0;
+    testPositionEstimatorAltitudeCm = 0.0f;
+    testPositionEstimatorResetCount = 0;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_EACH_ARM;
+    positionInit();
+
+    armingFlags = ARMED;
+    positionUpdate();
+    EXPECT_EQ(testPositionEstimatorResetCount, 1u);
+
+    armingFlags = 0;
+    positionUpdate();
+    EXPECT_EQ(testPositionEstimatorResetCount, 2u);
+
+    armingFlags = ARMED;
+    positionUpdate();
+    EXPECT_EQ(testPositionEstimatorResetCount, 3u);
+    EXPECT_NEAR(getAltitudeCmControl(), 0.0f, 1.0f);
 }

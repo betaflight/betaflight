@@ -208,18 +208,82 @@ TEST_F(PositionEstimatorTest, PowerOnReferenceWaitsForBarometerCalibration)
 
     // Recalibration changes the barometer's frame, but the power-on altitude
     // reference must remain continuous through the new calibration.
+    baroUseFakeMicrosTimestamp = false;
     baroCalibrated = false;
     baroAltCm = 0.0f;
-    stepEstimator(20);
-    baroCalibrated = true;
+    baroSampleTimeUs = fakeMicros + 10000;
     stepEstimator(1);
+    baroCalibrated = true;
+    stepEstimator(5);
     EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 100.0f, 10.0f);
-    stepEstimator(10);
+    baroSampleTimeUs = fakeMicros + 10000;
+    stepEstimator(1);
     EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 100.0f, 15.0f);
 
+    baroUseFakeMicrosTimestamp = true;
     baroAltCm = 100.0f;
     stepEstimator(400);
     EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 200.0f, 20.0f);
+}
+
+TEST_F(PositionEstimatorTest, FirstArmReferenceKeepsBarometerRecalibrationContinuous)
+{
+    enabledSensors = SENSOR_BARO;
+    stateFlags = 0;
+    positionConfigMutable()->altitude_source = ALTITUDE_SOURCE_BARO_ONLY;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_FIRST_ARM;
+    baroAltCm = 100.0f;
+    baroCalibrated = true;
+    positionEstimatorInit();
+
+    stepEstimator(100);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 0.0f, 10.0f);
+
+    baroAltCm = 200.0f;
+    stepEstimator(400);
+    ASSERT_NEAR(positionEstimatorGetAltitudeCm(), 100.0f, 20.0f);
+
+    baroUseFakeMicrosTimestamp = false;
+    baroCalibrated = false;
+    baroAltCm = 0.0f;
+    baroSampleTimeUs = fakeMicros + 10000;
+    stepEstimator(1);
+
+    baroCalibrated = true;
+    stepEstimator(5);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 100.0f, 20.0f);
+
+    baroSampleTimeUs = fakeMicros + 10000;
+    stepEstimator(1);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 100.0f, 20.0f);
+
+    baroUseFakeMicrosTimestamp = true;
+    baroAltCm = 100.0f;
+    stepEstimator(400);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 200.0f, 25.0f);
+}
+
+TEST_F(PositionEstimatorTest, RangefinderReanchorsToEstimateOnRearm)
+{
+    armingFlags = 0;
+    enabledSensors = SENSOR_BARO | SENSOR_RANGEFINDER;
+    positionConfigMutable()->altitude_source = ALTITUDE_SOURCE_BARO_ONLY;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_POWER_ON;
+    baroAltCm = 100.0f;
+    rfAltCm = 100.0f;
+    baroCalibrated = true;
+    rfHealthy = true;
+    positionEstimatorInit();
+
+    stepEstimator(100);
+    baroAltCm = 400.0f;
+    stepEstimator(500);
+    ASSERT_NEAR(positionEstimatorGetAltitudeCm(), 300.0f, 30.0f);
+
+    positionConfigMutable()->altitude_source = ALTITUDE_SOURCE_RANGEFINDER_ONLY;
+    armingFlags = ARMED;
+    stepEstimator(40);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 300.0f, 30.0f);
 }
 
 TEST_F(PositionEstimatorTest, GPSMeasurementsAreHeldAtAltitudeTaskRate)

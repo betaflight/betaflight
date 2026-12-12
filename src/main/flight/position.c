@@ -58,6 +58,7 @@ static float filteredAltitudeCm = 0.0f;
 static float filteredAltitudeDerivative = 0.0f;
 
 static float controlAltitudeCm = 0.0f;
+static float controlAltitudeOffsetCm = 0.0f;
 static float controlAltitudeDerivative = 0.0f;
 static float controlAltitudeAcceleration = 0.0f;
 #if defined(USE_BARO) || defined(USE_GPS) || defined(USE_RANGEFINDER) || defined(USE_OPTICALFLOW)
@@ -68,7 +69,7 @@ static bool firstArmCompleted = false;
 static int16_t estimatedVario = 0;
 #endif
 
-static void positionResetAltitudeState(float initialAltitudeCm)
+static void positionResetAltitudeState(float initialAltitudeCm, float initialControlAltitudeCm)
 {
     const float sampleTimeS = HZ_TO_INTERVAL(TASK_POSITION_RATE_HZ);
 
@@ -85,14 +86,15 @@ static void positionResetAltitudeState(float initialAltitudeCm)
     filteredAltitudeCm = initialAltitudeCm;
     displayAltitudeCm = initialAltitudeCm;
     filteredAltitudeDerivative = 0.0f;
-    controlAltitudeCm = initialAltitudeCm;
+    controlAltitudeCm = initialControlAltitudeCm;
     controlAltitudeDerivative = 0.0f;
     controlAltitudeAcceleration = 0.0f;
 }
 
 void positionInit(void)
 {
-    positionResetAltitudeState(0.0f);
+    controlAltitudeOffsetCm = 0.0f;
+    positionResetAltitudeState(0.0f, 0.0f);
 #if defined(USE_BARO) || defined(USE_GPS) || defined(USE_RANGEFINDER) || defined(USE_OPTICALFLOW)
     wasArmed = ARMING_FLAG(ARMED);
     firstArmCompleted = wasArmed;
@@ -127,12 +129,12 @@ static void updateAltitudeFromEstimate(void)
     const float kfVelZCm = positionEstimatorGetVerticalVelocity();
     const float kfAccelZCm = positionEstimatorGetVerticalAcceleration();
 
-    // Keep altitude estimate updating while disarmed so sensors/debug views show live data.
-    // Arming-specific references are handled in estimator sensor offsets/reset logic.
+    // Keep the displayed estimate in the estimator's persistent frame. Control consumers
+    // use a separate per-arm frame so landing and rescue thresholds stay relative to takeoff.
     filteredAltitudeCm = pt2FilterApply(&altitudeLpf, kfAltCm);
     displayAltitudeCm = filteredAltitudeCm;
 
-    controlAltitudeCm = kfAltCm;
+    controlAltitudeCm = kfAltCm - controlAltitudeOffsetCm;
     controlAltitudeDerivative = kfVelZCm;
     controlAltitudeAcceleration = kfAccelZCm;
 
@@ -173,11 +175,16 @@ void positionUpdate(void)
             (altitudeReference == ALTITUDE_REFERENCE_FIRST_ARM && isArmed && !firstArmCompleted);
         if (resetEstimator) {
             positionEstimatorResetZ();
+            controlAltitudeOffsetCm = 0.0f;
+        } else if (isArmed) {
+            controlAltitudeOffsetCm = positionEstimatorGetAltitudeCm();
         }
         if (isArmed) {
             firstArmCompleted = true;
         }
-        positionResetAltitudeState(resetEstimator ? 0.0f : positionEstimatorGetAltitudeCm());
+        const float estimatorAltitudeCm = positionEstimatorGetAltitudeCm();
+        positionResetAltitudeState(estimatorAltitudeCm,
+                                   estimatorAltitudeCm - controlAltitudeOffsetCm);
         wasArmed = isArmed;
     }
 

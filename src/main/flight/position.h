@@ -32,10 +32,11 @@ typedef enum {
     ALTITUDE_SOURCE_RANGEFINDER_ONLY
 } altitudeSource_e;
 
+// The altitude datum is independent of the GPS home-point reset policy.
 typedef enum {
     ALTITUDE_REFERENCE_EACH_ARM = 0,
-    ALTITUDE_REFERENCE_FIRST_ARM,
-    ALTITUDE_REFERENCE_POWER_ON
+    ALTITUDE_REFERENCE_FIRST_ARM, // Keep the displayed altitude datum from the first arm after boot.
+    ALTITUDE_REFERENCE_POWER_ON // Keep the displayed altitude datum from sensor startup.
 } altitudeReference_e;
 
 typedef struct positionConfig_s {
