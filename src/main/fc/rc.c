@@ -640,7 +640,7 @@ float getStickDeflectionWithCurves(int axis)
     return unlimitedSetpoint[axis] / MAX(getMaxRcRate(axis), 1.0f);
 }
 
-static float computeUnlimitedSetpoint(int axis, float angleRate)
+STATIC_UNIT_TESTED float computeUnlimitedSetpoint(int axis, float angleRate)
 {
     // PSAS mixes the pilot yaw stick, also while the autopilot sets the yaw rate.
     // rcDeflection is zeroed under autopilot, so use rcCommand directly for yaw.
@@ -649,6 +649,16 @@ static float computeUnlimitedSetpoint(int axis, float angleRate)
         return applyRates(axis, rcCommandf, fabsf(rcCommandf));
     }
     return angleRate;
+}
+
+STATIC_UNIT_TESTED __attribute__((unused)) void setYawFromAutopilotForTest(bool value)
+{
+    yawFromAutopilot = value;
+}
+
+STATIC_UNIT_TESTED __attribute__((unused)) void setApplyRatesForTest(float (*fn)(const int axis, float rcCommandf, float rcCommandfAbs))
+{
+    applyRates = fn;
 }
 
 static void refreshUnlimitedSetpoint(void)
