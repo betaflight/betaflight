@@ -1116,7 +1116,7 @@ static void feedRangefinderMeasurements(timeUs_t nowUs)
         return;
     }
 
-    if (rangefinderArmReanchorPending) {
+    if (rangefinderArmReanchorPending && rangefinderOffsetSet) {
         // The rangefinder sees the ground below the craft, which may differ after a
         // re-arm. Keep the estimator frame continuous and anchor this ground to it.
         rangefinderAltOffsetCm = altCm - kalmanGetPosition(&kfUp);
@@ -1169,6 +1169,7 @@ static void feedRangefinderMeasurements(timeUs_t nowUs)
             rangefinderAltOffsetCm = altCm - kalmanGetPosition(&kfUp);
         }
         rangefinderOffsetSet = true;
+        rangefinderArmReanchorPending = false;
     }
 
     const float RangeFinderAltitude = altCm - rangefinderAltOffsetCm;

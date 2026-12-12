@@ -405,6 +405,31 @@ TEST_F(PositionEstimatorTest, RangefinderComingIntoRangeInFlightRebasesWithoutVe
     EXPECT_NEAR(positionEstimatorGetVerticalVelocity(), 0.0f, 20.0f);
 }
 
+TEST_F(PositionEstimatorTest, EachArmRebasesToDelayedRangefinderAfterRealArmTransition)
+{
+    armingFlags = 0;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_EACH_ARM;
+    enabledSensors = SENSOR_BARO | SENSOR_RANGEFINDER;
+    stateFlags = 0;
+    rfAltCm = -1.0f;
+    baroAltCm = 100.0f;
+    positionEstimatorInit();
+    stepEstimator(10);
+
+    armingFlags = ARMED;
+    positionEstimatorResetZ();
+    stepEstimator(10);
+
+    baroAltCm = 360.0f;
+    stepEstimator(400);
+    ASSERT_GT(positionEstimatorGetAltitudeCm(), 150.0f);
+
+    rfAltCm = 10.0f;
+    stepEstimator(1);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), 10.0f, 5.0f);
+    EXPECT_NEAR(positionEstimatorGetVerticalVelocity(), 0.0f, 50.0f);
+}
+
 // The rebase must not fire under an altitude-holding mode: alt hold captured its
 // target in the old frame and would chase a 2 m frame shift as a real altitude
 // change. Alt hold is relative, so keeping the offset frame still holds the correct

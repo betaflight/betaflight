@@ -54,6 +54,8 @@ float getAltitudeCm(void);
 float getAltitudeDerivative(void);
 // Raw Kalman Z state for low-latency altitude control (no display PT2).
 float getAltitudeCmControl(void);
+// Convert an altitude in the estimator frame to the per-arm control frame.
+float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm);
 float getAltitudeDerivativeControl(void);
 float getAltitudeAccelerationControl(void);
 // TASK_POSITION: runs the position estimator and everything derived from it.

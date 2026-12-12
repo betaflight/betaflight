@@ -210,6 +210,11 @@ float getAltitudeCmControl(void)
     return controlAltitudeCm; // un-filtered current altitude in cm
 }
 
+float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm)
+{
+    return estimatorAltitudeCm - controlAltitudeOffsetCm;
+}
+
 float getAltitudeDerivativeControl(void)
 {
     return controlAltitudeDerivative;

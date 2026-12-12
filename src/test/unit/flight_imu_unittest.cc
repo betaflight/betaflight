@@ -826,6 +826,8 @@ TEST(PositionAltitudeReferenceTest, ControlAltitudeIsRelativeToEachArm)
     positionUpdate();
     EXPECT_NEAR(getAltitudeCmControl(), 0.0f, 1.0f);
     EXPECT_EQ(getEstimatedAltitudeCm(), 500);
+    EXPECT_NEAR(getAltitudeCmControlFromEstimator(500.0f), 0.0f, 1.0f);
+    EXPECT_NEAR(getAltitudeCmControlFromEstimator(650.0f), 150.0f, 1.0f);
 
     testPositionEstimatorAltitudeCm = 650.0f;
     positionUpdate();
