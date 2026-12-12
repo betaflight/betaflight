@@ -817,7 +817,6 @@ static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
         rcModeSetExternalOverride(box, true);
     }
     if (box == BOXALTHOLD || box == BOXPOSHOLD) {
-        // the hold waits for the throttle to be raised; self-level until then
         rcModeSetExternalOverride(BOXANGLE, true);
     }
     return MAV_RESULT_ACCEPTED;
