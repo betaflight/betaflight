@@ -37,9 +37,11 @@
 #define USE_BLACKBOX
 #define USE_MAG
 #define USE_BARO
+#ifndef UNIT_TEST_WITHOUT_GPS
 #define USE_GPS
 #define USE_GPS_NMEA
 #define USE_GPS_UBLOX
+#endif // UNIT_TEST_WITHOUT_GPS
 #define USE_DASHBOARD
 #define USE_SERIALRX
 #define USE_RX_MSP

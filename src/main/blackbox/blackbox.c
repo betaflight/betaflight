@@ -44,6 +44,7 @@
 
 #include "config/config.h"
 #include "config/feature.h"
+#include "config/config_psas.h"
 
 #include "cli/settings.h"
 
@@ -70,6 +71,7 @@
 #include "flight/rpm_filter.h"
 #include "flight/servos.h"
 #include "flight/imu.h"
+#include "flight/psas.h"
 
 #include "io/beeper.h"
 #include "io/gps.h"
@@ -308,6 +310,26 @@ static const blackboxDeltaFieldDefinition_t blackboxMainFields[] = {
     {"eRPM",  6, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(MOTOR_7_HAS_RPM)},
     {"eRPM",  7, UNSIGNED, .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB), .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(MOTOR_8_HAS_RPM)},
 #endif /* USE_DSHOT_TELEMETRY */
+
+#if ENABLE_PSAS
+    // Airplane SAS control * 10
+    {"PSAS_pitch", 0, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_PITCH_PILOT)},
+    {"PSAS_pitch", 1, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_PITCH_DAMPING)},
+    {"PSAS_pitch", 2, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_PITCH_STABILITY)},
+    {"PSAS_pitch", 3, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_PITCH_I)},
+    {"PSAS_pitch", 4, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_PITCH_P)},
+    {"PSAS_pitch", 5, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_PITCH_TRIMMING)},
+
+    {"PSAS_roll", 0, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_ROLL_PILOT)},
+    {"PSAS_roll", 1, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_ROLL_DAMPING)},
+    {"PSAS_roll", 2, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_ROLL_TRIMMING)},
+
+    {"PSAS_yaw", 0, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_YAW_PILOT)},
+    {"PSAS_yaw", 1, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_YAW_DAMPING)},
+    {"PSAS_yaw", 2, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_YAW_STABILITY)},
+    {"PSAS_yaw", 3, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_YAW_ROLL_CROSS_LINK)},
+    {"PSAS_yaw", 4, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(PREVIOUS),      .Pencode = ENCODING(SIGNED_VB), CONDITION(NONZERO_PSAS_YAW_TRIMMING)},
+#endif /* ENABLE_PSAS */
 };
 
 #ifdef USE_GPS
@@ -364,6 +386,26 @@ typedef enum {
     BLACKBOX_STATE_ERASED
 } blackboxState_e;
 
+#if ENABLE_PSAS
+typedef struct blackboxPsasState_s {
+    int32_t pitch_pilot;
+    int32_t pitch_damping;
+    int32_t pitch_stability;
+    int32_t pitch_I;
+    int32_t pitch_P;
+    int32_t pitch_trimming;
+    int32_t roll_pilot;
+    int32_t roll_damping;
+    int32_t roll_trimming;
+    int32_t yaw_pilot;
+    int32_t yaw_damping;
+    int32_t yaw_stability;
+    int32_t yaw_roll_cross_link;
+    int32_t yaw_trimming;
+} blackboxPsasState_t;
+static psasProfile_t psasProfileSnapshot;
+#endif
+
 typedef struct blackboxMainState_s {
     uint32_t time;
 
@@ -401,9 +443,13 @@ typedef struct blackboxMainState_s {
     int32_t surfaceRaw;
 #endif
     uint16_t rssi;
+
 #ifdef USE_PITOT
     int32_t airspeed;
     int32_t diffPressure;
+#endif
+#if ENABLE_PSAS
+    blackboxPsasState_t planeSAS;
 #endif
 } blackboxMainState_t;
 
@@ -606,6 +652,53 @@ STATIC_UNIT_TESTED bool testBlackboxConditionUncached(flightLogFieldCondition_e 
 
     case CONDITION(DEBUG_LOG):
         return (debugMode != DEBUG_NONE) && isFieldEnabled(FIELD_SELECT(DEBUG_LOG));
+
+#if ENABLE_PSAS
+    // PSAS Pitch control data
+    case CONDITION(NONZERO_PSAS_PITCH_PILOT):
+        return (psasProfileSnapshot.psas_stick_gain[FD_PITCH] != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_PITCH_DAMPING):
+        return (psasProfileSnapshot.psas_damping_gain[FD_PITCH] != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_PITCH_STABILITY):
+        return (psasProfileSnapshot.psas_pitch_stability_gain != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_PITCH_I):
+        return (psasProfileSnapshot.psas_pitch_accel_i_gain != 0 || psasProfileSnapshot.psas_aoa_limiter_gain != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_PITCH_P):
+        return (psasProfileSnapshot.psas_pitch_accel_p_gain != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_PITCH_TRIMMING):
+        return ((psasProfileSnapshot.psas_trim_enabled_mask & (1 << FD_PITCH)) != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    // PSAS Roll control data
+    case CONDITION(NONZERO_PSAS_ROLL_PILOT):
+        return (psasProfileSnapshot.psas_stick_gain[FD_ROLL] != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_ROLL_DAMPING):
+        return (psasProfileSnapshot.psas_damping_gain[FD_ROLL] != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_ROLL_TRIMMING):
+        return ((psasProfileSnapshot.psas_trim_enabled_mask & (1 << FD_ROLL)) != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    // PSAS YAW control data
+    case CONDITION(NONZERO_PSAS_YAW_PILOT):
+        return psasProfileSnapshot.psas_stick_gain[FD_YAW] != 0 && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_YAW_DAMPING):
+        return (psasProfileSnapshot.psas_damping_gain[FD_YAW] != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_YAW_STABILITY):
+        return (psasProfileSnapshot.psas_yaw_stability_gain != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_YAW_ROLL_CROSS_LINK):
+        return (psasProfileSnapshot.psas_roll_to_yaw_link != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+
+    case CONDITION(NONZERO_PSAS_YAW_TRIMMING):
+        return ((psasProfileSnapshot.psas_trim_enabled_mask & (1 << FD_YAW)) != 0) && isFieldEnabled(FIELD_SELECT(PSAS));
+#endif
 
     case CONDITION(NEVER):
         return false;
@@ -821,6 +914,64 @@ static void writeIntraframe(void)
     }
 #endif
 
+#if ENABLE_PSAS
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_PILOT))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.pitch_pilot);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_DAMPING))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.pitch_damping);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_STABILITY))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.pitch_stability);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_I))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.pitch_I);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_P))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.pitch_P);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_TRIMMING))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.pitch_trimming);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_ROLL_PILOT))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.roll_pilot);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_ROLL_DAMPING))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.roll_damping);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_ROLL_TRIMMING))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.roll_trimming);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_PILOT))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.yaw_pilot);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_DAMPING))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.yaw_damping);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_STABILITY))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.yaw_stability);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_ROLL_CROSS_LINK))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.yaw_roll_cross_link);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_TRIMMING))) {
+        blackboxWriteSignedVB(blackboxCurrent->planeSAS.yaw_trimming);
+    }
+#endif
+
     //Rotate our history buffers:
 
     //The current state becomes the new "before" state
@@ -1008,6 +1159,79 @@ static void writeInterframe(void)
     }
 #endif
 
+#if ENABLE_PSAS
+    int32_t delta;
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_PILOT))) {
+        delta = blackboxCurrent->planeSAS.pitch_pilot - blackboxLast->planeSAS.pitch_pilot;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_DAMPING))) {
+        delta = blackboxCurrent->planeSAS.pitch_damping - blackboxLast->planeSAS.pitch_damping;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_STABILITY))) {
+        delta = blackboxCurrent->planeSAS.pitch_stability - blackboxLast->planeSAS.pitch_stability;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_I))) {
+        delta = blackboxCurrent->planeSAS.pitch_I - blackboxLast->planeSAS.pitch_I;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_P))) {
+        delta = blackboxCurrent->planeSAS.pitch_P - blackboxLast->planeSAS.pitch_P;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_PITCH_TRIMMING))) {
+        delta = blackboxCurrent->planeSAS.pitch_trimming - blackboxLast->planeSAS.pitch_trimming;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_ROLL_PILOT))) {
+        delta = blackboxCurrent->planeSAS.roll_pilot - blackboxLast->planeSAS.roll_pilot;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_ROLL_DAMPING))) {
+        delta = blackboxCurrent->planeSAS.roll_damping - blackboxLast->planeSAS.roll_damping;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_ROLL_TRIMMING))) {
+        delta = blackboxCurrent->planeSAS.roll_trimming - blackboxLast->planeSAS.roll_trimming;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_PILOT))) {
+        delta = blackboxCurrent->planeSAS.yaw_pilot - blackboxLast->planeSAS.yaw_pilot;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_DAMPING))) {
+        delta = blackboxCurrent->planeSAS.yaw_damping - blackboxLast->planeSAS.yaw_damping;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_STABILITY))) {
+        delta = blackboxCurrent->planeSAS.yaw_stability - blackboxLast->planeSAS.yaw_stability;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_ROLL_CROSS_LINK))) {
+        delta = blackboxCurrent->planeSAS.yaw_roll_cross_link - blackboxLast->planeSAS.yaw_roll_cross_link;
+        blackboxWriteSignedVB(delta);
+    }
+
+    if (testBlackboxCondition(CONDITION(NONZERO_PSAS_YAW_TRIMMING))) {
+        delta = blackboxCurrent->planeSAS.yaw_trimming - blackboxLast->planeSAS.yaw_trimming;
+        blackboxWriteSignedVB(delta);
+    }
+#endif
+
     //Rotate our history buffers
     blackboxHistory[2] = blackboxHistory[1];
     blackboxHistory[1] = blackboxHistory[0];
@@ -1132,6 +1356,10 @@ static void blackboxStart(void)
     blackboxHistory[2] = &blackboxHistoryRing[2];
 
     vbatReference = getBatteryVoltageLatest();
+
+#if ENABLE_PSAS
+    psasProfileSnapshot = *currentPsasProfile;
+#endif
 
     //No need to clear the content of blackboxHistoryRing since our first frame will be an intra which overwrites it
 
@@ -1364,6 +1592,25 @@ static void loadMainState(timeUs_t currentTimeUs)
     for (unsigned i = 0; i < ARRAYLEN(blackboxCurrent->servo); i++) {
         blackboxCurrent->servo[i] = servo[i];
     }
+#endif
+
+#if ENABLE_PSAS
+    blackboxCurrent->planeSAS.pitch_pilot = lrintf(psasData.pitch.pilot * 10.0f);
+    blackboxCurrent->planeSAS.pitch_damping = lrintf(psasData.pitch.damping * 10.0f);
+    blackboxCurrent->planeSAS.pitch_stability = lrintf(psasData.pitch.stability * 10.0f);
+    blackboxCurrent->planeSAS.pitch_I = lrintf(psasData.pitch.I * 10.0f);
+    blackboxCurrent->planeSAS.pitch_P = lrintf(psasData.pitch.accelP * 10.0f);
+    blackboxCurrent->planeSAS.pitch_trimming = lrintf(psasData.pitch.trimming * 10.0f);
+
+    blackboxCurrent->planeSAS.roll_pilot = lrintf(psasData.roll.pilot * 10.0f);
+    blackboxCurrent->planeSAS.roll_damping = lrintf(psasData.roll.damping * 10.0f);
+    blackboxCurrent->planeSAS.roll_trimming = lrintf(psasData.roll.trimming * 10.0f);
+
+    blackboxCurrent->planeSAS.yaw_pilot = lrintf(psasData.yaw.pilot * 10.0f);
+    blackboxCurrent->planeSAS.yaw_damping = lrintf(psasData.yaw.damping * 10.0f);
+    blackboxCurrent->planeSAS.yaw_stability = lrintf(psasData.yaw.stability * 10.0f);
+    blackboxCurrent->planeSAS.yaw_roll_cross_link = lrintf(psasData.yaw.rollToYawCrossLink * 10.0f);
+    blackboxCurrent->planeSAS.yaw_trimming = lrintf(psasData.yaw.trimming * 10.0f);
 #endif
 }
 
@@ -1955,6 +2202,55 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_YAW_TYPE, "%d", currentPidProfile->yaw_type);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_ANGLE_PITCH_OFFSET, "%d", currentPidProfile->angle_pitch_offset);
 #endif // USE_WING
+
+#if ENABLE_PSAS
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_STICK_GAIN, "%d", psasProfileSnapshot.psas_stick_gain[FD_PITCH]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_DAMPING_GAIN, "%d", psasProfileSnapshot.psas_damping_gain[FD_PITCH]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_DAMPING_FILTER_FREQ, "%d", psasProfileSnapshot.psas_pitch_damping_filter_freq);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ACCEL_Z_FILTER_FREQ, "%d", psasProfileSnapshot.psas_accel_z_filter_freq);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_STABILITY_GAIN, "%d", psasProfileSnapshot.psas_pitch_stability_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_P_GAIN, "%d", psasProfileSnapshot.psas_pitch_accel_p_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_I_GAIN, "%d", psasProfileSnapshot.psas_pitch_accel_i_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_MAX, "%d", psasProfileSnapshot.psas_pitch_accel_max);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_MIN, "%d", psasProfileSnapshot.psas_pitch_accel_min);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_STICK_GAIN, "%d", psasProfileSnapshot.psas_stick_gain[FD_ROLL]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_DAMPING_GAIN, "%d", psasProfileSnapshot.psas_damping_gain[FD_ROLL]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_STICK_GAIN, "%d", psasProfileSnapshot.psas_stick_gain[FD_YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_DAMPING_GAIN, "%d", psasProfileSnapshot.psas_damping_gain[FD_YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_DAMPING_FILTER_FREQ, "%d", psasProfileSnapshot.psas_yaw_damping_filter_freq);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ACCEL_Y_FILTER_FREQ, "%d", psasProfileSnapshot.psas_accel_y_filter_freq);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_STABILITY_GAIN, "%d", psasProfileSnapshot.psas_yaw_stability_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_WING_LOAD, "%d", psasProfileSnapshot.psas_wing_load);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AIR_DENSITY, "%d", psasProfileSnapshot.psas_air_density);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_LIFT_C_LIMIT, "%d", psasProfileSnapshot.psas_lift_c_limit);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AOA_LIMITER_GAIN, "%d", psasProfileSnapshot.psas_aoa_limiter_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_LIFT_COEF_FILTER_FREQ, "%d", psasProfileSnapshot.psas_lift_coef_filter_freq);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AOA_LIMITER_FORECAST_TIME, "%d", psasProfileSnapshot.psas_aoa_limiter_forecast_time);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AOA_LIMITER_TAU_RETURN, "%d", psasProfileSnapshot.psas_aoa_limiter_tau_return);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SERVO_TIME, "%d", psasProfileSnapshot.psas_servo_time);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_YAW_CLIFT_START, "%d", psasProfileSnapshot.psas_roll_yaw_clift_start);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_YAW_CLIFT_STOP, "%d", psasProfileSnapshot.psas_roll_yaw_clift_stop);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_TO_YAW_LINK, "%d", psasProfileSnapshot.psas_roll_to_yaw_link);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_CURVE_ENABLED_MASK, "%d", psasProfileSnapshot.psas_speed_curve_enabled_mask);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_CURVE_MODE, "%d", psasProfileSnapshot.psas_speed_curve_mode);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_OPTIMUM_VREF, "%d", psasProfileSnapshot.psas_speed_optimum_vref);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_MAIN_CURVE_POWER, "%d", psasProfileSnapshot.psas_speed_main_curve_power);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_ROLL_STICK_CURVE_POWER, "%d", psasProfileSnapshot.psas_speed_roll_stick_curve_power);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_MAIN_CURVE_MIN, "%d", psasProfileSnapshot.psas_speed_main_curve_min);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_MAIN_CURVE_MAX, "%d", psasProfileSnapshot.psas_speed_main_curve_max);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_STICK_CURVE_MIN, "%d", psasProfileSnapshot.psas_speed_stick_curve_min);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_STICK_CURVE_MAX, "%d", psasProfileSnapshot.psas_speed_stick_curve_max);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_ENABLED_MASK, "%d", psasProfileSnapshot.psas_trim_enabled_mask);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_DEADBAND, "%d", psasProfileSnapshot.psas_trim_deadband);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_LOWPASS_TIME, "%d", psasProfileSnapshot.psas_trim_lowpass_time);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_RATE, "%d", psasProfileSnapshot.psas_trim_rate);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_LIMIT, "%d", psasProfileSnapshot.psas_trim_limit);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_TAU_RESET, "%d", psasProfileSnapshot.psas_trim_tau_reset);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_TAU_RESET, "%d", psasProfileSnapshot.psas_trim_tau_reset);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_ROLL]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_PITCH]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_YAW]);
+#endif // ENABLE_PSAS
 
         default:
             return true;

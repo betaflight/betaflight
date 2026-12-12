@@ -632,6 +632,48 @@ bool shouldUpdateSmoothing(void)
     return false;
 }
 
+#if ENABLE_PSAS
+static float unlimitedSetpoint[XYZ_AXIS_COUNT];
+
+float getStickDeflectionWithCurves(int axis)
+{
+    return unlimitedSetpoint[axis] / MAX(getMaxRcRate(axis), 1.0f);
+}
+
+STATIC_UNIT_TESTED float computeUnlimitedSetpoint(int axis, float angleRate)
+{
+    // PSAS mixes the pilot yaw stick, also while the autopilot sets the yaw rate.
+    // rcDeflection is zeroed under autopilot, so use rcCommand directly for yaw.
+    if (axis == FD_YAW && yawFromAutopilot) {
+        const float rcCommandf = rcCommand[axis];
+        return applyRates(axis, rcCommandf, fabsf(rcCommandf));
+    }
+    return angleRate;
+}
+
+STATIC_UNIT_TESTED __attribute__((unused)) void setYawFromAutopilotForTest(bool value)
+{
+    yawFromAutopilot = value;
+}
+
+STATIC_UNIT_TESTED __attribute__((unused)) void setApplyRatesForTest(float (*fn)(const int axis, float rcCommandf, float rcCommandfAbs))
+{
+    applyRates = fn;
+}
+
+static void refreshUnlimitedSetpoint(void)
+{
+    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
+        // No new RC data: derive angleRate from the current deflection.
+        // For yaw under autopilot rcDeflection is zero, so fall back to
+        // rcCommand via computeUnlimitedSetpoint().
+        const float rcCommandf = rcDeflection[axis];
+        const float angleRate = applyRates(axis, rcCommandf, fabsf(rcCommandf));
+        unlimitedSetpoint[axis] = computeUnlimitedSetpoint(axis, angleRate);
+    }
+}
+#endif
+
 FAST_CODE void processRcCommand(void)
 {
     bool updateSmoothing = false;
@@ -677,6 +719,10 @@ FAST_CODE void processRcCommand(void)
 
                 angleRate = applyRates(axis, rcCommandf, rcCommandfAbs);
             }
+
+#if ENABLE_PSAS
+            unlimitedSetpoint[axis] = computeUnlimitedSetpoint(axis, angleRate);
+#endif
 
             rawSetpoint[axis] = constrainf(angleRate, -1.0f * currentControlRateProfile->rate_limit[axis], 1.0f * currentControlRateProfile->rate_limit[axis]);
             DEBUG_SET(DEBUG_ANGLERATE, axis, angleRate);  //!< [index:0..2] Setpoint Rate ({roll|pitch|yaw}) [unit:dps]
@@ -916,6 +962,10 @@ void initRcProcessing(void)
         }
 #endif // USE_FEEDFORWARD
     }
+
+#if ENABLE_PSAS
+    refreshUnlimitedSetpoint();
+#endif
 
 #ifdef USE_YAW_SPIN_RECOVERY
     const int maxYawRate = (int)maxRcRate[FD_YAW];

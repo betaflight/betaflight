@@ -1,0 +1,171 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "platform.h"
+
+#if ENABLE_PSAS
+
+#include <math.h>
+#include <string.h>
+
+#include "common/maths.h"
+
+#include "fc/rc.h"
+
+#include "flight/psas_trimming.h"
+#include "flight/pid.h"
+
+STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
+
+static void estimateActiveTrimAxis(void);
+
+void psasTrimmingInit(const psasProfile_t *psasProfile)
+{
+    psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
+    psasTrimmingData.rate = psasProfile->psas_trim_rate * 0.01f;
+    psasTrimmingData.outputRange = psasProfile->psas_trim_limit;
+    psasTrimmingData.tauReset = psasProfile->psas_trim_tau_reset * 0.001f;
+    psasTrimmingData.enabledMask = psasProfile->psas_trim_enabled_mask;
+
+    if(psasTrimmingData.enabledMask == 0) {
+        psasTrimmingData.state = TRIMMING_OFF;
+    }else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT
+           && !isPsasTrimmingChannelEnabled(psasTrimmingData.activeAxis)) {
+        // The active axis was disabled by a profile change. Re-pick among the
+        // still-enabled axes so the switch position (ADJUSTMENT) keeps working
+        // without requiring the pilot to toggle it.
+        estimateActiveTrimAxis();
+    }
+
+    for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
+        if (isPsasTrimmingChannelEnabled(axis)) {
+            psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
+            if (psasTrimmingData.state == TRIMMING_OFF) {
+                psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
+            } else {
+                // Keep a held trim, but inside the current limit
+                psasTrimmingData.output[axis] = constrainf(psasTrimmingData.output[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
+            }
+        } else {
+            psasTrimmingData.neutralPos[axis] = 0.0f;
+            psasTrimmingData.output[axis] = 0.0f;
+        }
+    }
+    psasTrimmingResetStickFilters();
+}
+
+// Apply trim to bigger stick deflection
+static void estimateActiveTrimAxis(void)
+{
+        float maxStick = -1.0f;
+        for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+            if (!isPsasTrimmingChannelEnabled(axis)) {
+                continue;
+            }
+            const float absStick = fabsf(getRcDeflection(axis) * 100.0f);
+            if (absStick > maxStick) {
+                maxStick = absStick;
+                psasTrimmingData.activeAxis = axis;
+            }
+        }
+}
+
+void setPsasTrimmingState(uint8_t state)
+{
+    if (psasTrimmingData.enabledMask != 0) {
+        psasTrimmingData.state = state;
+        // Active channel estimation after TRIMMING_ADJUSTMENT switch
+        if (psasTrimmingData.state == TRIMMING_ADJUSTMENT) {
+            estimateActiveTrimAxis();
+        }
+    }
+}
+
+static inline float deadBand(float value, float zone)
+{
+    if(fabsf(value) < zone) {
+        return 0.0f;
+    }
+    return value > 0.0f ? value - zone : value + zone;
+}
+
+void psasTrimmingUpdate(void)
+{
+    if (psasTrimmingData.enabledMask == 0) {
+        return;
+    }
+    for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        psasTrimmingData.stickFiltered[axis] = pt1FilterApply(&psasTrimmingData.stickLowpass[axis], getRcDeflection(axis) * 100.0f);
+    }
+
+    if (psasTrimmingData.state == TRIMMING_FIX) {
+        return;
+    } else if (psasTrimmingData.state == TRIMMING_OFF) {
+        for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+            psasTrimmingData.output[axis] += -(psasTrimmingData.output[axis] - psasTrimmingData.neutralPos[axis]) / psasTrimmingData.tauReset * pidRuntime.dT;
+        }
+    } else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT) {
+        const uint8_t activeAxis = psasTrimmingData.activeAxis;
+        const float stickFiltered = psasTrimmingData.stickFiltered[activeAxis];
+        psasTrimmingData.output[activeAxis] += deadBand(stickFiltered, psasTrimmingData.deadband) * psasTrimmingData.rate * pidRuntime.dT;
+        psasTrimmingData.output[activeAxis] = constrainf(psasTrimmingData.output[activeAxis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
+    }
+}
+
+float getPsasTrimmingOutput(uint8_t axis)
+{
+    return psasTrimmingData.output[axis];
+}
+
+bool isPsasTrimmingChannelEnabled(uint8_t axis)
+{
+    return (psasTrimmingData.enabledMask & (1 << axis)) != 0;
+}
+
+uint8_t getPsasTrimmingState(void)
+{
+    return psasTrimmingData.state;
+}
+
+uint8_t getPsasTrimmingActiveChannel(void)
+{
+    return psasTrimmingData.activeAxis;
+}
+
+void psasTrimmingClearOutputIfOff(void)
+{
+    if (psasTrimmingData.state == TRIMMING_OFF) {
+        for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+            psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
+        }
+    }
+}
+
+void psasTrimmingResetStickFilters(void)
+{
+    for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        psasTrimmingData.stickLowpass[axis].state = 0.0f;
+        psasTrimmingData.stickFiltered[axis] = 0.0f;
+    }
+}
+
+#endif // ENABLE_PSAS
