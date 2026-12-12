@@ -108,6 +108,7 @@ bool cliMode = false;
 #include "fc/rc_controls.h"
 #include "fc/runtime_config.h"
 
+#include "flight/dyn_notch_filter.h"
 #include "flight/failsafe.h"
 #include "flight/flight_plan_nav.h"
 #include "flight/imu.h"
@@ -6723,6 +6724,73 @@ static void cliPeripherals(const char *cmdName, char *cmdline)
 #endif // USE_SENSOR_NAMES
 }
 
+#ifdef USE_DYN_NOTCH_CUSTOM
+static void cliPrintHz2(const char *label, float value)
+{
+    const int v = lrintf(value * 100.0f);
+    cliPrintf("%s%d.%02d", label, v / 100, v % 100);
+}
+
+static void cliDynNotchInfo(const char *cmdName, char *cmdline)
+{
+    UNUSED(cmdName);
+    UNUSED(cmdline);
+
+    const dynNotchInfo_t *info = dynNotchGetInfo();
+    const char *configured = info->configuredMode == DYN_NOTCH_MODE_CUSTOM ? "CUSTOM" : "STANDARD";
+
+    if (info->count == 0) {
+        cliPrintLinef("mode %s, dynamic notch OFF (loop %dHz)", configured, info->looprateHz);
+        return;
+    }
+
+    cliPrintLinef("mode %s%s, loop %dHz, %d notches per axis", configured,
+        (info->configuredMode == DYN_NOTCH_MODE_CUSTOM && !info->customActive) ? " (not active)" : "",
+        info->looprateHz, info->count);
+    cliPrintHz2("sdft ", info->sdftSampleRateHz);
+    cliPrintHz2("Hz, resolution ", info->sdftResolutionHz);
+    cliPrintLinef("Hz/bin, sampleCount %d, bins %d-%d, analysed %d-%dHz",
+        info->sampleCount, info->startBin, info->endBin, info->minHz, info->maxHz);
+
+    if (!info->customActive) {
+        cliPrintHz2("peaks detectable ", (info->startBin + 1) * info->sdftResolutionHz);
+        cliPrintHz2("-", (info->endBin - 1) * info->sdftResolutionHz);
+        cliPrintLine("Hz");
+        return;
+    }
+
+    for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+        const dynNotchGroupInfo_t *g = &info->group[i];
+        if (g->count == 0) {
+            cliPrintf("G%d: OFF", i + 1);
+        } else {
+            cliPrintf("G%d: %d/%d notches, ch %d-%d", i + 1, g->count, g->configuredCount, g->firstSlot + 1, g->firstSlot + g->count);
+            cliPrintHz2(", Q ", g->q / 100.0f);
+            cliPrintf(", %d-%dHz, bins %d-%d", g->minHz, g->maxHz, g->firstBin, g->lastBin);
+            cliPrintHz2(", peaks ", g->firstPeakBin * info->sdftResolutionHz);
+            cliPrintHz2("-", g->lastPeakBin * info->sdftResolutionHz);
+            cliPrint("Hz");
+        }
+        if (g->flags & DYN_NOTCH_GROUP_MIN_GE_MAX) {
+            cliPrint(" [min >= max]");
+        }
+        if (g->flags & DYN_NOTCH_GROUP_OVERLAP) {
+            cliPrint(" [band overlaps G1]");
+        }
+        if (g->flags & DYN_NOTCH_GROUP_TOTAL) {
+            cliPrintf(" [total > %d: reduced]", DYN_NOTCH_COUNT_MAX);
+        }
+        if (g->flags & DYN_NOTCH_GROUP_NYQUIST) {
+            cliPrint(" [above Nyquist]");
+        }
+        if (g->flags & DYN_NOTCH_GROUP_NO_BINS) {
+            cliPrint(" [band too narrow: no detectable bin]");
+        }
+        cliPrintLinefeed();
+    }
+}
+#endif
+
 RAM_CODE static void cliTasks(const char *cmdName, char *cmdline)
 {
     UNUSED(cmdName);
@@ -8802,6 +8870,9 @@ const clicmd_t cmdTable[] = {
         "<hex-addr> [count]", cliMemRead),
     CLI_COMMAND_DEF("dxw", "write a 32-bit word to memory",
         "<hex-addr> <hex-value>", cliMemWrite),
+#endif
+#ifdef USE_DYN_NOTCH_CUSTOM
+    CLI_COMMAND_DEF("dyn_notch_info", "show dynamic notch layout (groups, bins, detectable range)", NULL, cliDynNotchInfo),
 #endif
     CLI_COMMAND_DEF("env", "show environment (version + status as NAME=VALUE)", "[prefix]", cliEnv),
 #ifdef USE_ESCSERIAL

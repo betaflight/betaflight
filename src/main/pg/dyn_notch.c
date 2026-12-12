@@ -33,7 +33,16 @@ PG_RESET_TEMPLATE(dynNotchConfig_t, dynNotchConfig,
     .dyn_notch_min_hz = 100,
     .dyn_notch_max_hz = 600,
     .dyn_notch_q = 300,
-    .dyn_notch_count = 3
+    .dyn_notch_count = 3,
+#ifdef USE_DYN_NOTCH_CUSTOM
+    // Group 1 equals the stock defaults above and group 2 is off,
+    // so "set dyn_notch_mode = CUSTOM" alone behaves like STANDARD.
+    .dyn_notch_mode = DYN_NOTCH_MODE_STANDARD,
+    .dyn_notch_group = {
+        { .min_hz = 100, .max_hz = 600, .q = 300, .count = 3 },
+        { .min_hz = 201, .max_hz = 500, .q = 500, .count = 0 },
+    },
+#endif
 );
 
 #endif // USE_DYN_NOTCH_FILTER
