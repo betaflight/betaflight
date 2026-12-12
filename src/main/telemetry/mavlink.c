@@ -1105,6 +1105,9 @@ static uint8_t groundStart(groundStart_e kind, int32_t altCm, uint8_t firstItem,
 static void abortGroundStart(const char *reason)
 {
     cancelPendingStart();
+    if (wasThrottleRaised()) {
+        return;
+    }
     disarm(DISARM_REASON_SERIAL_COMMAND);
     mavlinkSendStatusText(MAV_SEVERITY_CRITICAL, reason);
 }
@@ -1114,7 +1117,7 @@ static void updatePendingStart(timeMs_t nowMs)
     if (pendingStart.kind == GROUND_START_NONE) {
         return;
     }
-    if (!ARMING_FLAG(ARMED) || failsafeIsActive() || getLastDisarmTimeUs() != pendingStart.lastDisarmUs
+    if (!ARMING_FLAG(ARMED) || failsafeIsActive() || wasThrottleRaised() || getLastDisarmTimeUs() != pendingStart.lastDisarmUs
         || flightModeFlags != pendingStart.flightModes) {
         cancelPendingStart();
         return;
@@ -1136,6 +1139,9 @@ static mavlinkCommand_t resolveGroundTakeoffAlt(const mavlinkCommand_t *in)
 {
     mavlinkCommand_t cmd = *in;
     if (ARMING_FLAG(ARMED) || !cmd.relativeAltFrame || cmd.positionResult == MAV_RESULT_DENIED || floatIsNan(cmd.param[6])) {
+        return cmd;
+    }
+    if (STATE(GPS_FIX_HOME) && gpsConfig()->gps_set_home_point_once) {
         return cmd;
     }
     int32_t heightCm;

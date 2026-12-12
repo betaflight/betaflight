@@ -24,8 +24,10 @@
 
 extern "C" {
     #include "pg/autopilot.h"
+    #include "pg/gps.h"
 
     PG_REGISTER(autopilotConfig_t, autopilotConfig, PG_AUTOPILOT, 0);
+    PG_REGISTER(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 0);
 
     static bool navActive;
     static flightPlanNavState_e navState;
@@ -775,6 +777,43 @@ TEST_F(MavlinkGroundStartTest, RelativeTakeoffWithNoHomeClimbsAboveHere)
     tick(100);
     ASSERT_EQ(guidedPlan.size(), 2u);
     EXPECT_EQ(guidedPlan[0].altitude, HERE_ALT_CM + 1000);
+}
+
+TEST_F(MavlinkGroundStartTest, RelativeTakeoffKeepsAHomeThatArmingKeeps)
+{
+    ENABLE_STATE(GPS_FIX_HOME);
+    GPS_home_llh.altCm = HERE_ALT_CM - 2000;
+    gpsConfigMutable()->gps_set_home_point_once = true;
+    sent.clear();
+    commandInt(MAV_CMD_NAV_TAKEOFF, 0, INT32_MAX, INT32_MAX, 30.0f, 0, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    tick(100);
+    ASSERT_EQ(guidedPlan.size(), 2u);
+    EXPECT_EQ(guidedPlan[0].altitude, HERE_ALT_CM + 1000);
+    gpsConfigMutable()->gps_set_home_point_once = false;
+}
+
+TEST_F(MavlinkGroundStartTest, APilotWhoRaisesTheThrottleWhileWaitingKeepsTheCraft)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    throttleRaised = true;
+    tick(6000);
+    EXPECT_EQ(disarmCalls, 0);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+}
+
+TEST_F(MavlinkGroundStartTest, ClosingTheLinkAfterThePilotTookOverDoesNotDisarm)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    throttleRaised = true;
+    freeMAVLinkTelemetryPort();
+    EXPECT_EQ(disarmCalls, 0);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
 }
 
 TEST_F(MavlinkGroundStartTest, AMissionReplacedWhileWaitingIsCheckedAgain)
