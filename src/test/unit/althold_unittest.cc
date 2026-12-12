@@ -84,6 +84,7 @@ extern "C" {
     extern vector3_t testNavTargetVelCmS;
     extern float testNavTargetAltCm;
     extern float testNavRateLimitCmS;
+    extern bool testAutopilotInControl;
 }
 
 #include "unittest_macros.h"
@@ -115,6 +116,7 @@ protected:
         testNavTargetVelCmS = (vector3_t){{0, 0, 0}};
         testNavTargetAltCm = 0.0f;
         testNavRateLimitCmS = 0.0f;
+        testAutopilotInControl = true;
         testFailsafePhase = FAILSAFE_IDLE;
         testNavLanding = false;
         testNavLandingRateCmS = 0.0f;
@@ -131,6 +133,7 @@ protected:
         apCfg->altitudeA = 50;
         apCfg->altitudeF = 0;
         apCfg->landingAltitudeM = 5;
+        apCfg->landingDescentRate = 50;
 
         altHoldConfig_t *ahCfg = altHoldConfigMutable();
         ahCfg->deadband = 10;
@@ -365,22 +368,63 @@ static void runAltHoldSeconds(float seconds)
     }
 }
 
-TEST_F(AltholdControlUnittest, FailsafeLandingDescendsAtTheClimbRate)
+TEST_F(AltholdControlUnittest, NavLegAltitudeIsIgnoredWhileThePositionControllerIsOut)
 {
-    enterAltHoldAt(2000.0f);
+    autopilotConfigMutable()->altitudeF = 30;
+    autopilotInit();
+    enterAltHoldAt(1000.0f);
+    testNavActive = true;
+    testNavCommand.includeAltitude = true;
+    testNavTargetAltCm = 1500.0f;
+    testNavTargetVelCmS = (vector3_t){{0, 0, 200.0f}};
+    testNavRateLimitCmS = 500.0f;
+    debugMode = DEBUG_AUTOPILOT_ALTITUDE;
+
+    testAutopilotInControl = false;
+    runAltHoldSeconds(0.1f);
+    EXPECT_EQ(debug[1], 1000);
+    EXPECT_EQ(debug[7], 0);
+
+    testAutopilotInControl = true;
+    runAltHoldSeconds(0.1f);
+    EXPECT_EQ(debug[1], 1500);
+    EXPECT_EQ(debug[7], 120);
+}
+
+TEST_F(AltholdControlUnittest, FailsafeLandingTouchesDownAtTheLandingRate)
+{
+    enterAltHoldAt(800.0f);
     testFailsafePhase = FAILSAFE_LANDING;
-    runAltHoldSeconds(0.5f);
+    runAltHoldSeconds(1.0f);
     EXPECT_TRUE(autopilotIsLanding());
-    EXPECT_NEAR(1750.0f, autopilotLandingTargetAltitudeCm(), 10.0f);   // climb_rate 50 is 5 m/s
+    EXPECT_NEAR(750.0f, autopilotLandingTargetAltitudeCm(), 1.0f);   // ap_landing_descent_rate 50 is 0.5 m/s
+}
+
+TEST_F(AltholdControlUnittest, FailsafeLandingComesDownHighUpAtTheClimbRate)
+{
+    enterAltHoldAt(10000.0f);
+    testFailsafePhase = FAILSAFE_LANDING;
+    runAltHoldSeconds(1.0f);
+    EXPECT_NEAR(9500.0f, autopilotLandingTargetAltitudeCm(), 1.0f);   // alt_hold_climb_rate 50 is 5 m/s
+}
+
+TEST_F(AltholdControlUnittest, FailsafeLandingWithoutAClimbRateStillLands)
+{
+    altHoldConfigMutable()->climbRate = 0;
+    altHoldInit();
+    enterAltHoldAt(10000.0f);
+    testFailsafePhase = FAILSAFE_LANDING;
+    runAltHoldSeconds(1.0f);
+    EXPECT_NEAR(9950.0f, autopilotLandingTargetAltitudeCm(), 1.0f);
 }
 
 TEST_F(AltholdControlUnittest, LandingTargetKeepsFallingBelowACraftThatHasStopped)
 {
-    enterAltHoldAt(2000.0f);
+    enterAltHoldAt(800.0f);
     testFailsafePhase = FAILSAFE_LANDING;
     runAltHoldSeconds(3.0f);
     // a landing is never reversed, so the target runs on below a craft stuck on the ground
-    EXPECT_NEAR(500.0f, autopilotLandingTargetAltitudeCm(), 10.0f);
+    EXPECT_NEAR(650.0f, autopilotLandingTargetAltitudeCm(), 1.0f);
 }
 
 TEST_F(AltholdControlUnittest, FailsafeOutsideItsLandingPhaseHoldsAltitude)
@@ -423,7 +467,7 @@ TEST_F(AltholdControlUnittest, FlightPlanLandingTakesOverWhereTheNavLegLeftTheAl
 
 TEST_F(AltholdControlUnittest, LandingEndsWhenAltHoldTakesTheAltitudeBack)
 {
-    enterAltHoldAt(2000.0f);
+    enterAltHoldAt(800.0f);
     testFailsafePhase = FAILSAFE_LANDING;
     runAltHoldSeconds(0.5f);
     testFailsafePhase = FAILSAFE_IDLE;
@@ -433,7 +477,7 @@ TEST_F(AltholdControlUnittest, LandingEndsWhenAltHoldTakesTheAltitudeBack)
     // the next landing starts from wherever alt hold then holds, not from the old target
     testFailsafePhase = FAILSAFE_LANDING;
     runAltHoldSeconds(0.01f);
-    EXPECT_NEAR(1745.0f, autopilotLandingTargetAltitudeCm(), 10.0f);
+    EXPECT_NEAR(774.5f, autopilotLandingTargetAltitudeCm(), 1.0f);
 }
 
 TEST_F(AltholdControlUnittest, LandingEndsSoonAfterItsOwnerStopsAsking)
@@ -566,6 +610,8 @@ extern "C" {
     float positionNavGetTargetAltitudeCm(void) { return testNavTargetAltCm; }
     float positionNavGetVerticalRateLimitCmS(void) { return testNavRateLimitCmS; }
     const positionNavCommand_t *positionNavGetActiveCommand(void) { return testNavActive ? &testNavCommand : NULL; }
+    bool testAutopilotInControl = true;
+    bool isAutopilotInControl(void) { return testAutopilotInControl; }
 
     void parseRcChannels(const char *input, rxConfig_t *rxConfig) {
         UNUSED(input);

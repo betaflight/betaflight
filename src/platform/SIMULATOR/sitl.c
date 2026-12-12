@@ -80,12 +80,15 @@
 
 #include "dyad.h"
 #include "udplink.h"
+#include "sitl_attitude.h"
 #include "sitl_gyro.h"
+#include "sitl_rate.h"
 
-// ENABLE_GAZEBO_BRIDGE is a boolean selector for the gyro yaw sign (passed to
-// sitlGyroBodyFromSim below). target.h defaults it to 1; configs set 0 for the
-// legacy bridges. Require it to be explicitly 0 or 1 so an accidental non-boolean
-// value (which would quietly read as "Gazebo") fails the build instead (see #15294).
+// ENABLE_GAZEBO_BRIDGE selects the Gazebo-specific packet handling below
+// (pressure derived from altitude, attitude quaternion conjugation). target.h
+// defaults it to 1; configs set 0 for the legacy bridges. Require it to be
+// explicitly 0 or 1 so an accidental non-boolean value (which would quietly read
+// as "Gazebo") fails the build instead.
 STATIC_ASSERT((ENABLE_GAZEBO_BRIDGE) == 0 || (ENABLE_GAZEBO_BRIDGE) == 1,
               ENABLE_GAZEBO_BRIDGE_must_be_0_or_1);
 
@@ -101,6 +104,7 @@ static bool fdm_received = false;
 
 static struct timespec start_time;
 static double simRate = 1.0;
+static sitlRateEstimator_t simRateEstimator;
 static pthread_t tcpWorker, udpWorker, udpWorkerRC;
 static bool workerRunning = true;
 static udpLink_t stateLink, pwmLink, pwmRawLink, rcLink;
@@ -198,10 +202,13 @@ static void gpxTrackClose(void)
     }
 }
 
-#define PORT_PWM_RAW    9001    // Out
-#define PORT_PWM        9002    // Out
-#define PORT_STATE      9003    // In
-#define PORT_RC         9004    // In
+int sitlPortOffset = 0; // INSTANCE_PORT_STRIDE * --instance, also used by serial_tcp.c
+#define PORT_PWM_RAW    (9001 + sitlPortOffset)    // Out
+#define PORT_PWM        (9002 + sitlPortOffset)    // Out
+#define PORT_STATE      (9003 + sitlPortOffset)    // In
+#define PORT_RC         (9004 + sitlPortOffset)    // In
+#define INSTANCE_PORT_STRIDE 10    // per-instance port shift, wider than either block (8 TCP, 4 UDP)
+#define INSTANCE_MAX         99
 
 int targetParseArgs(int argc, char * argv[])
 {
@@ -214,6 +221,7 @@ int targetParseArgs(int argc, char * argv[])
 #ifdef CONFIG_IN_FILE
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
+            printf("  --instance <n>     Add %d * n to all UDP and TCP ports, to run multiple instances\n", INSTANCE_PORT_STRIDE);
             printf("  --gpx              Write GPS track to sitl_track.gpx\n");
             printf("  --help, -h         Show this help message\n");
             exit(0);
@@ -224,6 +232,16 @@ int targetParseArgs(int argc, char * argv[])
         } else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
             strncpy(simulator_ip, argv[++i], sizeof(simulator_ip) - 1);
             simulator_ip[sizeof(simulator_ip) - 1] = '\0';
+        } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
+            const char *arg = argv[++i];
+            char *end;
+            const long instance = strtol(arg, &end, 10);
+            const bool isNumber = end != arg && *end == '\0';
+            if (!isNumber || instance < 0 || instance > INSTANCE_MAX) {
+                fprintf(stderr, "[SITL] Invalid instance: %s (must be 0 to %d)\n", arg, INSTANCE_MAX);
+                exit(1);
+            }
+            sitlPortOffset = INSTANCE_PORT_STRIDE * instance;
         } else if (strcmp(argv[i], "--gpx") == 0) {
             gpxEnabled = true;
         } else {
@@ -256,8 +274,6 @@ const char *targetGetConfigFile(void)
 }
 #endif
 
-int timeval_sub(struct timespec *result, struct timespec *x, struct timespec *y);
-
 int lockMainPID(void)
 {
     return pthread_mutex_trylock(&mainLoopLock);
@@ -276,17 +292,13 @@ static void updateState(const fdm_packet* pkt)
 {
     static double last_timestamp = 0; // in seconds
     static uint64_t last_realtime = 0; // in uS
-    static struct timespec last_ts; // last packet
-
-    struct timespec now_ts;
-    clock_gettime(CLOCK_MONOTONIC, &now_ts);
 
     const uint64_t realtime_now = micros64_real();
-    if (realtime_now > last_realtime + 500*1e3) { // 500ms timeout
+    if (!last_realtime || realtime_now > last_realtime + 500*1e3) { // 500ms timeout
         last_timestamp = pkt->timestamp;
         last_realtime = realtime_now;
-        last_ts.tv_sec  = now_ts.tv_sec;
-        last_ts.tv_nsec = now_ts.tv_nsec;
+        simRate = 1.0;
+        sitlRateEstimatorReset(&simRateEstimator);
         sendMotorUpdate();
         return;
     }
@@ -297,18 +309,18 @@ static void updateState(const fdm_packet* pkt)
     }
 
     int16_t x,y,z;
-    x = constrain(-pkt->imu_linear_acceleration_xyz[0] * ACC_SCALE, -32767, 32767);
-    y = constrain(-pkt->imu_linear_acceleration_xyz[1] * ACC_SCALE, -32767, 32767);
-    z = constrain(-pkt->imu_linear_acceleration_xyz[2] * ACC_SCALE, -32767, 32767);
+    // See sitlAccBodyFromSim() for the frame conversion.
+    double accX, accY, accZ;
+    sitlAccBodyFromSim(pkt->imu_linear_acceleration_xyz, ENABLE_GAZEBO_BRIDGE, &accX, &accY, &accZ);
+    x = constrain(accX * ACC_SCALE, -32767, 32767);
+    y = constrain(accY * ACC_SCALE, -32767, 32767);
+    z = constrain(accZ * ACC_SCALE, -32767, 32767);
     virtualAccSet(virtualAccDev, x, y, z);
 
-    // Map simulator IMU angular velocity onto Betaflight gyro axes. The yaw (Z)
-    // polarity is bridge-specific (see sitlGyroBodyFromSim() for the FRD/legacy
-    // rationale); ENABLE_GAZEBO_BRIDGE selects it. Keeping the mapping in one
-    // helper prevents the bridge split from being silently dropped by edits to
-    // this function, which is what caused regression #15294.
+    // Map simulator IMU angular velocity (FRD sensor frame) onto Betaflight gyro
+    // axes; see sitlGyroBodyFromSim() for the frame conversion.
     double gyroRoll, gyroPitch, gyroYaw;
-    sitlGyroBodyFromSim(pkt->imu_angular_velocity_rpy, ENABLE_GAZEBO_BRIDGE, &gyroRoll, &gyroPitch, &gyroYaw);
+    sitlGyroBodyFromSim(pkt->imu_angular_velocity_rpy, &gyroRoll, &gyroPitch, &gyroYaw);
     x = constrain(gyroRoll  * GYRO_SCALE * RAD2DEG, -32767, 32767);
     y = constrain(gyroPitch * GYRO_SCALE * RAD2DEG, -32767, 32767);
     z = constrain(gyroYaw   * GYRO_SCALE * RAD2DEG, -32767, 32767);
@@ -327,22 +339,15 @@ static void updateState(const fdm_packet* pkt)
     // Consumed by the direct-attitude path and by the virtual mag feed, which
     // must use the same rotation or mag fusion fights the fed attitude.
 #if ENABLE_GAZEBO_BRIDGE
-    // The Gazebo BetaflightPlugin sends the quaternion conjugated by Rx(π)
-    // (q_plugin = Rx(π) * M * Rx(π), with M the FLU-body to ENU-world
-    // attitude). Undo the conjugation (negate qy/qz), then rotate the world
-    // frame by Rz(π/2) (ENU -> NWU): q = Rz(π/2) * Rx(π) * q_plugin * Rx(π).
-    // FLU body equals Betaflight's internal NWU body, so the result is the
-    // proper body-to-world rotation - the Euler display and every rMat
-    // vector consumer (position estimator, mag fusion) agree at any heading.
-    const float pktQw = pkt->imu_orientation_quat[0];
-    const float pktQx = pkt->imu_orientation_quat[1];
-    const float pktQy = -pkt->imu_orientation_quat[2];
-    const float pktQz = -pkt->imu_orientation_quat[3];
-    static const float k = 0.70710678f; // cos(π/4) = sin(π/4) = √2/2
-    const float attQw = k * (pktQw - pktQz);
-    const float attQx = k * (pktQx - pktQy);
-    const float attQy = k * (pktQy + pktQx);
-    const float attQz = k * (pktQz + pktQw);
+    // See sitlGazeboAttitudeQuat() for the frame conversion. The Euler display
+    // and every rMat vector consumer (position estimator, mag fusion) then agree
+    // at any heading.
+    float att[4];
+    sitlGazeboAttitudeQuat(pkt->imu_orientation_quat, att);
+    const float attQw = att[0];
+    const float attQx = att[1];
+    const float attQy = att[2];
+    const float attQz = att[3];
 #else
     // Legacy bridges send the body-to-world quaternion directly
     const float attQw = pkt->imu_orientation_quat[0];
@@ -469,22 +474,11 @@ static void updateState(const fdm_packet* pkt)
     imuUpdateAttitude(micros());
 #endif
 
-    if (deltaSim < 0.02 && deltaSim > 0) { // simulator should run faster than 50Hz
-//        simRate = simRate * 0.5 + (1e6 * deltaSim / (realtime_now - last_realtime)) * 0.5;
-        struct timespec out_ts;
-        timeval_sub(&out_ts, &now_ts, &last_ts);
-        simRate = deltaSim / (out_ts.tv_sec + 1e-9*out_ts.tv_nsec);
-
-        last_ts.tv_sec = now_ts.tv_sec;
-        last_ts.tv_nsec = now_ts.tv_nsec;
-    } else if (deltaSim >= 0.02) {
-        last_ts.tv_sec  = now_ts.tv_sec;
-        last_ts.tv_nsec = now_ts.tv_nsec;
-    }
-//    printf("simRate = %lf, millis64 = %lu, millis64_real = %lu, deltaSim = %lf\n", simRate, millis64(), millis64_real(), deltaSim*1e6);
+    const double deltaReal = (realtime_now - last_realtime) * 1e-6;
+    sitlRateEstimatorUpdate(&simRateEstimator, deltaSim, deltaReal, &simRate);
 
     last_timestamp = pkt->timestamp;
-    last_realtime = micros64_real();
+    last_realtime = realtime_now;
 
     // Periodic status (about 1 Hz)
     static uint64_t lastDebugTimeUs = 0;
@@ -782,29 +776,6 @@ void delay(uint32_t ms)
     }
 }
 
-// Subtract the ‘struct timespec’ values X and Y,  storing the result in RESULT.
-// Return 1 if the difference is negative, otherwise 0.
-// result = x - y
-// from: http://www.gnu.org/software/libc/manual/html_node/Elapsed-Time.html
-int timeval_sub(struct timespec *result, struct timespec *x, struct timespec *y)
-{
-    unsigned int s_carry = 0;
-    unsigned int ns_carry = 0;
-    // Perform the carry for the later subtraction by updating y.
-    if (x->tv_nsec < y->tv_nsec) {
-        int nsec = (y->tv_nsec - x->tv_nsec) / 1000000000 + 1;
-        ns_carry += 1000000000 * nsec;
-        s_carry += nsec;
-    }
-
-    // Compute the time remaining to wait. tv_usec is certainly positive.
-    result->tv_sec = x->tv_sec - y->tv_sec - s_carry;
-    result->tv_nsec = x->tv_nsec - y->tv_nsec + ns_carry;
-
-    // Return 1 if result is negative.
-    return x->tv_sec < y->tv_sec;
-}
-
 // PWM part
 static pwmOutputPort_t servos[MAX_SUPPORTED_SERVOS];
 
@@ -981,18 +952,25 @@ void configUnlock(void)
     loadEEPROMFromFile();
 }
 
-void configLock(void)
+configStreamerResult_e configLock(void)
 {
-    // flush & close
-    if (eepromFd != NULL) {
-        fseek(eepromFd, 0, SEEK_SET);
-        fwrite(eepromData, 1, sizeof(eepromData), eepromFd);
-        fclose(eepromFd);
-        eepromFd = NULL;
-        printf("[FLASH_Lock] saved '%s'\n", EEPROM_FILENAME);
-    } else {
+    if (eepromFd == NULL) {
         fprintf(stderr, "[FLASH_Lock] eeprom is not unlocked\n");
+        return CONFIG_RESULT_FAILURE;
     }
+
+    const bool writeOk = fseek(eepromFd, 0, SEEK_SET) == 0 &&
+        fwrite(eepromData, 1, sizeof(eepromData), eepromFd) == sizeof(eepromData);
+    const int closeResult = fclose(eepromFd);
+    eepromFd = NULL;
+
+    if (!writeOk || closeResult != 0) {
+        fprintf(stderr, "[FLASH_Lock] failed to save '%s'\n", EEPROM_FILENAME);
+        return CONFIG_RESULT_FAILURE;
+    }
+
+    printf("[FLASH_Lock] saved '%s'\n", EEPROM_FILENAME);
+    return CONFIG_RESULT_SUCCESS;
 }
 
 configStreamerResult_e configWriteWord(uintptr_t address, config_streamer_buffer_type_t *buffer)

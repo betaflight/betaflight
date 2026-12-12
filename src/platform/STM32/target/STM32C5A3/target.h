@@ -29,12 +29,16 @@
 #define USE_I2C_DEVICE_2
 
 #define USE_VCP
+#define USE_USB_DETECT
 
 #define USE_UART1
 #define USE_UART2
 #define USE_UART3
 #define USE_UART4
 #define USE_UART5
+#define USE_UART6
+#define USE_UART7
+#define USE_LPUART1
 
 #define USE_SPI_DEVICE_1
 #define USE_SPI_DEVICE_2
@@ -72,8 +76,14 @@
 #define USE_SDCARD_SPI
 #endif
 
+// Run SPI transfers over LPDMA. Allocated late (after motor timers) so DShot
+// bitbang claims its LPDMA channels first; SPI takes what remains.
+#define USE_SPI_DMA_ENABLE_LATE
+
 #define USE_ADC
 #define USE_EXTI
+#define USE_BEEPER
+#define USE_ESCSERIAL
 
 #undef USE_TRANSPONDER
 
@@ -85,7 +95,7 @@
 #define EEPROM_SIZE     8192
 
 #ifndef DEFAULT_PID_PROCESS_DENOM
-#define DEFAULT_PID_PROCESS_DENOM       4
+#define DEFAULT_PID_PROCESS_DENOM       2
 #endif
 
 #ifndef TASK_BARO_RATE_HZ

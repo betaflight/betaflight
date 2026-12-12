@@ -130,6 +130,20 @@ Below is an example that should work on distributions with `systemd` (Debian and
     docker run docker.io/library/hello-world  # Run an example to validate the install
 ```
 
+### File ownership on Linux
+
+The image runs as user `devpod` (UID 1000). When the checkout is bind-mounted into the container, the container must be able to write to it (`tools/`, `downloads/`, `src/config`, `obj/`). Whether it can depends on how your container engine maps user IDs:
+
+| Container engine | What to add to `docker run` / `podman run` |
+|------------------|---------------------------------------------|
+| Docker (default, rootful) | Nothing if `id -u` is 1000; otherwise `--user "$(id -u):$(id -g)"` |
+| Rootless Docker | `--user 0:0` (container root maps to your host user) |
+| Podman (rootless) | `--userns=keep-id --user "$(id -u):$(id -g)"` |
+
+In rootless engines, `--user "$(id -u):$(id -g)"` on its own maps to a subordinate host ID rather than to your user, so the container cannot write to the checkout. See Docker's [rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/) documentation for details. Docker Desktop on Windows and macOS handles file ownership itself and needs none of these options.
+
+On SELinux-enforcing hosts (for example Fedora or RHEL), also append `:z` to the bind mount (`-v "${PWD}:/workspace:z"`), whatever the engine. This relabels the files in your checkout on the host so the container may access them. See the `--volume` option in the [Podman documentation](https://docs.podman.io/en/latest/markdown/podman-run.1.html#volume-v-source-volume-host-dir-container-dir-options) for details.
+
 ### Installing VS Code and the Dev Containers Extension
 
 To use devcontainers more effectively, you can install Visual Studio Code along with the Dev Containers extension.
@@ -364,3 +378,6 @@ Then connect the Betaflight App to `ws://127.0.0.1:6761`.
 | 9004 | UDP | External → SITL (RC input) |
 | 5761 | TCP | SITL UART1 (MSP serial proxy) |
 | 6761 | TCP | WebSocket proxy for Betaflight App |
+
+To run several SITL instances, start each one from its own directory (SITL saves its settings to `eeprom.bin` in the working directory) with `--instance <n>`, e.g. 0, 1, 2.
+Instance n adds INSTANCE_PORT_STRIDE * n to the SITL's UDP ports 9001-9004 and TCP ports 5761-5768 (UART1-8); set the same `<instance>` in the BetaflightPlugin of each Gazebo drone.

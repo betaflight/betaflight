@@ -1467,7 +1467,6 @@ void handleCrsfTelemetry(timeUs_t currentTimeUs)
 #endif
 }
 
-#if defined(UNIT_TEST) || defined(USE_RX_EXPRESSLRS)
 static int crsfFinalizeBuf(sbuf_t *dst, uint8_t *frame)
 {
     crc8_dvb_s2_sbuf_append(dst, &crsfFrame[2]); // start at byte 2, since CRC does not include device address and frame length
@@ -1544,6 +1543,5 @@ int getCrsfMspFrame(uint8_t *frame, uint8_t *payload, const uint8_t payloadSize)
     const int frameSize = crsfFinalizeBuf(sbuf, frame);
     return frameSize;
 }
-#endif
 #endif
 #endif

@@ -35,6 +35,4 @@ void flightPlanCaptureUpdate(timeUs_t currentTimeUs, bool switchActive, bool cha
 // is pending. The cue self-expires.
 const char *flightPlanCaptureOsdMessage(void);
 
-#ifdef UNIT_TEST
 void flightPlanCaptureResetForTest(void);
-#endif

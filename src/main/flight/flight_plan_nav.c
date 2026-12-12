@@ -176,6 +176,9 @@
 // only near the ground (landing initiated at ground level). At altitude a
 // vehicle that cannot descend must keep trying, not disarm mid-air.
 #define FP_LANDING_ESTABLISH_TIMEOUT_US 5000000u
+// A landing still braking across the ground can stall its descent for a moment at any height, the
+// pitch back lifting it: above landing altitude that is no touchdown until the craft has all but stopped.
+#define FP_TOUCHDOWN_MAX_GROUND_MPS 1.0f
 
 // Injected runtime plans are small synthesised sequences (geofence RTH,
 // failsafe rescue); MAVLink-scale plans stay in the PG store.
@@ -197,14 +200,14 @@
 #define FP_PATTERN_START_SPEED_MPS  1.5f
 #define FP_PATTERN_START_TIMEOUT_US 5000000u
 
-// The rescue slows home in proportion to the distance left, from twice the descent distance out
-// (never less than this), as legacy GPS rescue does: a speed that falls away smoothly is one the
-// craft can follow, where a steady brake asks for its sharpest slowing in the last metre and the
-// craft arrives still moving. Inside the still radius the descent stops chasing home and comes
+// The rescue sheds its return speed at altitude from the descent distance out, at no harder than
+// this, and only starts down once this close to home: a descent begun further out reaches the
+// ground before the craft does. Inside the still radius the descent stops chasing home and comes
 // straight down: wind and a wandering position estimate would otherwise walk the last stretch
 // around the landing spot. The craft lands about this far off, so it is no wider than that wander.
-#define FP_RESCUE_SLOWDOWN_MIN_M      5.0f
-#define FP_RESCUE_LAND_STILL_RADIUS_M 0.3f
+#define FP_RESCUE_SLOWDOWN_MAX_DECEL_MPS2 1.5f
+#define FP_RESCUE_DESCENT_START_M         5.0f
+#define FP_RESCUE_LAND_STILL_RADIUS_M     0.3f
 
 // The rescue's first leg stops the craft where it will come to rest, to climb there or, near home,
 // to land there. It completes below this ground speed, or once it has been in place this long
@@ -239,10 +242,21 @@
 #endif
 #endif
 
+typedef struct fpModifiers_s {
+    bool     altOverridePending;
+    int32_t  altOverrideCm;
+    uint8_t  altOverrideMode;       // 0=Neutral, 1=Climbing, 2=Descending; informational
+    bool     delayActive;
+    timeUs_t delayEndUs;
+    float    yawRateCapDps;
+} fpModifiers_t;
+
 static struct {
     flightPlanNavState_e state;
     uint8_t currentIndex;
-    uint8_t pendingStartIndex;  // MISSION_SET_CURRENT while idle; consumed by engage
+    uint8_t missionIndex;       // where the stored mission resumes after it is left
+    bool missionPaused;         // the stored mission was left before it completed
+    uint16_t speedOverrideCmS;  // 0: legs fly their own speed
     timeUs_t holdStartUs;
     timeUs_t holdLastUpdateUs;
     uint64_t holdElapsedUs;
@@ -254,13 +268,9 @@ static struct {
     // positional dispatch. altOverride is one-shot; delay arms a timer that
     // clamps cruise during the next leg; yawRateCapDps caps the autopilot yaw
     // controller from that point in the plan onward.
-    bool     altOverridePending;
-    int32_t  altOverrideCm;
-    uint8_t  altOverrideMode;       // 0=Neutral, 1=Climbing, 2=Descending; informational
-    bool     delayActive;
-    uint16_t delayDurationDs;
-    timeUs_t delayEndUs;
-    float    yawRateCapDps;
+    fpModifiers_t mod;
+    fpModifiers_t missionMod;       // what the stored mission's leg at missionIndex had staged
+    timeMs_t missionDelayEndMs;     // its delay end on the millisecond clock, which outlasts a long pause
 
     flightPlanAbortReason_e abortReason;
 
@@ -268,6 +278,12 @@ static struct {
     // mission as the executor's waypoint source.
     waypoint_t injected[FP_INJECTED_PLAN_MAX];
     uint8_t injectedCount;
+    bool guidedPending;         // injected[] holds a guided plan for the next engage
+    bool isGuidedPlan;          // the active injected plan is guided
+    bool guidedPausedMission;   // and it took over a mission that can resume
+    bool missionStartPending;   // the mission was started while idle and runs at the next engage
+    bool missionComplete;       // the stored mission ran to its end and has not changed since
+    float guidedOrbitRadiusM;   // 0: the configured hold radius; positive orbits clockwise
 
 #if ENABLE_RESCUE_PLAN
     // Failsafe rescue plan staged before the executor engages; drained by
@@ -293,6 +309,7 @@ static struct {
     uint8_t patternType;        // waypointPattern_e
     vector3_t patternCentreM;   // hold point, ENU metres
     float patternPhaseRad;
+    bool patternClockwise;
     float patternSpeedMps;      // carrot path speed
     float patternCruiseMps;     // chase speed cap (the leg's cruise)
     timeUs_t patternLastUpdateUs;
@@ -313,7 +330,7 @@ static struct {
     // across a corner so the profile is continuous (only engage/retry re-anchor it).
     bool      legIsPassGate;    // current leg uses carrot leg-line tracking
     float     legArriveRadiusM; // this leg's arrival radius, resolved at dispatch
-    float     legApproachSlowdownM; // slow onto the waypoint in proportion from this far out, 0 = off
+    float     legApproachDecelMps2; // slow onto the waypoint at no harder than this, 0 = off
     bool      legValid;         // the leg line is anchored
     vector3_t legTargetEnuM;    // the point this leg flies to (E,N,U metres)
     float     legCruiseMps;     // this leg's cruise cap
@@ -400,6 +417,80 @@ static const waypoint_t *currentWaypoint(void)
 {
     return activePlanWaypoint(fp.currentIndex);
 }
+
+static bool missionRunning(void)
+{
+    return fp.active && fp.injectedCount == 0 && fp.state != FP_NAV_COMPLETE;
+}
+
+static void rememberMissionIndex(void)
+{
+    if (missionRunning()) {
+        fp.missionIndex = fp.currentIndex;
+        fp.missionPaused = true;
+        fp.missionMod = fp.mod;
+        fp.missionDelayEndMs = millis() + MAX(cmpTimeUs(fp.mod.delayEndUs, micros()), 0) / 1000;
+    }
+}
+
+static void setMissionIndex(uint8_t index)
+{
+    fp.missionIndex = index;
+    fp.missionMod = (fpModifiers_t){ 0 };
+}
+
+static void resetMission(void)
+{
+    setMissionIndex(0);
+    fp.missionPaused = false;
+}
+
+static bool rescuePlanFlying(void)
+{
+#if ENABLE_RESCUE_PLAN
+    return fp.isRescuePlan;
+#else
+    return false;
+#endif
+}
+
+static float legCruiseMpsFor(const waypoint_t *wp)
+{
+    const uint16_t speedCmS = (fp.speedOverrideCmS > 0 && !rescuePlanFlying()) ? fp.speedOverrideCmS : wp->speed;
+    const float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : autopilotConfig()->maxVelocity * 0.01f;
+    return MAX(cruiseMps, FP_MIN_CRUISE_MPS);
+}
+
+// DELAY: clamp cruise so the rest of the leg (current position → target) takes the rest of the
+// delay. Skip when the remaining leg is effectively zero to avoid div-by-near-zero.
+static float legCruiseCapMps(const waypoint_t *wp, const vector3_t *targetEnuM)
+{
+    float cruiseMps = legCruiseMpsFor(wp);
+    if (fp.mod.delayActive) {
+        const float delaySec = MAX(cmpTimeUs(fp.mod.delayEndUs, micros()), 0) * 1e-6f;
+        const positionEstimate3d_t *est = positionEstimatorGetEstimate();
+        const vector3_t legVec = {.v = {
+            [ENU_E] = targetEnuM->v[ENU_E] - est->position.v[ENU_E] * 0.01f,
+            [ENU_N] = targetEnuM->v[ENU_N] - est->position.v[ENU_N] * 0.01f,
+            [ENU_U] = targetEnuM->v[ENU_U] - est->position.v[ENU_U] * 0.01f,
+        }};
+        const float legLenM = vector3Norm(&legVec);
+        if (delaySec > 0.0f && legLenM > 0.1f) {
+            cruiseMps = MIN(cruiseMps, MAX(FP_DELAY_MIN_CRUISE_MPS, legLenM / delaySec));
+        }
+    }
+    return cruiseMps;
+}
+
+#ifndef USE_WING
+static float holdPatternRadiusM(void)
+{
+    if (fp.isGuidedPlan && fp.guidedOrbitRadiusM != 0.0f) {
+        return fabsf(fp.guidedOrbitRadiusM);
+    }
+    return autopilotConfig()->waypointHoldRadius * 0.01f;
+}
+#endif
 
 // The next positional (non-modifier) waypoint at or after `from`, or NULL if the
 // plan has none left. Modifier records (ALT_CHANGE/DELAY/YAW_RATE) carry no
@@ -511,18 +602,17 @@ static const waypoint_t *drainModifiers(void)
         }
         switch (wp->type) {
         case WAYPOINT_TYPE_ALT_CHANGE:
-            fp.altOverridePending = true;
-            fp.altOverrideCm = wp->altitude;
-            fp.altOverrideMode = wp->pattern;
+            fp.mod.altOverridePending = true;
+            fp.mod.altOverrideCm = wp->altitude;
+            fp.mod.altOverrideMode = wp->pattern;
             break;
         case WAYPOINT_TYPE_DELAY:
-            fp.delayActive = true;
-            fp.delayDurationDs = wp->duration;
-            fp.delayEndUs = micros() + (uint32_t)wp->duration * 100000u;
+            fp.mod.delayActive = true;
+            fp.mod.delayEndUs = micros() + (uint32_t)wp->duration * 100000u;
             break;
         case WAYPOINT_TYPE_YAW_RATE:
-            fp.yawRateCapDps = (float)wp->speed;
-            autopilotSetYawRateLimit(fp.yawRateCapDps);
+            fp.mod.yawRateCapDps = (float)wp->speed;
+            autopilotSetYawRateLimit(fp.mod.yawRateCapDps);
             break;
         default:
             return wp;
@@ -538,6 +628,10 @@ static const waypoint_t *drainModifiers(void)
 // otherwise keep the autopilot steering to it until the mode is switched off.
 static void completePlan(void)
 {
+    if (fp.injectedCount == 0) {
+        resetMission();
+        fp.missionComplete = true;
+    }
     fp.state = FP_NAV_COMPLETE;
 #ifdef USE_WING
     flightPlanWingFinish();
@@ -625,11 +719,12 @@ static void readBackCarrot(void)
 }
 
 // The rate a point leg's commanded velocity ramps at out of the one before it: nav_accel, but never
-// slower than its braking curve or its approach sheds speed, or it arrives hot.
+// slower than its braking curve or its approach sheds speed, or it arrives hot. A craft running a
+// little behind the approach sees it fall faster than its deceleration, so that has headroom: held
+// to it, the command falls behind, the craft with it, and the lag compounds into an overshoot.
 static float pointLegAccelMps2(void)
 {
-    const float approachDecelMps2 = (fp.legApproachSlowdownM > 0.0f) ? sq(fp.legCruiseMps) / fp.legApproachSlowdownM : 0.0f;
-    return fmaxf(fmaxf(autopilotConfig()->navAccel * 0.01f, FP_APPROACH_DECEL_MPS2), approachDecelMps2);
+    return fmaxf(fmaxf(autopilotConfig()->navAccel * 0.01f, FP_APPROACH_DECEL_MPS2), 2.0f * fp.legApproachDecelMps2);
 }
 #endif // !USE_WING
 
@@ -727,8 +822,8 @@ static bool dispatchWaypoint(void)
     // yet) or a delay-expiry re-dispatch (cruise restore) both keep the
     // overridden altitude in place.
     waypoint_t effective = *wp;
-    if (fp.altOverridePending) {
-        effective.altitude = fp.altOverrideCm;
+    if (fp.mod.altOverridePending) {
+        effective.altitude = fp.mod.altOverrideCm;
     }
 
     vector3_t targetEnuM;
@@ -767,49 +862,18 @@ static bool dispatchWaypoint(void)
         ? cfg->waypointHoldRadius * 0.01f
         : fminf(cfg->waypointArrivalRadius * 0.01f, FP_PASS_MAX_M);
 #if ENABLE_RESCUE_PLAN && !defined(USE_WING)
-    // Legacy rescue begins its descent gps_rescue_descent_dist from home and comes down as it
-    // closes the last stretch, rather than arriving overhead and then sinking. The plan gets the
-    // same shape by arriving early: the return leg hands over at that distance and the landing leg
-    // is already inside its own radius when it is dispatched.
-    if (fp.isRescuePlan && !rescueStop
-        && (effective.type == WAYPOINT_TYPE_FLYOVER || effective.type == WAYPOINT_TYPE_LAND)) {
-        arrivalRadiusM = fmaxf(arrivalRadiusM, (float)gpsRescueConfig()->descentDistanceM);
+    // The rescue comes down as it closes the last stretch, rather than arriving overhead and then
+    // sinking: the return leg hands over that far out and the landing leg is already inside its own
+    // radius when it is dispatched.
+    const bool rescueApproach = fp.isRescuePlan && !rescueStop
+        && (effective.type == WAYPOINT_TYPE_FLYOVER || effective.type == WAYPOINT_TYPE_LAND);
+    if (rescueApproach) {
+        arrivalRadiusM = FP_RESCUE_DESCENT_START_M;
     }
 #endif
     fp.legArriveRadiusM = arrivalRadiusM;
-    // Rescue slows all the way home through the descent; mission legs keep their own trapezoid.
-    fp.legApproachSlowdownM = 0.0f;
-#if ENABLE_RESCUE_PLAN
-    if (fp.isRescuePlan && !rescueStop
-        && (effective.type == WAYPOINT_TYPE_FLYOVER || effective.type == WAYPOINT_TYPE_LAND)) {
-        fp.legApproachSlowdownM = fmaxf(2.0f * gpsRescueConfig()->descentDistanceM, FP_RESCUE_SLOWDOWN_MIN_M);
-    }
-#endif
 
-    float cruiseMps = (effective.speed > 0) ? effective.speed * 0.01f : cfg->maxVelocity * 0.01f;
-    if (cruiseMps < FP_MIN_CRUISE_MPS) {
-        cruiseMps = FP_MIN_CRUISE_MPS;
-    }
-
-    // DELAY: clamp cruise so traversal-time ≈ delay-seconds, scaled by the
-    // *remaining* leg (current position → target). targetEnuM is origin →
-    // target, so subtracting the current ENU estimate gives the leg vector
-    // the position controller is actually going to drive. Skip when the
-    // remaining leg is effectively zero to avoid div-by-near-zero.
-    if (fp.delayActive) {
-        const float delaySec = fp.delayDurationDs * 0.1f;
-        const positionEstimate3d_t *est = positionEstimatorGetEstimate();
-        const vector3_t legVec = {.v = {
-            [ENU_E] = targetEnuM.v[ENU_E] - est->position.v[ENU_E] * 0.01f,
-            [ENU_N] = targetEnuM.v[ENU_N] - est->position.v[ENU_N] * 0.01f,
-            [ENU_U] = targetEnuM.v[ENU_U] - est->position.v[ENU_U] * 0.01f,
-        }};
-        const float legLenM = vector3Norm(&legVec);
-        if (delaySec > 0.0f && legLenM > 0.1f) {
-            const float scaledMps = MAX(FP_DELAY_MIN_CRUISE_MPS, legLenM / delaySec);
-            cruiseMps = MIN(cruiseMps, scaledMps);
-        }
-    }
+    const float cruiseMps = legCruiseCapMps(&effective, &targetEnuM);
 
     const bool faceTarget = (effective.yawBehaviour == WAYPOINT_YAW_FACE_TARGET);
     const bool passGate = flownAsCarrotLeg(&effective, fp.currentIndex);
@@ -828,6 +892,15 @@ static bool dispatchWaypoint(void)
     fp.legTargetEnuM = targetEnuM;
     fp.legCruiseMps = cruiseMps;
     fp.legVertRateMps = legVertRateMps(&effective);
+    // Rescue slows all the way home through the descent; mission legs keep their own trapezoid.
+    fp.legApproachDecelMps2 = 0.0f;
+#if ENABLE_RESCUE_PLAN && !defined(USE_WING)
+    if (rescueApproach) {
+        const float spreadMps2 = sq(cruiseMps) / (2.0f * gpsRescueConfig()->descentDistanceM);
+        const float maxMps2 = fminf(FP_RESCUE_SLOWDOWN_MAX_DECEL_MPS2, brakingDecelMps2(rescueStopMaxAngleDeg()));
+        fp.legApproachDecelMps2 = constrainf(spreadMps2, FP_APPROACH_DECEL_MPS2, maxMps2);
+    }
+#endif
     fp.legYawBehaviour = effective.yawBehaviour;
     fp.legYawHoldDeg = attitude.values.yaw * 0.1f;
     fp.inPreTurn = false;
@@ -932,8 +1005,8 @@ static bool dispatchWaypoint(void)
                                rescueStop ? FP_RESCUE_STOP_STILL_MPS : FP_COMPLETION_ANY_MPS, true,
                                onWaypointReached, NULL);
         // An approach slowdown replaces the braking curve.
-        positionNavSetAccelLimits(pointLegAccelMps2(), (fp.legApproachSlowdownM > 0.0f) ? 0.0f : FP_APPROACH_DECEL_MPS2);
-        positionNavSetApproachSlowdown(fp.legApproachSlowdownM, FP_RESCUE_LAND_STILL_RADIUS_M);
+        positionNavSetAccelLimits(pointLegAccelMps2(), (fp.legApproachDecelMps2 > 0.0f) ? 0.0f : FP_APPROACH_DECEL_MPS2);
+        positionNavSetApproachDecel(fp.legApproachDecelMps2, FP_RESCUE_LAND_STILL_RADIUS_M);
         // En-route waypoints advance on horizontal arrival; a vehicle that cannot
         // reach the commanded altitude must not orbit forever. HOLD, LAND and
         // TAKEOFF are station-keeping targets and keep the altitude gate, bar the
@@ -981,6 +1054,8 @@ static bool dispatchWaypoint(void)
 #if ENABLE_RESCUE_PLAN
 static void replaceWithRescuePlan(const waypoint_t *plan, uint8_t count)
 {
+    rememberMissionIndex();
+    fp.isGuidedPlan = false;
     captureAltitudeFrame();
     memcpy(fp.injected, plan, count * sizeof(plan[0]));
     fp.injectedCount = count;
@@ -1314,20 +1389,16 @@ static void updateLegCarrot(float dtS, timeUs_t currentTimeUs, const positionEst
     // keeps its fly-over-the-point meaning - the carrot tracking and corner-speed
     // profile still apply, but the gate stays at the arrival radius so the craft
     // passes tight over the point instead of carving the corner wide.
-    // The resolved radius can exceed FP_PASS_MAX_M (a rescue hands over at its
-    // descent distance), which would invert the corner-gate bounds; the corner
-    // gate keeps its own ceiling and the fly-over gate honours the radius.
     const waypoint_t *thisWp = currentWaypoint();
     const bool flyby = (thisWp == NULL) || (thisWp->type == WAYPOINT_TYPE_FLYBY);
     const float arriveM = flyby
-        ? constrainf(cornerSpeedMps * FP_GATE_RADIUS_SCALE,
-                     fminf(arriveRadiusM, FP_PASS_MAX_M), FP_PASS_MAX_M)
+        ? constrainf(cornerSpeedMps * FP_GATE_RADIUS_SCALE, arriveRadiusM, FP_PASS_MAX_M)
         : arriveRadiusM;
 
     // A point leg next picks up at no more than its braking speed from the gate: brake into that, or
     // it is left to shed the rest at the carrot acceleration, well past the point. The rescue's
     // carries this leg's approach on instead.
-    if (haveNext && fp.legApproachSlowdownM <= 0.0f && !flownAsCarrotLeg(nextWp, nextIndex)) {
+    if (haveNext && fp.legApproachDecelMps2 <= 0.0f && !flownAsCarrotLeg(nextWp, nextIndex)) {
         const vector2_t outVec = { .x = next.x - wp.x, .y = next.y - wp.y };
         const float handOverM = sqrtf(vector2NormSq(&outVec) + sq(arriveM));
         cornerSpeedMps = fminf(cornerSpeedMps, sqrtf(2.0f * FP_APPROACH_DECEL_MPS2 * handOverM));
@@ -1472,8 +1543,8 @@ static void updateLegCarrot(float dtS, timeUs_t currentTimeUs, const positionEst
         // before the turn starts, and the turn comes round at the turn-in rate within that lean.
         vector2Sub(&aimDir, &wp, &fp.carrotEnuM);
         desiredMps = fminf(fp.legCruiseMps, FP_TURN_IN_MPS);
-        if (fp.legApproachSlowdownM > 0.0f) {
-            desiredMps = fminf(desiredMps, positionNavApproachSpeedMps(fp.legCruiseMps, fp.legApproachSlowdownM, distM));
+        if (fp.legApproachDecelMps2 > 0.0f) {
+            desiredMps = fminf(desiredMps, positionNavApproachSpeedMps(fp.legCruiseMps, fp.legApproachDecelMps2, distM));
         }
         // Slow enough to turn inside the distance left, or it circles the waypoint.
         desiredMps = fminf(desiredMps, 0.5f * DEGREES_TO_RADIANS(FP_TURN_IN_RATE_DPS) * vector2Norm(&carrotToWp));
@@ -1512,9 +1583,9 @@ static void updateLegCarrot(float dtS, timeUs_t currentTimeUs, const positionEst
             positionNavSetMaxAngle(0.0f);
         }
     }
-    if (fp.legApproachSlowdownM > 0.0f && !fp.legTurnIn) {
+    if (fp.legApproachDecelMps2 > 0.0f && !fp.legTurnIn) {
         fp.carrotSpeedMps = fminf(fp.carrotSpeedMps,
-                                  positionNavApproachSpeedMps(fp.legCruiseMps, fp.legApproachSlowdownM, distM));
+                                  positionNavApproachSpeedMps(fp.legCruiseMps, fp.legApproachDecelMps2, distM));
     }
     vector2Scale(&fp.carrotVelMps, &carrotDir, fp.carrotSpeedMps);
     placeCarrot(est, &fp.carrotEnuM);
@@ -1564,11 +1635,11 @@ static void startLanding(timeUs_t currentTimeUs, float targetEastM, float target
 
     const float startAltM = commandedAltitudeM(est);
     const float descentMps = MAX(FP_LANDING_MIN_RATE_MPS, descentRateMps);
-    const bool continueApproach = fp.legApproachSlowdownM > 0.0f;
+    const bool continueApproach = fp.legApproachDecelMps2 > 0.0f;
     const float cruiseMps = continueApproach ? fp.legCruiseMps : descentMps;
     positionNavSetTargetEf(&targetM, cruiseMps, 1.0f, 0.1f, true, NULL, NULL);
     positionNavSetAccelLimits(pointLegAccelMps2(), continueApproach ? 0.0f : FP_APPROACH_DECEL_MPS2);
-    positionNavSetApproachSlowdown(fp.legApproachSlowdownM, FP_RESCUE_LAND_STILL_RADIUS_M);
+    positionNavSetApproachDecel(fp.legApproachDecelMps2, FP_RESCUE_LAND_STILL_RADIUS_M);
     positionNavSetVerticalProfile(descentMps, startAltM);
     fp.landingRateMps = descentMps;
 
@@ -1593,10 +1664,14 @@ static void updateLanding(timeUs_t currentTimeUs)
         fp.landingDescentEstablished = true;
     }
 
-    const bool monitorTouchdown = fp.landingDescentEstablished
-        || (isBelowLandingAltitude()
+    const bool belowLandingAltitude = isBelowLandingAltitude();
+    const float groundSpeedMps = sqrtf(sq(est->velocity.v[ENU_E]) + sq(est->velocity.v[ENU_N])) * 0.01f;
+    const bool monitorTouchdown = (fp.landingDescentEstablished
+            && (belowLandingAltitude || groundSpeedMps < FP_TOUCHDOWN_MAX_GROUND_MPS))
+        || (belowLandingAltitude
             && cmpTimeUs(currentTimeUs, fp.landingStartUs) >= (timeDelta_t)FP_LANDING_ESTABLISH_TIMEOUT_US);
     if (!monitorTouchdown) {
+        fp.touchdownQuietStartUs = 0;
         return;
     }
 
@@ -1968,15 +2043,21 @@ static void issuePatternCommand(float radiusM)
     positionNavSetVerticalProfile(fp.legVertRateMps, startAltM);
 }
 
+static void setPatternCruise(float cruiseMps, float radiusM)
+{
+    fp.patternCruiseMps = cruiseMps;
+    fp.patternSpeedMps = MIN(cruiseMps, radiusM * FP_PATTERN_MAX_RATE_RADS);
+}
+
 static void startHoldPattern(const waypoint_t *wp)
 {
     const positionNavCommand_t *cmd = positionNavGetActiveCommand();
-    const float radiusM = autopilotConfig()->waypointHoldRadius * 0.01f;
+    const float radiusM = holdPatternRadiusM();
 
     fp.patternType = wp->pattern;
+    fp.patternClockwise = fp.isGuidedPlan && fp.guidedOrbitRadiusM > 0.0f;
     fp.patternCentreM = cmd->targetPosEfM;
-    fp.patternCruiseMps = cmd->cruiseSpeedMps;
-    fp.patternSpeedMps = MIN(cmd->cruiseSpeedMps, radiusM * FP_PATTERN_MAX_RATE_RADS);
+    setPatternCruise(cmd->cruiseSpeedMps, radiusM);
 
     if (wp->pattern == WAYPOINT_PATTERN_FIGURE8) {
         // The curve passes through the centre, which is where the vehicle is
@@ -2001,10 +2082,13 @@ static void updateHoldPattern(timeUs_t currentTimeUs)
     }
     fp.patternLastUpdateUs = currentTimeUs;
 
-    const float radiusM = autopilotConfig()->waypointHoldRadius * 0.01f;
-    fp.patternPhaseRad += (fp.patternSpeedMps / radiusM) * MIN(sinceUs * 1e-6f, 1.0f);
+    const float radiusM = holdPatternRadiusM();
+    const float stepRad = (fp.patternSpeedMps / radiusM) * MIN(sinceUs * 1e-6f, 1.0f);
+    fp.patternPhaseRad += fp.patternClockwise ? -stepRad : stepRad;
     if (fp.patternPhaseRad > M_PIf) {
         fp.patternPhaseRad -= 2.0f * M_PIf;
+    } else if (fp.patternPhaseRad < -M_PIf) {
+        fp.patternPhaseRad += 2.0f * M_PIf;
     }
 
     if (positionNavHasActiveTarget()) {
@@ -2018,16 +2102,13 @@ static void updateHoldPattern(timeUs_t currentTimeUs)
 }
 #endif // !USE_WING
 
-// Orbit period at the configured pattern radius for a leg flown at speedCmS
-// (0 = autopilot max velocity — the same cruise derivation dispatch uses).
-// MAVLink converts LOITER_TURNS turn counts to and from hold durations here.
-uint16_t flightPlanNavOrbitPeriodDs(uint16_t speedCmS)
+static uint16_t orbitPeriodAtRadiusDs(uint16_t speedCmS, float radiusM)
 {
 #ifdef USE_WING
     UNUSED(speedCmS);
+    UNUSED(radiusM);
     return flightPlanWingOrbitPeriodDs();
 #else
-    const float radiusM = autopilotConfig()->waypointHoldRadius * 0.01f;
     float cruiseMps = (speedCmS > 0) ? speedCmS * 0.01f : autopilotConfig()->maxVelocity * 0.01f;
     if (cruiseMps < FP_MIN_CRUISE_MPS) {
         cruiseMps = FP_MIN_CRUISE_MPS;
@@ -2038,12 +2119,27 @@ uint16_t flightPlanNavOrbitPeriodDs(uint16_t speedCmS)
 #endif
 }
 
+// Orbit period at the configured pattern radius for a leg flown at speedCmS
+// (0 = autopilot max velocity — the same cruise derivation dispatch uses).
+// MAVLink converts LOITER_TURNS turn counts to and from hold durations here.
+uint16_t flightPlanNavOrbitPeriodDs(uint16_t speedCmS)
+{
+    return orbitPeriodAtRadiusDs(speedCmS, autopilotConfig()->waypointHoldRadius * 0.01f);
+}
+
+uint16_t flightPlanNavGuidedOrbitPeriodDs(uint16_t speedCmS, float radiusM)
+{
+    const uint16_t flownCmS = (fp.speedOverrideCmS > 0) ? fp.speedOverrideCmS : speedCmS;
+    const float flownRadiusM = (radiusM != 0.0f) ? fabsf(radiusM) : autopilotConfig()->waypointHoldRadius * 0.01f;
+    return orbitPeriodAtRadiusDs(flownCmS, flownRadiusM);
+}
+
 static void advanceToNext(void)
 {
     // The leg that's ending consumed any staged altitude override; clear it
     // before the next drainModifiers() pass so a new override (or none) is
     // staged cleanly for the upcoming leg.
-    fp.altOverridePending = false;
+    fp.mod.altOverridePending = false;
     fp.patternPending = false;
     fp.patternActive = false;
 
@@ -2091,8 +2187,8 @@ static void startWingLanding(void)
 static void wingWaypointReached(const waypoint_t *wp)
 {
     uint32_t holdDs = keepsStation(wp) ? fp.holdDurationDs : 0;
-    if (fp.delayActive) {
-        const timeDelta_t earlyUs = cmpTimeUs(fp.delayEndUs, micros());
+    if (fp.mod.delayActive) {
+        const timeDelta_t earlyUs = cmpTimeUs(fp.mod.delayEndUs, micros());
         holdDs += (earlyUs > 0) ? earlyUs / 100000 : 0;
     }
     if (holdDs == 0) {
@@ -2245,27 +2341,45 @@ static void clearLegYawState(void)
     fp.legYawIndex = UINT8_MAX;
 }
 
+static void applyModifiers(const fpModifiers_t *mods)
+{
+    fp.mod = *mods;
+    autopilotSetYawRateLimit(fp.mod.yawRateCapDps);
+}
+
 static void clearModifierState(void)
 {
-    fp.altOverridePending = false;
-    fp.altOverrideCm = 0;
-    fp.altOverrideMode = 0;
-    fp.delayActive = false;
-    fp.delayDurationDs = 0;
-    fp.delayEndUs = 0;
-    fp.yawRateCapDps = 0.0f;
-    autopilotSetYawRateLimit(0.0f);
+    applyModifiers(&(const fpModifiers_t){ 0 });
+}
+
+// A delay window runs on while the mission is paused; resuming flies only what is left of it.
+static void resumeMissionModifiers(void)
+{
+    fpModifiers_t mods = fp.missionMod;
+    const int32_t remainingMs = cmp32(fp.missionDelayEndMs, millis());
+    mods.delayActive = mods.delayActive && remainingMs > 0;
+    if (mods.delayActive) {
+        mods.delayEndUs = micros() + (timeUs_t)remainingMs * 1000;
+    }
+    applyModifiers(&mods);
 }
 
 void flightPlanNavInit(void)
 {
     fp.state = FP_NAV_IDLE;
     fp.currentIndex = 0;
-    fp.pendingStartIndex = 0;
+    resetMission();
+    fp.speedOverrideCmS = 0;
     fp.active = false;
     fp.zBiasM = 0.0f;
     fp.abortReason = FP_ABORT_NONE;
     fp.injectedCount = 0;
+    fp.guidedPending = false;
+    fp.isGuidedPlan = false;
+    fp.guidedPausedMission = false;
+    fp.missionStartPending = false;
+    fp.missionComplete = false;
+    fp.guidedOrbitRadiusM = 0.0f;
     fp.patternPending = false;
     fp.patternActive = false;
     fp.hdgFaultTimeS = 0.0f;
@@ -2296,9 +2410,14 @@ void flightPlanNavEngage(void)
     fp.currentIndex = 0;
     fp.state = FP_NAV_IDLE;
     fp.abortReason = FP_ABORT_NONE;
-    // Engagement always starts the PG mission; an injected plan does not
-    // survive a switch cycle (no resume).
-    fp.injectedCount = 0;
+    const bool guided = fp.guidedPending;
+    fp.guidedPending = false;
+    fp.isGuidedPlan = false;
+    fp.guidedPausedMission = false;
+    fp.missionStartPending = false;
+    if (!guided) {
+        fp.injectedCount = 0;
+    }
     fp.patternPending = false;
     fp.patternActive = false;
     fp.hdgFaultTimeS = 0.0f;
@@ -2337,15 +2456,21 @@ void flightPlanNavEngage(void)
     }
 #endif
 
+    if (guided) {
+        fp.isGuidedPlan = true;
+        fp.active = true;
+        dispatchWaypoint();
+        return;
+    }
+
     if (flightPlanConfig()->waypointCount == 0) {
         completePlan();
         fp.active = true;
         return;
     }
 
-    // A MISSION_SET_CURRENT received while idle chooses the starting leg.
-    fp.currentIndex = (fp.pendingStartIndex < flightPlanConfig()->waypointCount) ? fp.pendingStartIndex : 0;
-    fp.pendingStartIndex = 0;
+    fp.currentIndex = (fp.missionIndex < flightPlanConfig()->waypointCount) ? fp.missionIndex : 0;
+    resumeMissionModifiers();
     fp.active = true;
     // Try to dispatch immediately; if the GPS origin isn't ready yet we stay
     // IDLE and flightPlanNavUpdate() will retry.
@@ -2354,9 +2479,12 @@ void flightPlanNavEngage(void)
 
 void flightPlanNavDisengage(void)
 {
+    rememberMissionIndex();
     fp.active = false;
     fp.state = FP_NAV_IDLE;
     fp.injectedCount = 0;
+    fp.isGuidedPlan = false;
+    fp.guidedPausedMission = false;
     fp.patternPending = false;
     fp.patternActive = false;
     fp.hdgFaultTimeS = 0.0f;
@@ -2379,12 +2507,35 @@ void flightPlanNavDisengage(void)
     positionNavClearTarget();
 }
 
-bool flightPlanNavInjectPlan(const waypoint_t *waypoints, uint8_t count)
+static void leaveRescuePlan(void)
 {
-    if (!fp.active || waypoints == NULL || count == 0 || count > FP_INJECTED_PLAN_MAX) {
+#if ENABLE_RESCUE_PLAN
+    fp.stagedCount = 0;
+    if (fp.isRescuePlan) {
+        fp.isRescuePlan = false;
+        endHeadingRecovery();
+    }
+#endif
+}
+
+bool flightPlanNavMayReplacePlan(void)
+{
+#if ENABLE_RESCUE_PLAN
+    if (fp.rescueDescentActive) {
         return false;
     }
+#ifndef USE_WING
+    if (fp.active && fp.isRescuePlan && headingUnknown()) {
+        return false;
+    }
+#endif
+#endif
+    return true;
+}
 
+static void loadInjectedPlan(const waypoint_t *waypoints, uint8_t count)
+{
+    rememberMissionIndex();
     memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
     fp.injectedCount = count;
     fp.currentIndex = 0;
@@ -2400,7 +2551,221 @@ bool flightPlanNavInjectPlan(const waypoint_t *waypoints, uint8_t count)
     // If dispatch fails (GPS origin lost) the state falls back to IDLE and
     // the update loop retries against the injected plan.
     dispatchWaypoint();
+}
+
+bool flightPlanNavInjectPlan(const waypoint_t *waypoints, uint8_t count)
+{
+    if (!fp.active || waypoints == NULL || count == 0 || count > FP_INJECTED_PLAN_MAX) {
+        return false;
+    }
+    fp.isGuidedPlan = false;
+    fp.guidedPausedMission = false;
+    loadInjectedPlan(waypoints, count);
     return true;
+}
+
+bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, float orbitRadiusM)
+{
+    if (waypoints == NULL || count == 0 || count > FP_INJECTED_PLAN_MAX || !flightPlanNavMayReplacePlan()) {
+        return false;
+    }
+    fp.guidedOrbitRadiusM = floatIsFinite(orbitRadiusM) ? orbitRadiusM : 0.0f;
+    if (!fp.active) {
+        leaveRescuePlan();
+        memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
+        fp.injectedCount = count;
+        fp.guidedPending = true;
+        fp.missionStartPending = false;
+        return true;
+    }
+    if (!fp.isGuidedPlan) {
+        fp.guidedPausedMission = missionRunning();
+    }
+    leaveRescuePlan();
+    loadInjectedPlan(waypoints, count);
+    fp.isGuidedPlan = true;
+    return true;
+}
+
+static void dropPendingGuidedPlan(void)
+{
+    if (fp.guidedPending) {
+        fp.guidedPending = false;
+        fp.injectedCount = 0;
+    }
+}
+
+void flightPlanNavCancelGuided(void)
+{
+    dropPendingGuidedPlan();
+    fp.missionStartPending = false;
+}
+
+bool flightPlanNavIsGuided(void)
+{
+    return fp.active ? fp.isGuidedPlan : fp.guidedPending;
+}
+
+bool flightPlanNavIsGuidedLanding(void)
+{
+    const waypoint_t *wp = NULL;
+    if (fp.active && fp.isGuidedPlan) {
+        wp = currentWaypoint();
+    } else if (!fp.active && fp.guidedPending) {
+        wp = &fp.injected[0];
+    }
+    return wp && wp->type == WAYPOINT_TYPE_LAND;
+}
+
+static void restartMissionAt(uint8_t index)
+{
+    fp.injectedCount = 0;
+    fp.isGuidedPlan = false;
+    fp.guidedPausedMission = false;
+    fp.currentIndex = index;
+    fp.patternPending = false;
+    fp.patternActive = false;
+    fp.abortReason = FP_ABORT_NONE;
+    fp.carrotValid = false;
+    fp.dispatchAfresh = true;
+    fp.carrotSpeedMps = 0.0f;
+    fp.measFiltValid = false;
+    resetLegState();
+    resumeMissionModifiers();
+    fp.state = FP_NAV_TARGETING;
+    dispatchWaypoint();
+}
+
+bool flightPlanNavStartMission(uint8_t index)
+{
+    if (index >= flightPlanConfig()->waypointCount || !flightPlanNavMayReplacePlan()) {
+        return false;
+    }
+    setMissionIndex(index);
+    flightPlanNavCancelGuided();
+    leaveRescuePlan();
+    if (fp.active) {
+        restartMissionAt(index);
+    } else {
+        fp.missionStartPending = true;
+    }
+    return true;
+}
+
+bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
+{
+    const flightPlanConfig_t *config = flightPlanConfig();
+    const waypoint_t *altChange = NULL;
+    for (uint8_t i = index; i < config->waypointCount; i++) {
+        const waypoint_t *wp = &config->waypoints[i];
+        if (wp->type == WAYPOINT_TYPE_ALT_CHANGE) {
+            altChange = wp;
+        } else if (wp->type < WAYPOINT_TYPE_ALT_CHANGE) {
+            if (wp->type != WAYPOINT_TYPE_TAKEOFF) {
+                return false;
+            }
+            *altCm = altChange ? altChange->altitude : wp->altitude;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool flightPlanNavResumeMission(void)
+{
+    if (!fp.active || !fp.isGuidedPlan || !fp.guidedPausedMission || fp.missionIndex >= flightPlanConfig()->waypointCount) {
+        return false;
+    }
+    restartMissionAt(fp.missionIndex);
+    return true;
+}
+
+void flightPlanNavLeaveGuided(void)
+{
+    dropPendingGuidedPlan();
+    if (fp.active && fp.isGuidedPlan) {
+        restartMissionAt((fp.missionIndex < flightPlanConfig()->waypointCount) ? fp.missionIndex : 0);
+    }
+}
+
+uint8_t flightPlanNavGetMissionIndex(void)
+{
+    return missionRunning() ? fp.currentIndex : fp.missionIndex;
+}
+
+bool flightPlanNavIsMissionPaused(void)
+{
+    return fp.missionPaused && !missionRunning();
+}
+
+bool flightPlanNavIsFlyingMission(void)
+{
+    return missionRunning() || fp.missionStartPending;
+}
+
+bool flightPlanNavIsMissionComplete(void)
+{
+    return fp.active && fp.injectedCount == 0 && fp.state == FP_NAV_COMPLETE && fp.missionComplete;
+}
+
+void flightPlanNavSetSpeedOverride(uint16_t speedCmS)
+{
+    const uint16_t minCmS = (uint16_t)(FP_MIN_CRUISE_MPS * 100.0f);
+    fp.speedOverrideCmS = (speedCmS > 0) ? constrain(speedCmS, minCmS, MAX(autopilotConfig()->maxVelocity, minCmS)) : 0;
+    if (!fp.active || rescuePlanFlying()) {
+        return;
+    }
+#ifndef USE_WING
+    if (fp.state == FP_NAV_HOLDING && fp.patternActive) {
+        const float radiusM = holdPatternRadiusM();
+        setPatternCruise(legCruiseMpsFor(currentWaypoint()), radiusM);
+        issuePatternCommand(radiusM);
+        return;
+    }
+#endif
+    if (fp.state != FP_NAV_TARGETING) {
+        return;
+    }
+    // A carrot leg takes the new speed on its next update; a point leg holds the speed it was given
+    if (fp.legIsPassGate) {
+        fp.legCruiseMps = legCruiseCapMps(currentWaypoint(), &fp.legTargetEnuM);
+    } else {
+        dispatchWaypoint();
+    }
+}
+
+bool flightPlanNavIsTakingOff(void)
+{
+    if (!fp.active) {
+        if (fp.guidedPending) {
+            return fp.injected[0].type == WAYPOINT_TYPE_TAKEOFF;
+        }
+        int32_t takeoffAltCm;
+        return fp.missionStartPending && flightPlanNavMissionTakeoffAltitude(fp.missionIndex, &takeoffAltCm);
+    }
+    const waypoint_t *wp = currentWaypoint();
+    return wp && wp->type == WAYPOINT_TYPE_TAKEOFF && (fp.state == FP_NAV_TARGETING || fp.state == FP_NAV_IDLE);
+}
+
+void flightPlanNavResetFlight(void)
+{
+    if (fp.active) {
+        flightPlanNavDisengage();
+    }
+    resetMission();
+    fp.speedOverrideCmS = 0;
+    fp.missionStartPending = false;
+    flightPlanNavCancelGuided();
+}
+
+void flightPlanNavMissionChanged(void)
+{
+    resetMission();
+    fp.guidedPausedMission = false;
+    fp.missionComplete = false;
+    if (fp.injectedCount == 0) {
+        fp.currentIndex = 0;
+    }
 }
 
 bool flightPlanNavIsInjectedPlanActive(void)
@@ -2506,8 +2871,8 @@ void flightPlanNavUpdate(timeUs_t currentTimeUs)
 
     // DELAY-window expiry: clear the cap and re-issue the current leg at the
     // unmodified cruise so we don't crawl for the rest of the leg.
-    if (fp.delayActive && cmpTimeUs(currentTimeUs, fp.delayEndUs) >= 0) {
-        fp.delayActive = false;
+    if (fp.mod.delayActive && cmpTimeUs(currentTimeUs, fp.mod.delayEndUs) >= 0) {
+        fp.mod.delayActive = false;
         if (fp.state == FP_NAV_TARGETING) {
             dispatchWaypoint();
         }
@@ -2682,26 +3047,22 @@ uint16_t flightPlanNavGetEtaSeconds(void)
 
 bool flightPlanNavSetCurrentIndex(uint8_t index)
 {
+    if (index >= flightPlanConfig()->waypointCount || fp.missionStartPending) {
+        return false;
+    }
+    if (flightPlanNavIsGuided()) {
+        setMissionIndex(index);
+        return true;
+    }
     // SET_CURRENT addresses the uploaded PG mission; an injected runtime plan
     // (geofence RTH / failsafe rescue) owns its own sequencing.
-    if (fp.injectedCount > 0 || index >= flightPlanConfig()->waypointCount) {
+    if (fp.active && fp.injectedCount > 0) {
         return false;
     }
 
+    setMissionIndex(index);
     if (fp.active) {
-        fp.currentIndex = index;
-        fp.patternPending = false;
-        fp.patternActive = false;
-        fp.abortReason = FP_ABORT_NONE;
-        fp.carrotValid = false;
-        fp.dispatchAfresh = true;
-        fp.carrotSpeedMps = 0.0f;
-        fp.measFiltValid = false;
-        resetLegState();
-        fp.state = FP_NAV_TARGETING;
-        dispatchWaypoint();
-    } else {
-        fp.pendingStartIndex = index;
+        restartMissionAt(index);
     }
     return true;
 }
