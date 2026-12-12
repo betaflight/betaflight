@@ -207,6 +207,22 @@ TEST_F(MavlinkLinkUpTest, RebootOnTheReceiverPortHappensAfterAck)
     EXPECT_EQ(systemResetCalls, 1);
 }
 
+TEST_F(MavlinkLinkUpTest, AnArmQueuedBehindARebootIsRefused)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    tryArmSucceeds = true;
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    queueOnReceiverPort(MAV_CMD_COMPONENT_ARM_DISARM, 1);
+    tick(1);
+    EXPECT_EQ(lastAck().command, MAV_CMD_COMPONENT_ARM_DISARM);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_EQ(systemResetCalls, 1);
+}
+
 TEST_F(MavlinkLinkUpTest, RebootIsCancelledWhenTheCraftArmsBeforeItRuns)
 {
     rxPortShared = true;
@@ -219,6 +235,7 @@ TEST_F(MavlinkLinkUpTest, RebootIsCancelledWhenTheCraftArmsBeforeItRuns)
     EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(motorShutdownCalls, 0);
     EXPECT_EQ(systemResetCalls, 0);
+    EXPECT_GE(countOf(MAVLINK_MSG_ID_STATUSTEXT), 1);
 
     armWhenQueueDrains = false;
     DISABLE_ARMING_FLAG(ARMED);

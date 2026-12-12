@@ -828,6 +828,9 @@ static uint8_t handleArmDisarm(float param1)
     if (ARMING_FLAG(ARMED)) {
         return MAV_RESULT_ACCEPTED;
     }
+    if (mavlinkRebootPending) {
+        return MAV_RESULT_TEMPORARILY_REJECTED;
+    }
     if (isArmingDisabled()) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
