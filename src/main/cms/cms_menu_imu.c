@@ -1032,6 +1032,7 @@ static uint16_t temp_psas_trim_lowpass_time;
 static uint8_t temp_psas_trim_rate;
 static uint8_t temp_psas_trim_limit;
 static uint16_t temp_psas_trim_tau_reset;
+static int8_t temp_psas_trim_neutral[XYZ_AXIS_COUNT];
 
 static const void *cmsx_PsasRead(void)
 {
@@ -1039,6 +1040,7 @@ static const void *cmsx_PsasRead(void)
     for (uint8_t i = 0; i < 3; i++) {
         temp_psas_stick_gain[i] = psasProfile->psas_stick_gain[i];
         temp_psas_damping_gain[i] = psasProfile->psas_damping_gain[i];
+        temp_psas_trim_neutral[i] = psasProfile->psas_trim_neutral[i];
     }
 
     temp_psas_pitch_stability_gain = psasProfile->psas_pitch_stability_gain;
@@ -1101,6 +1103,7 @@ static const void *cmsx_PsasWriteback(displayPort_t *pDisp, const OSD_Entry *sel
     for (uint8_t i = 0; i < 3; i++) {
         psasProfile->psas_stick_gain[i] = temp_psas_stick_gain[i];
         psasProfile->psas_damping_gain[i] = temp_psas_damping_gain[i];
+        psasProfile->psas_trim_neutral[i] = temp_psas_trim_neutral[i];
     }
 
     psasProfile->psas_pitch_stability_gain = temp_psas_pitch_stability_gain;
@@ -1217,6 +1220,9 @@ static OSD_Entry cmsx_menuPsasEntries[] =
     { "RATE", OME_UINT8, NULL, &(OSD_UINT8_t){ &temp_psas_trim_rate, 5, 100, 1 }},
     { "LIMIT", OME_UINT8, NULL, &(OSD_UINT8_t){ &temp_psas_trim_limit, 10, 80, 1 }},
     { "TAU RESET", OME_UINT16, NULL, &(OSD_UINT16_t){ &temp_psas_trim_tau_reset, 50, 2000, 10 }},
+    { "ROLL NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_ROLL], -75, 75, 1 }},
+    { "PITCH NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_PITCH], -75, 75, 1 }},
+    { "YAW NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_YAW], -75, 75, 1 }},
 
     { "BACK", OME_Back, NULL, NULL },
     { NULL, OME_END, NULL, NULL}
