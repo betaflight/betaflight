@@ -1153,7 +1153,13 @@ static void feedRangefinderMeasurements(timeUs_t nowUs)
         // regardless.
         const bool estimateAtOrigin = fabsf(kalmanGetPosition(&kfUp)) < Z_ON_GROUND_TOLERANCE_CM;
 
-        if (!ARMING_FLAG(ARMED) || !estimate.isValidZ || estimateAtOrigin) {
+        if (!estimate.isValidZ || estimateAtOrigin) {
+            rangefinderAltOffsetCm = altCm;
+        } else if (positionConfig()->altitude_reference != ALTITUDE_REFERENCE_EACH_ARM) {
+            // A persistent reference already defines the estimator origin. Align the
+            // first rangefinder reading to that estimate, including while disarmed.
+            rangefinderAltOffsetCm = altCm - kalmanGetPosition(&kfUp);
+        } else if (!ARMING_FLAG(ARMED)) {
             rangefinderAltOffsetCm = altCm;
         } else if (rangefinderFeedsZ && zFrameMayBeRebased()
                    && positionConfig()->altitude_reference == ALTITUDE_REFERENCE_EACH_ARM) {

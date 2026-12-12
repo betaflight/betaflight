@@ -452,6 +452,8 @@ TEST_F(PositionEstimatorTest, PersistentReferenceKeepsEstimatorFrameOnDelayedRan
     EXPECT_GT(altitudeAfterRangefinder, 150.0f);
     EXPECT_NEAR(altitudeAfterRangefinder, altitudeBeforeRangefinder, 50.0f);
     EXPECT_NEAR(positionEstimatorGetVerticalVelocity(), 0.0f, 50.0f);
+    stepEstimator(100);
+    EXPECT_NEAR(positionEstimatorGetAltitudeCm(), altitudeBeforeRangefinder, 50.0f);
 }
 
 // The rebase must not fire under an altitude-holding mode: alt hold captured its
