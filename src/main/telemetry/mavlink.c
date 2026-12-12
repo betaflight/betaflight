@@ -473,6 +473,14 @@ static uint32_t mavlinkComputeCustomMode(void)
     if (FLIGHT_MODE(ALT_HOLD_MODE)) {
         return BF_MAV_MODE_ALT_HOLD;
     }
+    if (ARMING_FLAG(ARMED) && !wasThrottleRaised()) {
+        if (IS_RC_MODE_ACTIVE(BOXPOSHOLD)) {
+            return BF_MAV_MODE_POS_HOLD;
+        }
+        if (IS_RC_MODE_ACTIVE(BOXALTHOLD)) {
+            return BF_MAV_MODE_ALT_HOLD;
+        }
+    }
     if (FLIGHT_MODE(HORIZON_MODE)) {
         return BF_MAV_MODE_HORIZON;
     }
@@ -807,6 +815,10 @@ static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
     rcModeClearExternalOverrides();
     if (!manual) {
         rcModeSetExternalOverride(box, true);
+    }
+    if (box == BOXALTHOLD || box == BOXPOSHOLD) {
+        // the hold waits for the throttle to be raised; self-level until then
+        rcModeSetExternalOverride(BOXANGLE, true);
     }
     return MAV_RESULT_ACCEPTED;
 }
