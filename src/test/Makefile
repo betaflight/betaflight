@@ -877,7 +877,8 @@ telemetry_mavlink_guided_unittest_DEFINES := \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
 		ENABLE_REMOTE_ARM=1 \
 		ENABLE_FLIGHT_PLAN=1 \
-		USE_POSITION_HOLD=
+		USE_POSITION_HOLD= \
+		USE_SERIALRX_MAVLINK=
 
 telemetry_mavlink_mission_unittest_C_FLAGS := -ffast-math
 
