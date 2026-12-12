@@ -39,9 +39,13 @@ extern "C" {
         }
     }
     static std::deque<std::pair<mavlink_message_t, timeMs_t>> rxQueue;
+    static bool armWhenQueueDrains;
     bool mavlinkGetNextQueueMessage(mavlink_message_t *msg, timeMs_t *rxTimeMs)
     {
         if (rxQueue.empty()) {
+            if (armWhenQueueDrains) {
+                ENABLE_ARMING_FLAG(ARMED);
+            }
             return false;
         }
         *msg = rxQueue.front().first;
@@ -59,6 +63,7 @@ protected:
         rxPortShared = false;
         telemetrySharedPort = nullptr;
         rxQueue.clear();
+        armWhenQueueDrains = false;
     }
 
     void queueOnReceiverPort(uint16_t command, float p1)
@@ -200,4 +205,23 @@ TEST_F(MavlinkLinkUpTest, RebootOnTheReceiverPortHappensAfterAck)
     EXPECT_EQ(acksIn(txAtWait, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN), 1);
     EXPECT_EQ(motorShutdownCalls, 1);
     EXPECT_EQ(systemResetCalls, 1);
+}
+
+TEST_F(MavlinkLinkUpTest, RebootIsCancelledWhenTheCraftArmsBeforeItRuns)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    armWhenQueueDrains = true;
+    tick(1);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(motorShutdownCalls, 0);
+    EXPECT_EQ(systemResetCalls, 0);
+
+    armWhenQueueDrains = false;
+    DISABLE_ARMING_FLAG(ARMED);
+    tick(1);
+    EXPECT_EQ(systemResetCalls, 0);
 }

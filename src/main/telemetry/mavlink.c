@@ -1388,6 +1388,10 @@ static void mavlinkRebootIfPending(void)
         return;
     }
     mavlinkRebootPending = false;
+    if (ARMING_FLAG(ARMED)) {
+        mavlinkSendStatusText(MAV_SEVERITY_WARNING, "Reboot cancelled: armed");
+        return;
+    }
     waitForSerialPortToFinishTransmitting(mavlinkPort);
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionSaveIfDisarmed();
