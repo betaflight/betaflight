@@ -1377,25 +1377,33 @@ static void mavlinkProcessIncoming(void)
             mavlinkDispatch(&mavRxMsg, millis());
         }
     }
+}
 
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
-    // Execute a pending reboot only after the COMMAND_ACK has been flushed, so the
-    // GCS sees the acknowledgement before the link drops.
-    if (mavlinkRebootPending) {
-        mavlinkRebootPending = false;
-        waitForSerialPortToFinishTransmitting(mavlinkPort);
-#if ENABLE_TELEMETRY_MAVLINK_MISSION
-        mavMissionSaveIfDisarmed();
-#endif
-        motorShutdown();
-        if (mavlinkRebootToBootloader) {
-            systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
-        } else {
-            systemReset();
-        }
+// Execute a pending reboot only after the COMMAND_ACK has been flushed, so the
+// GCS sees the acknowledgement before the link drops.
+static void mavlinkRebootIfPending(void)
+{
+    if (!mavlinkRebootPending) {
+        return;
     }
+    mavlinkRebootPending = false;
+    if (ARMING_FLAG(ARMED)) {
+        mavlinkSendStatusText(MAV_SEVERITY_WARNING, "Reboot cancelled: armed");
+        return;
+    }
+    waitForSerialPortToFinishTransmitting(mavlinkPort);
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    mavMissionSaveIfDisarmed();
 #endif
+    motorShutdown();
+    if (mavlinkRebootToBootloader) {
+        systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
+    } else {
+        systemReset();
+    }
 }
+#endif
 
 #ifdef USE_SERIALRX_MAVLINK
 static void mavlinkProcessQueueMessages(void)
@@ -2381,6 +2389,9 @@ void handleMAVLinkTelemetry(void)
     mavlinkProcessQueueMessages();
 #endif
     mavlinkProcessIncoming();
+#if ENABLE_TELEMETRY_MAVLINK_COMMANDS
+    mavlinkRebootIfPending();
+#endif
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionUpdate(millis());
 #endif
