@@ -386,7 +386,7 @@ protected:
         cfg->mavlink_extra2_rate = 0;
         cfg->mavlink_extra3_rate = 0;
         cfg->mavlink_min_txbuff = 35;
-        cfg->mavlink_sysid = FC_SYS;
+        mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
 
         mavlink_reset_channel_status(MAVLINK_COMM_0);
 
@@ -1064,7 +1064,7 @@ TEST_F(MavlinkTelemetryTest, CommandForAnotherSystemIsIgnored)
 
 TEST_F(MavlinkTelemetryTest, SystemIdFollowsMavlinkSysid)
 {
-    telemetryConfigMutable()->mavlink_sysid = 7;
+    mavlinkGcsConfigMutable()->fcSysid = 7;
     enableStreams(1);
     sent.clear();
     tick(1100);

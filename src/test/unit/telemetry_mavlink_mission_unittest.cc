@@ -34,9 +34,9 @@ extern "C" {
     #include "flight/flight_plan_nav.h"
     #include "pg/pg_ids.h"
     #include "telemetry/mavlink_mission.h"
-    #include "telemetry/telemetry.h"
+    #include "pg/mavlink_gcs.h"
 
-    PG_REGISTER(telemetryConfig_t, telemetryConfig, PG_TELEMETRY_CONFIG, 0);
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
 
     uint16_t flightModeFlags = 0;
     uint8_t stateFlags = 0;
@@ -112,7 +112,7 @@ protected:
         flightPlanConfig_t *plan = flightPlanConfigMutable();
         memset(plan, 0, sizeof(*plan));
 
-        telemetryConfigMutable()->mavlink_sysid = 1;
+        mavlinkGcsConfigMutable()->fcSysid = 1;
 
         s_navActive = false;
         s_navInjected = false;
