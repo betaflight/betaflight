@@ -574,7 +574,8 @@ rc_unittest_SRC := \
 
 rc_unittest_DEFINES := \
 		USE_FEEDFORWARD \
-		USE_RC_SMOOTHING_FILTER
+		USE_RC_SMOOTHING_FILTER \
+		ENABLE_PSAS=1
 
 rc_controls_unittest_SRC := \
 		$(USER_DIR)/fc/rc_controls.c \
