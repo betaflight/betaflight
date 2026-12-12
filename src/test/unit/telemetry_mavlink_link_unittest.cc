@@ -187,3 +187,17 @@ TEST_F(MavlinkLinkUpTest, AQueuedGcsHeartbeatCountsFromWhenItArrived)
     tick(200);
     EXPECT_EQ(mavlinkGcsLastSeenMs(), arrivedMs);
 }
+
+TEST_F(MavlinkLinkUpTest, RebootOnTheReceiverPortHappensAfterAck)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    tick(1);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(acksIn(txAtWait, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN), 1);
+    EXPECT_EQ(motorShutdownCalls, 1);
+    EXPECT_EQ(systemResetCalls, 1);
+}
