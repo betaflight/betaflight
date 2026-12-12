@@ -168,12 +168,15 @@ extern "C" {
 
     static int disarmCalls;
     static flightLogDisarmReason_e lastDisarmReason;
+    static timeUs_t lastDisarmTimeUs;
     void disarm(flightLogDisarmReason_e reason)
     {
         disarmCalls++;
         lastDisarmReason = reason;
+        lastDisarmTimeUs++;
         DISABLE_ARMING_FLAG(ARMED);
     }
+    timeUs_t getLastDisarmTimeUs(void) { return lastDisarmTimeUs; }
     static int tryArmCalls;
     static bool tryArmSucceeds;
     void tryArm(void)
@@ -181,6 +184,9 @@ extern "C" {
         tryArmCalls++;
         if (tryArmSucceeds) {
             ENABLE_ARMING_FLAG(ARMED);
+            if (STATE(GPS_FIX)) {
+                ENABLE_STATE(GPS_FIX_HOME);
+            }
         }
     }
 #ifdef USE_SERIALRX_MAVLINK

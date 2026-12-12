@@ -765,6 +765,94 @@ TEST_F(MavlinkGroundStartTest, MissionThatTakesOffArmsThenStarts)
     EXPECT_TRUE(throttleRaised);
 }
 
+TEST_F(MavlinkGroundStartTest, RelativeTakeoffWithNoHomeClimbsAboveHere)
+{
+    DISABLE_STATE(GPS_FIX_HOME);
+    sent.clear();
+    commandInt(MAV_CMD_NAV_TAKEOFF, 0, INT32_MAX, INT32_MAX, 10.0f, 0, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    tick(100);
+    ASSERT_EQ(guidedPlan.size(), 2u);
+    EXPECT_EQ(guidedPlan[0].altitude, HERE_ALT_CM + 1000);
+}
+
+TEST_F(MavlinkGroundStartTest, AMissionReplacedWhileWaitingIsCheckedAgain)
+{
+    missionTakesOff = true;
+    positionReady = false;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    missionTakesOff = false;
+    positionReady = true;
+    sent.clear();
+    tick(100);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(overrideMask, 0u);
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, ADisarmAndArmBeforeTheNextUpdateCancelsTheTakeoff)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    disarm(DISARM_REASON_SERIAL_COMMAND);
+    ENABLE_ARMING_FLAG(ARMED);
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffWaitsForTheAltitudeAfterArming)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    altitudeAvailable = false;
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+
+    altitudeAvailable = true;
+    tick(100);
+    EXPECT_EQ(guidedPlan.size(), 2u);
+}
+
+TEST_F(MavlinkGroundStartTest, TakeoffWhileArmingIsDisabledRepeatsTheReason)
+{
+    armingDisableFlags = ARMING_DISABLED_THROTTLE;
+    tick(1000);
+    sent.clear();
+    tick(1000);
+    EXPECT_EQ(lastOf(MAVLINK_MSG_ID_STATUSTEXT), nullptr);
+
+    EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
+    tick(1000);
+    EXPECT_EQ(lastStatusText(), "Arming disabled: THROTTLE");
+}
+
+TEST_F(MavlinkGroundStartTest, AModeChangeFromTheRadioWhileWaitingCancelsTheTakeoff)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    ENABLE_FLIGHT_MODE(ANGLE_MODE);
+    positionReady = true;
+    tick(100);
+    EXPECT_TRUE(guidedPlan.empty());
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkGroundStartTest, ClosingTheLinkWhileWaitingDisarms)
+{
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    freeMAVLinkTelemetryPort();
+    EXPECT_EQ(disarmCalls, 1);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
 TEST_F(MavlinkGroundStartTest, MissionThatCannotStartDisarms)
 {
     missionTakesOff = true;
