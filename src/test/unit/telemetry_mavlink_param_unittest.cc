@@ -260,6 +260,15 @@ TEST_F(MavlinkParamTest, RequestsForAnotherSystemAreIgnored)
     EXPECT_TRUE(sent.empty());
 }
 
+TEST_F(MavlinkParamTest, RequestsFollowMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    requestList(1);
+    EXPECT_FALSE(mavParamSendNext());
+    requestList(7);
+    EXPECT_TRUE(mavParamSendNext());
+}
+
 TEST_F(MavlinkParamTest, ValuesAreEncodedBytewiseInTheirOwnType)
 {
     paramTestConfig_t *cfg = paramTestConfigMutable();

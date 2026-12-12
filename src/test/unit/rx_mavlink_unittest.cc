@@ -471,6 +471,15 @@ TEST_F(MavlinkRxTest, ManualControlNeedsLockedGcsAndOurTarget)
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
 }
 
+TEST_F(MavlinkRxTest, ManualControlFollowsMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    sendManual(0, 0, 500, 0, 0, 0, 0, GCS_SYS, 1);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+    sendManual(0, 0, 500, 0, 0, 0, 0, GCS_SYS, 7);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+}
+
 TEST_F(MavlinkRxTest, ManualControlIsNotQueued)
 {
     sendManual(0, 0, 0, 0);

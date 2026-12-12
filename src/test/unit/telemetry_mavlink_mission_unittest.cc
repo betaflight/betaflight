@@ -800,3 +800,15 @@ TEST_F(MavlinkMissionTest, SetCurrentDispatchesAndEchoesCursor)
     EXPECT_EQ(s_setCurrentArg, 2);
     EXPECT_NE(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
 }
+
+TEST_F(MavlinkMissionTest, RequestListFollowsMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_COUNT), 0);
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 7, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_COUNT), 1);
+}
