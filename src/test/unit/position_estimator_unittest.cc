@@ -430,6 +430,30 @@ TEST_F(PositionEstimatorTest, EachArmRebasesToDelayedRangefinderAfterRealArmTran
     EXPECT_NEAR(positionEstimatorGetVerticalVelocity(), 0.0f, 50.0f);
 }
 
+TEST_F(PositionEstimatorTest, PersistentReferenceKeepsEstimatorFrameOnDelayedRangefinder)
+{
+    armingFlags = 0;
+    positionConfigMutable()->altitude_reference = ALTITUDE_REFERENCE_POWER_ON;
+    enabledSensors = SENSOR_BARO | SENSOR_RANGEFINDER;
+    stateFlags = 0;
+    rfAltCm = -1.0f;
+    baroAltCm = 100.0f;
+    positionEstimatorInit();
+    stepEstimator(10);
+
+    baroAltCm = 360.0f;
+    stepEstimator(400);
+    const float altitudeBeforeRangefinder = positionEstimatorGetAltitudeCm();
+    ASSERT_GT(altitudeBeforeRangefinder, 150.0f);
+
+    rfAltCm = 10.0f;
+    stepEstimator(1);
+    const float altitudeAfterRangefinder = positionEstimatorGetAltitudeCm();
+    EXPECT_GT(altitudeAfterRangefinder, 150.0f);
+    EXPECT_NEAR(altitudeAfterRangefinder, altitudeBeforeRangefinder, 50.0f);
+    EXPECT_NEAR(positionEstimatorGetVerticalVelocity(), 0.0f, 50.0f);
+}
+
 // The rebase must not fire under an altitude-holding mode: alt hold captured its
 // target in the old frame and would chase a 2 m frame shift as a real altitude
 // change. Alt hold is relative, so keeping the offset frame still holds the correct

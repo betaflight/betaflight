@@ -1155,7 +1155,8 @@ static void feedRangefinderMeasurements(timeUs_t nowUs)
 
         if (!ARMING_FLAG(ARMED) || !estimate.isValidZ || estimateAtOrigin) {
             rangefinderAltOffsetCm = altCm;
-        } else if (rangefinderFeedsZ && zFrameMayBeRebased()) {
+        } else if (rangefinderFeedsZ && zFrameMayBeRebased()
+                   && positionConfig()->altitude_reference == ALTITUDE_REFERENCE_EACH_ARM) {
             // Rebase onto the AGL frame rather than letting an innovation drag the
             // state there, which would differentiate into a phantom vertical velocity.
             rangefinderAltOffsetCm = 0.0f;
