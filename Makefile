@@ -787,6 +787,16 @@ $(AUTOHYDRATE_STAMPS):
 	$(V1) git submodule update --init -- "$(@:/.git=)" \
 	    || { echo "submodule update failed: $(@:/.git=)"; exit 1; }
 
+# Run the stamp rules one at a time, also with `make -j`: parallel
+# `git submodule update --init` runs contend for the .git/config lock.
+# Each stamp gets the stamp before it as an order-only prerequisite. The
+# platform SDK stamp, if the target has one, comes last.
+# `.NOTPARALLEL: <targets>` is shorter, but it needs GNU make 4.4.
+define AUTOHYDRATE_CHAIN
+$(if $(word 2,$(1)),$(eval $(word 2,$(1)): | $(word 1,$(1)))$(call AUTOHYDRATE_CHAIN,$(wordlist 2,$(words $(1)),$(1))))
+endef
+$(call AUTOHYDRATE_CHAIN,$(AUTOHYDRATE_STAMPS) $(PLATFORM_SDK_STAMP))
+
 # Keep -MMD dependency files valid when a source is removed (deleted,
 # moved, or promoted to a submodule). -MP adds phony targets for headers,
 # but not for the source itself, so a .d whose source no longer exists makes
