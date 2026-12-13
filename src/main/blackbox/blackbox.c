@@ -425,8 +425,8 @@ static struct {
     uint16_t tpaSpeedAdvThrust;
     uint16_t tpaSpeedMaxVoltage;
     int16_t tpaSpeedPitchOffset;
-    int8_t speedCurveVref;
-    int8_t speedCurvePower;
+    uint8_t speedCurveVref;
+    uint8_t speedCurvePower;
     uint16_t speedCurveMin;
     uint16_t speedCurveMax;
     uint8_t tpaMaxPitotSpeed;
