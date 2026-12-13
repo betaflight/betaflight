@@ -65,6 +65,7 @@
 #include "flight/imu.h"
 #include "flight/failsafe.h"
 #include "flight/position.h"
+#include "flight/position_estimator.h"
 
 #include "io/serial.h"
 #include "io/serial_feature_map.h"
@@ -83,6 +84,7 @@
 #include "sensors/barometer.h"
 #include "sensors/boardalignment.h"
 #include "sensors/battery.h"
+#include "sensors/compass.h"
 
 #include "telemetry/telemetry.h"
 
@@ -155,6 +157,12 @@ typedef struct {
     uint8_t standardMode;
     uint32_t properties;
 } bfMavModeDescriptor_t;
+
+#if ENABLE_TELEMETRY_MAVLINK_COMMANDS && ENABLE_FLIGHT_PLAN && ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
+#define MAVLINK_GROUND_START 1
+#else
+#define MAVLINK_GROUND_START 0
+#endif
 
 // The mode set is fixed at build time, so its sequence number never changes
 #define BF_MAV_MODES_SEQ 2
@@ -744,6 +752,89 @@ static uint8_t flyGuided(const waypoint_t *wp, float orbitRadiusM, uint32_t send
 }
 #endif
 
+#if MAVLINK_GROUND_START
+typedef enum {
+    GROUND_START_NONE,
+    GROUND_START_TAKEOFF,
+    GROUND_START_MISSION,
+} groundStart_e;
+
+static struct {
+    groundStart_e kind;
+    int32_t altCm;
+    uint8_t firstItem;
+    uint32_t senderSysid;
+    timeMs_t deadlineMs;
+    timeUs_t lastDisarmUs;
+    uint16_t flightModes;
+} pendingStart;
+
+static void cancelPendingStart(void)
+{
+    pendingStart.kind = GROUND_START_NONE;
+}
+
+static bool pendingStartLive(void)
+{
+    return pendingStart.kind != GROUND_START_NONE && ARMING_FLAG(ARMED) && getLastDisarmTimeUs() == pendingStart.lastDisarmUs;
+}
+
+static bool sticksFromGcsNeutral(void)
+{
+#ifdef USE_SERIALRX_MAVLINK
+    return mavlinkRxOnGcsNeutral();
+#else
+    return false;
+#endif
+}
+
+static bool pilotHasThrottle(void)
+{
+    return !sticksFromGcsNeutral() && calculateThrottleStatus() != THROTTLE_LOW;
+}
+
+static void sendStartText(groundStart_e kind, const char *verdict, const char *reason)
+{
+    char text[MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN + 1];
+    strcpy(text, kind == GROUND_START_MISSION ? "Mission " : "Takeoff ");
+    strcat(text, verdict);
+    if (reason) {
+        strcat(text, ": ");
+        strcat(text, reason);
+    }
+    mavlinkSendStatusText(MAV_SEVERITY_CRITICAL, text);
+}
+
+static uint8_t refuseStart(groundStart_e kind, uint8_t result, const char *reason)
+{
+    sendStartText(kind, "denied", reason);
+    return result;
+}
+
+static void abortGroundStart(const char *verdict, const char *reason)
+{
+    const groundStart_e kind = pendingStart.kind;
+    cancelPendingStart();
+    if (pilotHasThrottle()) {
+        return;
+    }
+    disarm(DISARM_REASON_SERIAL_COMMAND);
+    sendStartText(kind, verdict, reason);
+}
+
+static void stopPendingStartForModeChange(void)
+{
+    if (pendingStart.kind == GROUND_START_NONE) {
+        return;
+    }
+    if (sticksFromGcsNeutral()) {
+        abortGroundStart("cancelled", "no stick input");
+    } else {
+        cancelPendingStart();
+    }
+}
+#endif
+
 // Map a Betaflight custom_mode (bfMavMode_e) onto the box-mode override. ACRO
 // clears the override (manual flight); every other selectable mode forces exactly
 // one box active. GUIDED holds and LAND lands where the craft is.
@@ -811,6 +902,28 @@ static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
     return MAV_RESULT_ACCEPTED;
 }
 
+#if ENABLE_REMOTE_ARM
+static bool mavlinkTryArm(void)
+{
+    if (isArmingDisabled()) {
+        // Clear the de-dup so that the next stream sends the arming-disabled reasons again
+        lastArmingDisableFlags = 0;
+        return false;
+    }
+    tryArm();
+    return ARMING_FLAG(ARMED);
+}
+
+static bool gcsNeutralCannotFlyMode(void)
+{
+#ifdef USE_SERIALRX_MAVLINK
+    return mavlinkRxOnGcsNeutral() && !IS_RC_MODE_ACTIVE(BOXAUTOPILOT) && !IS_RC_MODE_ACTIVE(BOXPOSHOLD);
+#else
+    return false;
+#endif
+}
+#endif
+
 static uint8_t handleArmDisarm(float param1)
 {
     uint32_t arm;
@@ -828,12 +941,12 @@ static uint8_t handleArmDisarm(float param1)
     if (ARMING_FLAG(ARMED)) {
         return MAV_RESULT_ACCEPTED;
     }
-    if (isArmingDisabled()) {
+    if (gcsNeutralCannotFlyMode()) {
+        mavlinkSendStatusText(MAV_SEVERITY_CRITICAL, "Arming denied: no stick input");
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
     // Routes through the normal arming path — every arming-disable guard applies.
-    tryArm();
-    return ARMING_FLAG(ARMED) ? MAV_RESULT_ACCEPTED : MAV_RESULT_TEMPORARILY_REJECTED;
+    return mavlinkTryArm() ? MAV_RESULT_ACCEPTED : MAV_RESULT_TEMPORARILY_REJECTED;
 #else
     // Remote arming is opt-in at compile time (ENABLE_REMOTE_ARM).
     return MAV_RESULT_UNSUPPORTED;
@@ -846,6 +959,9 @@ static uint8_t selectMavCustomMode(uint32_t customMode, uint32_t senderSysid)
     if (result != MAV_RESULT_ACCEPTED) {
         return result;
     }
+#if MAVLINK_GROUND_START
+    stopPendingStartForModeChange();
+#endif
 #if ENABLE_REMOTE_ARM || ENABLE_MAVLINK_GCS_FAILSAFE
     if (mavlinkIsGcsSysid(senderSysid)) {
         failsafeRequestRecovery();
@@ -943,29 +1059,195 @@ static uint8_t handleNavLand(const mavlinkCommand_t *cmd)
 #endif
 }
 
-#if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
-#define TAKEOFF_MIN_CLIMB_CM 100
-
-static uint8_t takeoffReadiness(int32_t targetAltCm)
+static uint8_t beginMission(uint8_t firstItem, bool groundStart)
 {
-    if (!ARMING_FLAG(ARMED) || !sensors(SENSOR_ACC) || !STATE(GPS_FIX) || !STATE(GPS_FIX_HOME) || !isAltitudeAvailable()
-        || !posHoldReady()) {
-        return MAV_RESULT_TEMPORARILY_REJECTED;
-    }
-    if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotConfig()->hoverThrottle == 0
-        || targetAltCm < gpsSol.llh.altCm + TAKEOFF_MIN_CLIMB_CM) {
+    if (!flightPlanNavStartMission(firstItem)) {
         return MAV_RESULT_DENIED;
+    }
+    if (failsafeIsActive()) {
+        failsafeRequestRecovery();
+    }
+    rcModeClearExternalOverrides();
+    rcModeSetExternalOverride(BOXAUTOPILOT, true);
+    if (groundStart) {
+        setThrottleRaised();
     }
     return MAV_RESULT_ACCEPTED;
 }
 
-static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
+#if MAVLINK_GROUND_START
+#define TAKEOFF_MIN_CLIMB_CM 100
+#define GROUND_START_POSITION_TIMEOUT_MS 5000
+
+static bool takeoffHomeReady(void)
 {
+    if (ARMING_FLAG(ARMED)) {
+        return STATE(GPS_FIX_HOME);
+    }
+    return gpsSol.numSat >= gnssGetMinSats();
+}
+
+// The arm drops the GPS course heading, so on the ground only a compass gives one
+static bool groundHeadingAvailable(void)
+{
+    if (!positionEstimatorIsHeadingRequired()) {
+        return true;
+    }
+#ifdef USE_MAG
+    return compassEnabledAndCalibrated();
+#else
+    return false;
+#endif
+}
+
+static uint8_t takeoffReadiness(groundStart_e kind, int32_t targetAltCm)
+{
+    if (!sensors(SENSOR_ACC) || !isAltitudeAvailable()) {
+        return refuseStart(kind, MAV_RESULT_TEMPORARILY_REJECTED, "no altitude");
+    }
+    if (!STATE(GPS_FIX)) {
+        return refuseStart(kind, MAV_RESULT_TEMPORARILY_REJECTED, "no GPS fix");
+    }
+    if (!takeoffHomeReady()) {
+        return refuseStart(kind, MAV_RESULT_TEMPORARILY_REJECTED, "no home position");
+    }
+    if (!ARMING_FLAG(ARMED) && !groundHeadingAvailable()) {
+        return refuseStart(kind, MAV_RESULT_DENIED, "no heading");
+    }
+    // The position and altitude estimates start or reset with the arm, so a start from disarmed waits for them after arming
+    if (ARMING_FLAG(ARMED) && !posHoldReady()) {
+        return refuseStart(kind, MAV_RESULT_TEMPORARILY_REJECTED, "no position");
+    }
+    if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotConfig()->hoverThrottle == 0) {
+        return refuseStart(kind, MAV_RESULT_DENIED, "autopilot not set up");
+    }
+    if (targetAltCm < gpsSol.llh.altCm + TAKEOFF_MIN_CLIMB_CM) {
+        return refuseStart(kind, MAV_RESULT_DENIED, "altitude too low");
+    }
+    return MAV_RESULT_ACCEPTED;
+}
+
+static uint8_t beginTakeoff(int32_t altCm, uint32_t senderSysid)
+{
+    waypoint_t plan[] = { guidedWaypoint(NULL, WAYPOINT_TYPE_TAKEOFF), guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD) };
+    plan[0].altitude = altCm;
+    plan[1].altitude = altCm;
+    const uint8_t result = engageGuided(plan, ARRAYLEN(plan), 0.0f, senderSysid);
+    if (result == MAV_RESULT_ACCEPTED) {
+        setThrottleRaised();
+    }
+    return result;
+}
+
+static uint8_t beginGroundStart(void)
+{
+    if (pendingStart.kind == GROUND_START_TAKEOFF) {
+        const uint8_t ready = takeoffReadiness(GROUND_START_TAKEOFF, pendingStart.altCm);
+        return ready == MAV_RESULT_ACCEPTED ? beginTakeoff(pendingStart.altCm, pendingStart.senderSysid) : ready;
+    }
+    int32_t takeoffAltCm;
+    if (!flightPlanNavMissionTakeoffAltitude(pendingStart.firstItem, &takeoffAltCm)) {
+        return refuseStart(GROUND_START_MISSION, MAV_RESULT_TEMPORARILY_REJECTED, "no takeoff item");
+    }
+    const uint8_t ready = takeoffReadiness(GROUND_START_MISSION, takeoffAltCm);
+    return ready == MAV_RESULT_ACCEPTED ? beginMission(pendingStart.firstItem, true) : ready;
+}
+
+static uint8_t groundStart(groundStart_e kind, int32_t altCm, uint8_t firstItem, uint32_t senderSysid)
+{
+    pendingStart.kind = kind;
+    pendingStart.altCm = altCm;
+    pendingStart.firstItem = firstItem;
+    pendingStart.senderSysid = senderSysid;
+    if (ARMING_FLAG(ARMED)) {
+        const uint8_t result = beginGroundStart();
+        cancelPendingStart();
+        return result;
+    }
+    if (!mavlinkTryArm()) {
+        cancelPendingStart();
+        if (isArmingDisabled()) {
+            return MAV_RESULT_TEMPORARILY_REJECTED;
+        }
+        return refuseStart(kind, MAV_RESULT_TEMPORARILY_REJECTED, "arming failed");
+    }
+    pendingStart.deadlineMs = millis() + GROUND_START_POSITION_TIMEOUT_MS;
+    pendingStart.lastDisarmUs = getLastDisarmTimeUs();
+    pendingStart.flightModes = flightModeFlags;
+    return MAV_RESULT_ACCEPTED;
+}
+
+static void updatePendingStart(timeMs_t nowMs)
+{
+    if (pendingStart.kind == GROUND_START_NONE) {
+        return;
+    }
+    if (!pendingStartLive() || failsafeIsActive() || pilotHasThrottle()) {
+        cancelPendingStart();
+        return;
+    }
+    if (flightModeFlags != pendingStart.flightModes) {
+        stopPendingStartForModeChange();
+        return;
+    }
+    if (posHoldReady() && isAltitudeAvailable()) {
+        if (beginGroundStart() == MAV_RESULT_ACCEPTED) {
+            cancelPendingStart();
+        } else {
+            abortGroundStart("aborted", NULL);
+        }
+        return;
+    }
+    if (cmpTimeMs(nowMs, pendingStart.deadlineMs) >= 0) {
+        abortGroundStart("aborted", "no position");
+    }
+}
+
+static uint8_t repeatGroundStart(groundStart_e kind, int32_t altCm, uint8_t firstItem)
+{
+    if (kind != pendingStart.kind || (kind == GROUND_START_MISSION && firstItem != pendingStart.firstItem)) {
+        abortGroundStart("cancelled", "new command");
+        return MAV_RESULT_TEMPORARILY_REJECTED;
+    }
+    if (kind == GROUND_START_TAKEOFF && altCm < gpsSol.llh.altCm + TAKEOFF_MIN_CLIMB_CM) {
+        abortGroundStart("cancelled", "altitude too low");
+        return MAV_RESULT_DENIED;
+    }
+    pendingStart.altCm = altCm;
+    return MAV_RESULT_ACCEPTED;
+}
+
+static mavlinkCommand_t resolveRelativeAltAgainstArmingHome(const mavlinkCommand_t *in)
+{
+    mavlinkCommand_t cmd = *in;
+    if (ARMING_FLAG(ARMED) || !cmd.relativeAltFrame || cmd.positionResult == MAV_RESULT_DENIED || floatIsNan(cmd.param[6])) {
+        return cmd;
+    }
+    if (STATE(GPS_FIX_HOME) && gpsConfig()->gps_set_home_point_once) {
+        return cmd;
+    }
+    int32_t heightCm;
+    if (mavlinkFrameAltToAmslCm(MAV_FRAME_GLOBAL, cmd.param[6], &heightCm) != MAVLINK_FRAME_ALT_OK) {
+        return cmd;
+    }
+    cmd.altCm = gpsSol.llh.altCm + heightCm;
+    cmd.hasAlt = true;
+    cmd.positionResult = MAV_RESULT_ACCEPTED;
+    return cmd;
+}
+
+static uint8_t handleNavTakeoff(const mavlinkCommand_t *in)
+{
+    const mavlinkCommand_t resolved = resolveRelativeAltAgainstArmingHome(in);
+    const mavlinkCommand_t *cmd = &resolved;
     if (cmd->positionResult != MAV_RESULT_ACCEPTED) {
         return cmd->positionResult;
     }
     if (!cmd->hasAlt) {
         return MAV_RESULT_DENIED;
+    }
+    if (pendingStartLive()) {
+        return repeatGroundStart(GROUND_START_TAKEOFF, cmd->altCm, 0);
     }
     if (flightPlanNavIsGuided() && flightPlanNavIsTakingOff()) {
         return MAV_RESULT_ACCEPTED;
@@ -975,33 +1257,13 @@ static uint8_t handleNavTakeoff(const mavlinkCommand_t *cmd)
         hold.altitude = cmd->altCm;
         return flyGuided(&hold, 0.0f, cmd->senderSysid);
     }
-    const uint8_t ready = takeoffReadiness(cmd->altCm);
+    const uint8_t ready = takeoffReadiness(GROUND_START_TAKEOFF, cmd->altCm);
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
-    waypoint_t plan[] = { guidedWaypoint(NULL, WAYPOINT_TYPE_TAKEOFF), guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD) };
-    plan[0].altitude = cmd->altCm;
-    plan[1].altitude = cmd->altCm;
-    const uint8_t result = engageGuided(plan, ARRAYLEN(plan), 0.0f, cmd->senderSysid);
-    if (result == MAV_RESULT_ACCEPTED) {
-        setThrottleRaised();
-    }
-    return result;
+    return groundStart(GROUND_START_TAKEOFF, cmd->altCm, 0, cmd->senderSysid);
 }
 
-static uint8_t missionStartReadiness(uint8_t firstItem, bool *groundStart)
-{
-    int32_t takeoffAltCm;
-    *groundStart = !wasThrottleRaised() && flightPlanNavMissionTakeoffAltitude(firstItem, &takeoffAltCm);
-    return *groundStart ? takeoffReadiness(takeoffAltCm) : guidedReadiness();
-}
-#else
-static uint8_t missionStartReadiness(uint8_t firstItem, bool *groundStart)
-{
-    UNUSED(firstItem);
-    *groundStart = false;
-    return guidedReadiness();
-}
 #endif
 
 static uint8_t handleReposition(const mavlinkCommand_t *cmd)
@@ -1044,26 +1306,33 @@ static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
     if (!cmdParamToUint32(firstItemF, UINT8_MAX, &firstItem)) {
         return MAV_RESULT_DENIED;
     }
-    bool groundStart;
-    const uint8_t ready = missionStartReadiness(firstItem, &groundStart);
+#if MAVLINK_GROUND_START
+    if (pendingStartLive()) {
+        return repeatGroundStart(GROUND_START_MISSION, 0, firstItem);
+    }
+    int32_t takeoffAltCm;
+    if (!wasThrottleRaised() && flightPlanNavMissionTakeoffAltitude(firstItem, &takeoffAltCm)) {
+        const uint8_t ready = takeoffReadiness(GROUND_START_MISSION, takeoffAltCm);
+        if (ready != MAV_RESULT_ACCEPTED) {
+            return ready;
+        }
+        if (!gcsMayTakeOver(senderSysid)) {
+            return MAV_RESULT_TEMPORARILY_REJECTED;
+        }
+        return groundStart(GROUND_START_MISSION, 0, firstItem, senderSysid);
+    }
+    if (!ARMING_FLAG(ARMED)) {
+        return refuseStart(GROUND_START_MISSION, MAV_RESULT_TEMPORARILY_REJECTED, "no takeoff item");
+    }
+#endif
+    const uint8_t ready = guidedReadiness();
     if (ready != MAV_RESULT_ACCEPTED) {
         return ready;
     }
     if (!gcsMayTakeOver(senderSysid)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
-    if (!flightPlanNavStartMission(firstItem)) {
-        return MAV_RESULT_DENIED;
-    }
-    if (failsafeIsActive()) {
-        failsafeRequestRecovery();
-    }
-    rcModeClearExternalOverrides();
-    rcModeSetExternalOverride(BOXAUTOPILOT, true);
-    if (groundStart) {
-        setThrottleRaised();
-    }
-    return MAV_RESULT_ACCEPTED;
+    return beginMission(firstItem, false);
 }
 
 static uint8_t handleChangeSpeed(float speedTypeF, float speedMps)
@@ -1169,7 +1438,7 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
     case MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
         return handleRebootShutdown(param[0]);
 #if ENABLE_FLIGHT_PLAN
-#if ENABLE_REMOTE_ARM && defined(USE_POSITION_HOLD) && !defined(USE_WING)
+#if MAVLINK_GROUND_START
     case MAV_CMD_NAV_TAKEOFF:
         return handleNavTakeoff(cmd);
 #endif
@@ -1427,6 +1696,11 @@ static void mavlinkLinkUp(void)
 
 void freeMAVLinkTelemetryPort(void)
 {
+#if MAVLINK_GROUND_START
+    if (pendingStart.kind != GROUND_START_NONE) {
+        abortGroundStart("aborted", "link closed");
+    }
+#endif
     closeSerialPort(mavlinkPort);
     mavlinkPort = NULL;
     mavlinkPortOwned = false;
@@ -1436,6 +1710,9 @@ void freeMAVLinkTelemetryPort(void)
 void initMAVLinkTelemetry(void)
 {
     gcsSysid = 0;
+#if MAVLINK_GROUND_START
+    cancelPendingStart();
+#endif
     telemetryPort = telemetryProviderPort(TELEMETRY_PROTOCOL_MAVLINK);
     mavlinkPortSharing = determinePortSharing(telemetryPort, FUNCTION_TELEMETRY_MAVLINK);
 }
@@ -2381,6 +2658,9 @@ void handleMAVLinkTelemetry(void)
     mavlinkProcessQueueMessages();
 #endif
     mavlinkProcessIncoming();
+#if MAVLINK_GROUND_START
+    updatePendingStart(millis());
+#endif
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionUpdate(millis());
 #endif
