@@ -35,6 +35,7 @@ typedef struct mavlinkGcsConfig_s {
     uint8_t sysid;              // 0: lock to the first ground station seen
     uint8_t failsafeTimeoutS;
     uint8_t failsafeAction;     // mavlinkGcsFailsafeAction_e
+    uint8_t fcSysid;            // MAVLink system ID of this flight controller, 1 to 255
 } mavlinkGcsConfig_t;
 
 PG_DECLARE(mavlinkGcsConfig_t, mavlinkGcsConfig);

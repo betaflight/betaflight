@@ -52,6 +52,7 @@ extern "C" {
 
     PG_DECLARE(paramTestConfig_t, paramTestConfig);
     PG_REGISTER(paramTestConfig_t, paramTestConfig, PG_RESERVED_FOR_TESTING_1, 0);
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
 
     static const char * const lookupYawMode[] = { "FIXED", NULL, "COURSE" };
 
@@ -117,6 +118,7 @@ protected:
         paramTestConfig_t *cfg = paramTestConfigMutable();
         memset(cfg, 0, sizeof(*cfg));
         cfg->maxVelocity = 500;
+        mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
         streamRateChanges = 0;
         txHasRoom = true;
         sentMessages = &sent;
@@ -256,6 +258,15 @@ TEST_F(MavlinkParamTest, RequestsForAnotherSystemAreIgnored)
     requestList(7);
     EXPECT_FALSE(mavParamSendNext());
     EXPECT_TRUE(sent.empty());
+}
+
+TEST_F(MavlinkParamTest, RequestsFollowMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    requestList(1);
+    EXPECT_FALSE(mavParamSendNext());
+    requestList(7);
+    EXPECT_TRUE(mavParamSendNext());
 }
 
 TEST_F(MavlinkParamTest, ValuesAreEncodedBytewiseInTheirOwnType)
