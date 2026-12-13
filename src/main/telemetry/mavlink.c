@@ -693,8 +693,14 @@ static uint8_t handleRequestAutopilotCapabilities(float param1)
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
 // Reboot is deferred until after the COMMAND_ACK has been flushed, so the GCS
 // receives the acknowledgement before the link drops.
-static bool mavlinkRebootPending = false;
-static bool mavlinkRebootToBootloader = false;
+typedef enum {
+    MAVLINK_REBOOT_NONE,
+    MAVLINK_REBOOT_FIRMWARE,
+    MAVLINK_REBOOT_BOOTLOADER,
+} mavlinkReboot_e;
+
+static mavlinkReboot_e mavlinkRebootRequested = MAVLINK_REBOOT_NONE;
+static mavlinkReboot_e mavlinkRebootPending = MAVLINK_REBOOT_NONE;
 
 #if ENABLE_FLIGHT_PLAN
 // Guided flight hands the craft to the flight plan executor, which flies only once airborne
@@ -916,6 +922,9 @@ static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
 #if ENABLE_REMOTE_ARM
 static bool mavlinkTryArm(void)
 {
+    if (mavlinkRebootPending != MAVLINK_REBOOT_NONE) {
+        return false;
+    }
     if (isArmingDisabled()) {
         // Clear the de-dup so that the next stream sends the arming-disabled reasons again
         lastArmingDisableFlags = 0;
@@ -1406,12 +1415,10 @@ static uint8_t handleRebootShutdown(float param1)
     case 0:  // do nothing
         return MAV_RESULT_ACCEPTED;
     case 1:  // reboot autopilot
-        mavlinkRebootToBootloader = false;
-        mavlinkRebootPending = true;
+        mavlinkRebootRequested = MAVLINK_REBOOT_FIRMWARE;
         return MAV_RESULT_ACCEPTED;
     case 3:  // reboot autopilot and keep it in the bootloader
-        mavlinkRebootToBootloader = true;
-        mavlinkRebootPending = true;
+        mavlinkRebootRequested = MAVLINK_REBOOT_BOOTLOADER;
         return MAV_RESULT_ACCEPTED;
     default:
         return MAV_RESULT_UNSUPPORTED;
@@ -1516,6 +1523,18 @@ static bool isCommandForUs(uint8_t targetSystem, uint8_t targetComponent)
         (targetComponent == 0 || targetComponent == MAVLINK_COMPONENT_ID);
 }
 
+static void mavlinkAckCommand(uint16_t command, uint8_t result, const mavlink_message_t *msg)
+{
+    mavlinkTxDropped = false;
+    mavlinkSendCommandAck(command, result, msg->sysid, msg->compid);
+#if ENABLE_TELEMETRY_MAVLINK_COMMANDS
+    if (mavlinkRebootRequested != MAVLINK_REBOOT_NONE && !mavlinkTxDropped) {
+        mavlinkRebootPending = mavlinkRebootRequested;
+    }
+    mavlinkRebootRequested = MAVLINK_REBOOT_NONE;
+#endif
+}
+
 static void handleCommandInt(const mavlink_message_t *msg)
 {
     mavlink_command_int_t in;
@@ -1543,7 +1562,7 @@ static void handleCommandInt(const mavlink_message_t *msg)
         decodeCommandAlt(&cmd, in.frame, in.z);
     }
     const uint8_t result = mavlinkExecCommand(&cmd);
-    mavlinkSendCommandAck(in.command, result, msg->sysid, msg->compid);
+    mavlinkAckCommand(in.command, result, msg);
 }
 
 static void handleCommandLong(const mavlink_message_t *msg)
@@ -1571,7 +1590,7 @@ static void handleCommandLong(const mavlink_message_t *msg)
     }
     decodeCommandAlt(&cmd, MAV_FRAME_GLOBAL, in.param7);
     const uint8_t result = mavlinkExecCommand(&cmd);
-    mavlinkSendCommandAck(in.command, result, msg->sysid, msg->compid);
+    mavlinkAckCommand(in.command, result, msg);
 }
 
 static void radioStatusReceived(uint8_t txbuf)
@@ -1657,25 +1676,34 @@ static void mavlinkProcessIncoming(void)
             mavlinkDispatch(&mavRxMsg, millis());
         }
     }
+}
 
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
-    // Execute a pending reboot only after the COMMAND_ACK has been flushed, so the
-    // GCS sees the acknowledgement before the link drops.
-    if (mavlinkRebootPending) {
-        mavlinkRebootPending = false;
-        waitForSerialPortToFinishTransmitting(mavlinkPort);
-#if ENABLE_TELEMETRY_MAVLINK_MISSION
-        mavMissionSaveIfDisarmed();
-#endif
-        motorShutdown();
-        if (mavlinkRebootToBootloader) {
-            systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
-        } else {
-            systemReset();
-        }
+// Execute a pending reboot only after the COMMAND_ACK has been flushed, so the
+// GCS sees the acknowledgement before the link drops.
+static void mavlinkRebootIfPending(void)
+{
+    const mavlinkReboot_e reboot = mavlinkRebootPending;
+    if (reboot == MAVLINK_REBOOT_NONE) {
+        return;
     }
+    mavlinkRebootPending = MAVLINK_REBOOT_NONE;
+    if (ARMING_FLAG(ARMED)) {
+        mavlinkSendStatusText(MAV_SEVERITY_WARNING, "Reboot cancelled: armed");
+        return;
+    }
+    waitForSerialPortToFinishTransmitting(mavlinkPort);
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    mavMissionSaveIfDisarmed();
 #endif
+    motorShutdown();
+    if (reboot == MAVLINK_REBOOT_BOOTLOADER) {
+        systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
+    } else {
+        systemReset();
+    }
 }
+#endif
 
 #ifdef USE_SERIALRX_MAVLINK
 static void mavlinkProcessQueueMessages(void)
@@ -2669,6 +2697,9 @@ void handleMAVLinkTelemetry(void)
     mavlinkProcessQueueMessages();
 #endif
     mavlinkProcessIncoming();
+#if ENABLE_TELEMETRY_MAVLINK_COMMANDS
+    mavlinkRebootIfPending();
+#endif
 #if MAVLINK_GROUND_START
     updatePendingStart(millis());
 #endif
