@@ -170,6 +170,7 @@
 #include "msp.h"
 
 static const char * const flightControllerIdentifier = FC_FIRMWARE_IDENTIFIER; // 4 UPPER CASE alpha numeric characters that identify the flight controller.
+#define MSP2_SENSOR_GPS_PAYLOAD_SIZE 52 // full packed MSP2_SENSOR_GPS payload
 
 enum {
     MSP_REBOOT_FIRMWARE = 0,
@@ -4197,7 +4198,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
 
 #ifdef USE_GPS
     case MSP2_SENSOR_GPS:
-        if (sbufBytesRemaining(src) < 52) {
+        if (sbufBytesRemaining(src) < MSP2_SENSOR_GPS_PAYLOAD_SIZE) {
             return MSP_RESULT_ERROR;
         }
         (void)sbufReadU8(src);              // instance
