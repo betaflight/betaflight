@@ -326,6 +326,12 @@ static void resetFlightPlanMocks(void);
 #define GUIDED_MODE_PROPERTIES MAV_MODE_PROPERTY_NOT_USER_SELECTABLE
 #endif
 
+static uint32_t overrideFor(boxId_e box)
+{
+    const bool hold = box == BOXALTHOLD || box == BOXPOSHOLD;
+    return (1u << box) | (hold ? 1u << BOXANGLE : 0u);
+}
+
 class MavlinkTelemetryTest : public ::testing::Test {
 protected:
     std::vector<uint8_t> tx;
@@ -1260,8 +1266,24 @@ TEST_F(MavlinkTelemetryTest, SetModeForcesOneBox)
     for (const auto &c : cases) {
         setMode(c.mode);
         EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED) << "mode " << c.mode;
-        EXPECT_EQ(overrideMask, 1u << c.box) << "mode " << c.mode;
+        EXPECT_EQ(overrideMask, overrideFor(c.box)) << "mode " << c.mode;
     }
+}
+
+TEST_F(MavlinkTelemetryTest, HoldPickedOnTheGroundSelfLevelsAndReportsTheHold)
+{
+    enableStreams(1);
+    ENABLE_ARMING_FLAG(ARMED);
+    setMode(MODE_ALT_HOLD);
+    EXPECT_EQ(overrideMask & (1u << BOXANGLE), 1u << BOXANGLE);
+    ENABLE_FLIGHT_MODE(ANGLE_MODE);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_ALT_HOLD);
+
+    setMode(MODE_POS_HOLD);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_POS_HOLD);
+
+    throttleRaised = true;
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_ANGLE);
 }
 
 TEST_F(MavlinkTelemetryTest, SetModeAcroClearsOverrides)
@@ -1269,7 +1291,7 @@ TEST_F(MavlinkTelemetryTest, SetModeAcroClearsOverrides)
     ENABLE_ARMING_FLAG(ARMED);
     setMode(MODE_POS_HOLD);
     ASSERT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
-    ASSERT_EQ(overrideMask, 1u << BOXPOSHOLD);
+    ASSERT_EQ(overrideMask, overrideFor(BOXPOSHOLD));
     setMode(MODE_ACRO);
     EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(overrideMask, 0u);
@@ -1481,7 +1503,7 @@ TEST_F(MavlinkTelemetryTest, SetStandardModeSelectsMatchingMode)
     ENABLE_ARMING_FLAG(ARMED);
     for (const auto &c : cases) {
         EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, c.standardMode), MAV_RESULT_ACCEPTED) << "mode " << (int)c.standardMode;
-        EXPECT_EQ(overrideMask, 1u << c.box) << "mode " << (int)c.standardMode;
+        EXPECT_EQ(overrideMask, overrideFor(c.box)) << "mode " << (int)c.standardMode;
     }
 }
 
@@ -1491,7 +1513,7 @@ TEST_F(MavlinkTelemetryTest, SetStandardModeRejectsUnknownWithoutTouchingOverrid
     setMode(MODE_POS_HOLD);
     ASSERT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     const uint32_t before = overrideMask;
-    ASSERT_EQ(before, 1u << BOXPOSHOLD);
+    ASSERT_EQ(before, overrideFor(BOXPOSHOLD));
 
     EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, MAV_STANDARD_MODE_NON_STANDARD), MAV_RESULT_DENIED);
     EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, MAV_STANDARD_MODE_ORBIT), MAV_RESULT_FAILED);
