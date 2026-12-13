@@ -384,6 +384,7 @@
 #define BATTERY_PROFILE_COUNT 3
 
 #define USE_CLI_BATCH
+#define USE_CLI_ABSENT_SETTINGS // "set" of a setting that is not in this build is a note, not an error
 #define USE_RESOURCE_MGMT
 
 #define USE_RUNAWAY_TAKEOFF     // Runaway Takeoff Prevention (anti-taz)

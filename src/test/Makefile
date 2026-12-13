@@ -298,6 +298,7 @@ cli_unittest_SRC := \
 cli_unittest_DEFINES := \
 		USE_OSD= \
 		USE_CLI= \
+		USE_CLI_ABSENT_SETTINGS= \
 		USE_MSP_CLI_COMMAND= \
 		SystemCoreClock=1000000
 

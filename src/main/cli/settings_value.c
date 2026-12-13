@@ -38,6 +38,38 @@ const clivalue_t *settingFind(const char *name)
     return NULL;
 }
 
+#ifdef USE_CLI_ABSENT_SETTINGS
+// FNV-1a of the lower case name, folded to 16 bit. src/utils/gen-settings-absent.py
+// calculates the same hash for absentSettingHashes[].
+uint16_t settingNameHash(const char *name, size_t length)
+{
+    uint32_t hash = 0x811C9DC5;
+    for (size_t i = 0; i < length; i++) {
+        char ch = name[i];
+        if (ch >= 'A' && ch <= 'Z') {
+            ch += 'a' - 'A';
+        }
+        hash ^= (uint8_t)ch;
+        hash *= 0x01000193;
+    }
+    const uint16_t folded = (hash ^ (hash >> 16)) & 0xFFFF;
+    return folded ? folded : 1;
+}
+
+// True if name is a setting of Betaflight that this build does not have.
+// Two names can have the same hash, so an unknown name can also give true.
+bool settingIsAbsent(const char *name, size_t length)
+{
+    const uint16_t hash = settingNameHash(name, length);
+    for (const uint16_t *entry = absentSettingHashes; *entry; entry++) {
+        if (*entry == hash) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 bool settingIsNumeric(const clivalue_t *var)
 {
     const uint16_t section = var->type & VALUE_SECTION_MASK;
