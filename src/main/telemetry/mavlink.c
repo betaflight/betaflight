@@ -693,8 +693,14 @@ static uint8_t handleRequestAutopilotCapabilities(float param1)
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
 // Reboot is deferred until after the COMMAND_ACK has been flushed, so the GCS
 // receives the acknowledgement before the link drops.
-static bool mavlinkRebootPending = false;
-static bool mavlinkRebootToBootloader = false;
+typedef enum {
+    MAVLINK_REBOOT_NONE,
+    MAVLINK_REBOOT_FIRMWARE,
+    MAVLINK_REBOOT_BOOTLOADER,
+} mavlinkReboot_e;
+
+static mavlinkReboot_e mavlinkRebootRequested = MAVLINK_REBOOT_NONE;
+static mavlinkReboot_e mavlinkRebootPending = MAVLINK_REBOOT_NONE;
 
 #if ENABLE_FLIGHT_PLAN
 // Guided flight hands the craft to the flight plan executor, which flies only once airborne
@@ -916,7 +922,7 @@ static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
 #if ENABLE_REMOTE_ARM
 static bool mavlinkTryArm(void)
 {
-    if (mavlinkRebootPending) {
+    if (mavlinkRebootPending != MAVLINK_REBOOT_NONE) {
         return false;
     }
     if (isArmingDisabled()) {
@@ -1409,12 +1415,10 @@ static uint8_t handleRebootShutdown(float param1)
     case 0:  // do nothing
         return MAV_RESULT_ACCEPTED;
     case 1:  // reboot autopilot
-        mavlinkRebootToBootloader = false;
-        mavlinkRebootPending = true;
+        mavlinkRebootRequested = MAVLINK_REBOOT_FIRMWARE;
         return MAV_RESULT_ACCEPTED;
     case 3:  // reboot autopilot and keep it in the bootloader
-        mavlinkRebootToBootloader = true;
-        mavlinkRebootPending = true;
+        mavlinkRebootRequested = MAVLINK_REBOOT_BOOTLOADER;
         return MAV_RESULT_ACCEPTED;
     default:
         return MAV_RESULT_UNSUPPORTED;
@@ -1524,9 +1528,10 @@ static void mavlinkAckCommand(uint16_t command, uint8_t result, const mavlink_me
     mavlinkTxDropped = false;
     mavlinkSendCommandAck(command, result, msg->sysid, msg->compid);
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
-    if (command == MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN && mavlinkTxDropped) {
-        mavlinkRebootPending = false;
+    if (mavlinkRebootRequested != MAVLINK_REBOOT_NONE && !mavlinkTxDropped) {
+        mavlinkRebootPending = mavlinkRebootRequested;
     }
+    mavlinkRebootRequested = MAVLINK_REBOOT_NONE;
 #endif
 }
 
@@ -1678,10 +1683,11 @@ static void mavlinkProcessIncoming(void)
 // GCS sees the acknowledgement before the link drops.
 static void mavlinkRebootIfPending(void)
 {
-    if (!mavlinkRebootPending) {
+    const mavlinkReboot_e reboot = mavlinkRebootPending;
+    if (reboot == MAVLINK_REBOOT_NONE) {
         return;
     }
-    mavlinkRebootPending = false;
+    mavlinkRebootPending = MAVLINK_REBOOT_NONE;
     if (ARMING_FLAG(ARMED)) {
         mavlinkSendStatusText(MAV_SEVERITY_WARNING, "Reboot cancelled: armed");
         return;
@@ -1691,7 +1697,7 @@ static void mavlinkRebootIfPending(void)
     mavMissionSaveIfDisarmed();
 #endif
     motorShutdown();
-    if (mavlinkRebootToBootloader) {
+    if (reboot == MAVLINK_REBOOT_BOOTLOADER) {
         systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
     } else {
         systemReset();

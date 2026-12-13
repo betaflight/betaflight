@@ -226,6 +226,23 @@ TEST_F(MavlinkLinkUpTest, ARebootWhoseAckIsDroppedWaitsForTheRetry)
     EXPECT_EQ(systemResetCalls, 1);
 }
 
+TEST_F(MavlinkLinkUpTest, AnAcknowledgedRebootSurvivesALaterDroppedAck)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    mavlink_message_t ack;
+    mavlink_msg_command_ack_pack(FC_SYS, FC_COMP, &ack, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, MAV_RESULT_ACCEPTED, 0, 0, GCS_SYS, GCS_COMP);
+    uint8_t buf[MAVLINK_MAX_PACKET_LEN];
+    txFree = mavlink_msg_to_send_buffer(buf, &ack);
+    tick(1);
+    EXPECT_EQ(acksIn(txAtWait, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN), 1);
+    EXPECT_EQ(systemResetCalls, 1);
+}
+
 TEST_F(MavlinkLinkUpTest, AnArmQueuedBehindARebootIsRefused)
 {
     rxPortShared = true;
