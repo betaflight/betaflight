@@ -2305,7 +2305,7 @@ const clivalue_t valueTable[] = {
 
 const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
 
-#ifdef USE_CLI_ABSENT_SETTINGS
+#if ENABLE_CLI_ABSENT_SETTINGS
 // Name hashes of the settings that valueTable leaves out of this build
 const uint16_t absentSettingHashes[] = {
 #include "cli/settings_absent.inc"

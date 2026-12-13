@@ -301,7 +301,7 @@ extern const uint16_t valueTableEntryCount;
 
 extern const clivalue_t valueTable[];
 
-#ifdef USE_CLI_ABSENT_SETTINGS
+#if ENABLE_CLI_ABSENT_SETTINGS
 extern const uint16_t absentSettingHashes[];
 #endif
 //extern const uint8_t lookupTablesEntryCount;

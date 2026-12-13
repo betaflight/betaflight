@@ -32,7 +32,7 @@ bool settingIsNumeric(const clivalue_t *var);
 void settingGetRange(const clivalue_t *var, int64_t *min, int64_t *max);
 bool settingGetValue(const clivalue_t *var, int64_t *value);
 bool settingSetValue(const clivalue_t *var, int64_t value);
-#ifdef USE_CLI_ABSENT_SETTINGS
+#if ENABLE_CLI_ABSENT_SETTINGS
 uint16_t settingNameHash(const char *name, size_t length);
 bool settingIsAbsent(const char *name, size_t length);
 #endif

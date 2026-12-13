@@ -38,7 +38,7 @@ const clivalue_t *settingFind(const char *name)
     return NULL;
 }
 
-#ifdef USE_CLI_ABSENT_SETTINGS
+#if ENABLE_CLI_ABSENT_SETTINGS
 // FNV-1a of the lower case name, folded to 16 bit. src/utils/gen-settings-absent.py
 // calculates the same hash for absentSettingHashes[].
 uint16_t settingNameHash(const char *name, size_t length)

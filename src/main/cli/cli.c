@@ -5523,7 +5523,7 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
 
         const uint16_t index = cliGetSettingIndex(cmdline, variableNameLength);
         if (index >= valueTableEntryCount) {
-#ifdef USE_CLI_ABSENT_SETTINGS
+#if ENABLE_CLI_ABSENT_SETTINGS
             if (settingIsAbsent(cmdline, variableNameLength)) {
                 // A comment line, not an error: presets and diffs from builds with
                 // more features apply without an error. The setting is not changed.
