@@ -203,12 +203,10 @@ void pgResetFn_ledStripConfig(ledStripConfig_t *ledStripConfig)
     ledStripConfig->ledstrip_brightness = LED_STRIP_DEFAULT_BRIGHTNESS;
     ledStripConfig->ledstrip_rainbow_delta = 0;
     ledStripConfig->ledstrip_rainbow_freq = 120;
-#ifndef UNIT_TEST
 #ifdef LED_STRIP_PIN
     ledStripConfig->ioTag = IO_TAG(LED_STRIP_PIN);
 #else
     ledStripConfig->ioTag = IO_TAG_NONE;
-#endif
 #endif
 }
 

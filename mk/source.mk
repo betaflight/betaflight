@@ -29,6 +29,7 @@ PG_SRC = \
             pg/mco.c \
             pg/motor.c \
             pg/msp.c \
+            pg/mavlink_gcs.c \
             pg/osd_nav_map.c \
             pg/pg.c \
             pg/pilot.c \
@@ -92,6 +93,7 @@ COMMON_SRC = \
             config/simplified_tuning.c \
             cli/cli.c \
             cli/settings.c \
+            cli/settings_value.c \
             drivers/dshot.c \
             drivers/dshot_command.c \
             drivers/buf_writer.c \
@@ -301,8 +303,10 @@ COMMON_SRC = \
             telemetry/smartport.c \
             telemetry/ltm.c \
             telemetry/mavlink.c \
+            telemetry/mavlink_frame.c \
             telemetry/mavlink_helpers.c \
             telemetry/mavlink_mission.c \
+            telemetry/mavlink_param.c \
             telemetry/msp_shared.c \
             telemetry/ibus.c \
             telemetry/ibus_shared.c \
@@ -522,6 +526,7 @@ SIZE_OPTIMISED_SRC += \
             flight/mixer_init.c \
             cli/cli.c \
             cli/settings.c \
+            cli/settings_value.c \
             drivers/light_ws2811strip.c \
             drivers/usb_descriptor.c \
             drivers/vtx_common.c \

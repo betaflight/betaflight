@@ -369,7 +369,6 @@ float autopilotGetTurnPitchRateDps(void)
     return wingVert.engaged ? wingVert.turnPitchRateDps : 0.0f;
 }
 
-#ifdef UNIT_TEST
 float autopilotWingGetPitchIntegratorDeg(void)
 {
     return wingVert.integralDeg;
@@ -379,7 +378,6 @@ float autopilotWingGetClimbDemandCmS(void)
 {
     return wingVert.climbDemandCmS;
 }
-#endif
 
 // TASK_ALTHOLD runs off the estimator's updates, so the interval is measured. The bounds keep the
 // first run after the task is enabled, or one starved behind a long-running peer, from handing the

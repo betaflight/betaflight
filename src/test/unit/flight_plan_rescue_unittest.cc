@@ -582,6 +582,86 @@ TEST_F(FlightPlanRescueTest, StageThenEngageDispatchesRescuePlan)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, kDefaultReturnAltM, 0.1f);
 }
 
+TEST_F(FlightPlanRescueTest, StagedRescueBeatsStagedGuided)
+{
+    addWaypoint(500000, 500000, 99999, WAYPOINT_TYPE_FLYOVER);
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+    EXPECT_FALSE(flightPlanNavIsGuided());
+}
+
+TEST_F(FlightPlanRescueTest, GuidedPlanAndMissionStartGiveWayToAStagedRescueOnlyBeforeIt)
+{
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    flightPlanNavEngage();
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsGuided());
+
+    flightPlanNavDisengage();
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    flightPlanNavEngage();
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+}
+
+TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescueOnceItHasAHeading)
+{
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavEngage();
+    g_stubHeadingValid = false;
+    triggerReached();
+    ASSERT_TRUE(g_headingRecoveryActive);
+
+    waypoint_t land = {};
+    land.altitude = 12000;
+    land.type = WAYPOINT_TYPE_LAND;
+    EXPECT_FALSE(flightPlanNavMayReplacePlan());
+    EXPECT_FALSE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
+    EXPECT_FALSE(flightPlanNavStartMission(0));
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(g_headingRecoveryActive);
+
+    g_stubHeadingValid = true;
+    EXPECT_TRUE(flightPlanNavMayReplacePlan());
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
+
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsGuided());
+    EXPECT_FALSE(g_headingRecoveryActive);
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+}
+
+TEST_F(FlightPlanRescueTest, MissionStartReplacesAFlyingRescue)
+{
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+}
+
 TEST_F(FlightPlanRescueTest, RescuePlanStatesItsOwnRatesAndNoseBehaviour)
 {
     gpsRescueConfigMutable()->ascendRate = 200;
@@ -1944,6 +2024,26 @@ TEST_F(FlightPlanRescueTest, RescueDescentReleaseClears)
     EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
     flightPlanNavRescueDescent(false, g_stubMicros);
     EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
+}
+
+TEST_F(FlightPlanRescueTest, RescueDescentRefusesAGuidedPlanOrMissionStart)
+{
+    addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+
+    flightPlanNavRescueDescent(true, g_stubMicros);
+    EXPECT_FALSE(flightPlanNavMayReplacePlan());
+    EXPECT_FALSE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    EXPECT_FALSE(flightPlanNavStartMission(0));
+    EXPECT_FALSE(flightPlanNavIsGuided());
+    EXPECT_FALSE(flightPlanNavIsFlyingMission());
+
+    flightPlanNavRescueDescent(false, g_stubMicros);
+    EXPECT_TRUE(flightPlanNavMayReplacePlan());
+    EXPECT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
 }
 
 // --- No staging ---

@@ -269,12 +269,10 @@ bool osdIsBlink(osd_items_e item)
 
 // Current element and render status
 static osdElementParms_t activeElement;
-#ifdef UNIT_TEST
 void osdSetActiveElementTypeForTest(osdElementType_e type)
 {
     activeElement.type = type;
 }
-#endif
 static bool displayPendingForeground;
 static bool displayPendingBackground;
 static char elementBuff[OSD_ELEMENT_BUFFER_LENGTH];

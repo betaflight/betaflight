@@ -1004,10 +1004,12 @@ targets-by-mcu:
 	done
 	@echo
 
-## test              : run the Betaflight test suite
+## test              : run the static checks and the Betaflight test suite (the same as the CI Test job)
 ## junittest         : run the Betaflight test suite, producing Junit XML result files.
-## test-representative: run a representative subset of the Betaflight test suite (i.e. run all tests, but run each expanded test only for one target)
-## test-all: run the Betaflight test suite including all per-target expanded tests
+## test-all          : alias of 'test'
+## test-representative: alias of 'test'
+test test-all test-representative: checks
+
 test junittest test-all test-representative: $(AUTOHYDRATE_STAMPS)
 	$(V0) cd src/test && $(MAKE) $@
 
