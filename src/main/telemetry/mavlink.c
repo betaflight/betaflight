@@ -1239,6 +1239,17 @@ static bool isCommandForUs(uint8_t targetSystem, uint8_t targetComponent)
         (targetComponent == 0 || targetComponent == MAVLINK_COMPONENT_ID);
 }
 
+static void mavlinkAckCommand(uint16_t command, uint8_t result, const mavlink_message_t *msg)
+{
+    mavlinkTxDropped = false;
+    mavlinkSendCommandAck(command, result, msg->sysid, msg->compid);
+#if ENABLE_TELEMETRY_MAVLINK_COMMANDS
+    if (command == MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN && mavlinkTxDropped) {
+        mavlinkRebootPending = false;
+    }
+#endif
+}
+
 static void handleCommandInt(const mavlink_message_t *msg)
 {
     mavlink_command_int_t in;
@@ -1266,7 +1277,7 @@ static void handleCommandInt(const mavlink_message_t *msg)
         decodeCommandAlt(&cmd, in.frame, in.z);
     }
     const uint8_t result = mavlinkExecCommand(&cmd);
-    mavlinkSendCommandAck(in.command, result, msg->sysid, msg->compid);
+    mavlinkAckCommand(in.command, result, msg);
 }
 
 static void handleCommandLong(const mavlink_message_t *msg)
@@ -1294,7 +1305,7 @@ static void handleCommandLong(const mavlink_message_t *msg)
     }
     decodeCommandAlt(&cmd, MAV_FRAME_GLOBAL, in.param7);
     const uint8_t result = mavlinkExecCommand(&cmd);
-    mavlinkSendCommandAck(in.command, result, msg->sysid, msg->compid);
+    mavlinkAckCommand(in.command, result, msg);
 }
 
 static void radioStatusReceived(uint8_t txbuf)
