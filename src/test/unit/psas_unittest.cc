@@ -1165,6 +1165,7 @@ TEST(PsasTrimming, ResetStickFiltersKeepsHeldOutputInFix)
 TEST_F(PsasTest, OffSelectedOutsidePsasDropsHeldTrimOnReentry)
 {
     profile.psas_trim_enabled_mask = 1 << FD_ROLL;
+    profile.psas_trim_neutral[FD_ROLL] = 15.0f;   // nonzero neutral: distinguishes reset-to-neutral from reset-to-zero
     startPsas();
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1182,9 +1183,12 @@ TEST_F(PsasTest, OffSelectedOutsidePsasDropsHeldTrimOnReentry)
     setPsasTrimmingState(TRIMMING_OFF);
     EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
 
-    // Re-enter PSAS: output must be reset to neutral before the first update.
+    // Re-enter PSAS: output must be reset to the configured neutral before
+    // the first update. With neutral 0 the old reset-to-zero code would pass
+    // too, so a nonzero neutral is required to exercise the new behavior.
     flightModeFlags = PSAS_MODE;
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 15.0f);
     EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL],
                     psasTrimmingData.neutralPos[FD_ROLL]);
 }
