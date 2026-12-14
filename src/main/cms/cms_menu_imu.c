@@ -1218,11 +1218,14 @@ static OSD_Entry cmsx_menuPsasEntries[] =
     { "DEADBAND", OME_UINT8, NULL, &(OSD_UINT8_t){ &temp_psas_trim_deadband, 5, 100, 1 }},
     { "LPF", OME_UINT16, NULL, &(OSD_UINT16_t){ &temp_psas_trim_lowpass_time, 200, 3000, 100 }},
     { "RATE", OME_UINT8, NULL, &(OSD_UINT8_t){ &temp_psas_trim_rate, 5, 100, 1 }},
-    { "LIMIT", OME_UINT8, NULL, &(OSD_UINT8_t){ &temp_psas_trim_limit, 10, 80, 1 }},
+    { "LIMIT", OME_UINT8, NULL, &(OSD_UINT8_t){ &temp_psas_trim_limit, 1, PSAS_TRIMMING_OUTPUT_RANGE, 1 }},
     { "TAU RESET", OME_UINT16, NULL, &(OSD_UINT16_t){ &temp_psas_trim_tau_reset, 50, 2000, 10 }},
-    { "ROLL NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_ROLL], -75, 75, 1 }},
-    { "PITCH NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_PITCH], -75, 75, 1 }},
-    { "YAW NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_YAW], -75, 75, 1 }},
+    { "ROLL NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_ROLL],
+                                                    -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE, 1 }},
+    { "PITCH NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_PITCH],
+                                                    -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE, 1 }},
+    { "YAW NEUTRAL", OME_INT8, NULL, &(OSD_INT8_t){ &temp_psas_trim_neutral[PID_YAW],
+                                                    -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE, 1 }},
 
     { "BACK", OME_Back, NULL, NULL },
     { NULL, OME_END, NULL, NULL}
