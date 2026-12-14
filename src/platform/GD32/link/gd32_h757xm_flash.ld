@@ -1,9 +1,9 @@
 /*
 *****************************************************************************
 **
-**  File        : gd32_h757xi_flash.ld
+**  File        : gd32_h757xm_flash.ld
 **
-**  Abstract    : Linker script for GD32H757xI. Code and rodata execute in
+**  Abstract    : Linker script for GD32H757xM. Code and rodata execute in
 **                place from on-chip flash.
 **
 *****************************************************************************
@@ -14,7 +14,7 @@ MEMORY
 {
     FLASH (rx)            : ORIGIN = 0x08000000, LENGTH = 128K
     FLASH_CONFIG (r)      : ORIGIN = 0x08020000, LENGTH = 128K
-    FLASH1 (rx)           : ORIGIN = 0x08040000, LENGTH = 1792K
+    FLASH1 (rx)           : ORIGIN = 0x08040000, LENGTH = 3584K
 
     SYSTEM_MEMORY (rx)    : ORIGIN = 0x1FF00000, LENGTH = 64K
 

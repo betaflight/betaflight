@@ -232,6 +232,11 @@ static bool mavlinkGcsNeutralHoldsForFailsafe(void)
 }
 #endif
 
+bool mavlinkRxOnGcsNeutral(void)
+{
+    return activeRcSource == MAVLINK_RC_SOURCE_GCS_NEUTRAL;
+}
+
 static bool mavlinkGcsNeutralAllowed(void)
 {
     if (mavlinkGcsIsFresh(millis()) && mavlinkGcsNeutralModeAllowed()) {

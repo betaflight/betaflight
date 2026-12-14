@@ -223,33 +223,4 @@ bool NRF24L01_ReadPayloadIfAvailable(uint8_t *data, uint8_t length)
     return true;
 }
 
-#ifndef UNIT_TEST
-#define DISABLE_RX()    {IOHi(DEFIO_IO(RX_NSS_PIN));}
-#define ENABLE_RX()     {IOLo(DEFIO_IO(RX_NSS_PIN));}
-/*
- * Fast read of payload, for use in interrupt service routine
- */
-bool NRF24L01_ReadPayloadIfAvailableFast(uint8_t *data, uint8_t length)
-{
-    // number of bits transferred = 8 * (3 + length)
-    // for 16 byte payload, that is 8*19 = 152
-    // at 50MHz clock rate that is approximately 3 microseconds
-    bool ret = false;
-    ENABLE_RX();
-    rxSpiTransferByte(R_REGISTER | (REGISTER_MASK & NRF24L01_07_STATUS));
-    const uint8_t status = rxSpiTransferByte(NOP);
-    if ((status & BIT(NRF24L01_07_STATUS_RX_DR)) == 0) {
-        ret = true;
-        // clear RX_DR flag
-        rxSpiTransferByte(W_REGISTER | (REGISTER_MASK & NRF24L01_07_STATUS));
-        rxSpiTransferByte(BIT(NRF24L01_07_STATUS_RX_DR));
-        rxSpiTransferByte(R_RX_PAYLOAD);
-        for (uint8_t i = 0; i < length; i++) {
-            data[i] = rxSpiTransferByte(NOP);
-        }
-    }
-    DISABLE_RX();
-    return ret;
-}
-#endif // UNIT_TEST
 #endif // USE_RX_NRF24

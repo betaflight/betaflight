@@ -714,7 +714,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
     rcData[AUX1] = rcUsToNorm(1000);
 
     // when
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     updateActivatedModes();
     updateArmingStatus();
 
@@ -758,7 +758,7 @@ TEST(ArmingPreventionTest, GPSRescueWithoutFixPreventsArm)
     rcData[AUX1] = rcUsToNorm(1000);
 
     // when
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     updateActivatedModes();
     updateArmingStatus();
 
@@ -828,7 +828,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
     rcData[AUX1] = rcUsToNorm(1000);
 
     // when
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     updateActivatedModes();
     updateArmingStatus();
 
@@ -872,7 +872,7 @@ TEST(ArmingPreventionTest, GPSRescueSwitchPreventsArm)
     rcData[AUX1] = rcUsToNorm(1000);
 
     // when
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     updateActivatedModes();
     updateArmingStatus();
 
@@ -903,7 +903,7 @@ static void setupArmSwitchOnAux1(void)
 
     rcData[THROTTLE] = rcUsToNorm(1000);
     rcData[AUX1] = rcUsToNorm(1000);
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     updateActivatedModes();
     updateArmingStatus();
     processRcStickPositions();
@@ -1046,7 +1046,7 @@ static void setupStickArmingWithMotorStop(void)
     rxConfigMutable()->mincheck = 1050;
 
     rcData[THROTTLE] = rcUsToNorm(1000);
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     flightModeFlags = 0;
     updateActivatedModes();
     updateArmingStatus();
@@ -1113,7 +1113,7 @@ TEST(ArmingPreventionTest, AltitudeHoldKeepsTheItermWithTheThrottleLow)
     EXPECT_FALSE(mockItermReset);
 
     DISABLE_FLIGHT_MODE(ALT_HOLD_MODE);
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     simulationFeatureFlags = 0;
     currentPidProfile = nullptr;
 }
@@ -1224,7 +1224,7 @@ TEST(ArmingPreventionTest, Paralyze)
     rcData[AUX1] = rcUsToNorm(1000);
 
     // when
-    disarm(DISARM_REASON_SYSTEM);
+    disarm(DISARM_REASON_SWITCH);
     updateActivatedModes();
     updateArmingStatus();
 
