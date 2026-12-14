@@ -893,6 +893,14 @@ static void handleRequestInt(const mavlink_message_t *msg)
     m.lastActivityMs = millis();
 }
 
+// The executor reads the waypoint table while it flies a mission, and a
+// pending mission ground start keeps a waypoint index into it. Do not change
+// the mission store in either state.
+static bool missionStoreLocked(void)
+{
+    return flightPlanNavIsFlyingMission() || mavlinkMissionStartPending();
+}
+
 static void handleCount(const mavlink_message_t *msg)
 {
     mavlink_mission_count_t mc;
@@ -935,7 +943,7 @@ static void handleCount(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_UNSUPPORTED);
         return;
     }
-    if (flightPlanNavIsFlyingMission()) {
+    if (missionStoreLocked()) {
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_DENIED);
         return;
     }
@@ -1005,9 +1013,7 @@ static void storeStagedMission(void)
         return;
     }
 
-    // Do not replace the mission while the executor flies it: it reads the
-    // waypoint table directly.
-    if (flightPlanNavIsFlyingMission()) {
+    if (missionStoreLocked()) {
         abortUpload(MAV_MISSION_DENIED);
         return;
     }
@@ -1100,7 +1106,7 @@ static void handleClearAll(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_UNSUPPORTED);
         return;
     }
-    if (clearMission && flightPlanNavIsFlyingMission()) {
+    if (clearMission && missionStoreLocked()) {
         sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_DENIED);
         return;
     }

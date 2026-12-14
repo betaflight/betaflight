@@ -53,6 +53,7 @@ extern "C" {
     static uint8_t s_navMissionIndex = 0;
     static bool s_navMissionPaused = false;
     static bool s_navFlyingMission = false;
+    static bool s_missionStartPending = false;
     static bool s_navMissionComplete = false;
     static int s_setCurrentArg = -1;
     static int s_saveCalls = 0;
@@ -66,6 +67,7 @@ extern "C" {
     uint8_t flightPlanNavGetMissionIndex(void) { return s_navMissionIndex; }
     bool flightPlanNavIsMissionPaused(void) { return s_navMissionPaused; }
     bool flightPlanNavIsFlyingMission(void) { return s_navFlyingMission; }
+    bool mavlinkMissionStartPending(void) { return s_missionStartPending; }
     bool flightPlanNavIsMissionComplete(void) { return s_navMissionComplete; }
     bool flightPlanNavSetCurrentIndex(uint8_t index) { s_setCurrentArg = index; return true; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn fn) { s_reachedListener = fn; }
@@ -123,6 +125,7 @@ protected:
         s_navMissionIndex = 0;
         s_navMissionPaused = false;
         s_navFlyingMission = false;
+        s_missionStartPending = false;
         s_navMissionComplete = false;
         s_setCurrentArg = -1;
         mavMissionSaveIfDisarmed();
@@ -591,6 +594,58 @@ TEST_F(MavlinkMissionTest, ClearRejectedWhileTheMissionIsFlown)
     sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0.0f, 300, 400, 20.0f);
 
     s_navFlyingMission = true;
+    mavlink_message_t msg;
+    mavlink_msg_mission_clear_all_pack(GCS_SYS, GCS_COMP, &msg, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(msg);
+
+    const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+    ASSERT_NE(ack, nullptr);
+    mavlink_mission_ack_t a;
+    mavlink_msg_mission_ack_decode(ack, &a);
+    EXPECT_EQ(a.type, MAV_MISSION_DENIED);
+    EXPECT_EQ(flightPlanConfig()->waypointCount, 1);
+}
+
+// A pending mission ground start keeps a waypoint index into the stored
+// mission, so the mission must not change until the start begins or ends.
+TEST_F(MavlinkMissionTest, UploadRejectedWhileAMissionStartIsPending)
+{
+    s_missionStartPending = true;
+    sendCount(2);
+
+    const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+    ASSERT_NE(ack, nullptr);
+    mavlink_mission_ack_t a;
+    mavlink_msg_mission_ack_decode(ack, &a);
+    EXPECT_EQ(a.type, MAV_MISSION_DENIED);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 0);
+}
+
+TEST_F(MavlinkMissionTest, UploadCompletedWhileAMissionStartIsPendingKeepsPreviousMission)
+{
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0.0f, 300, 400, 20.0f);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, 1);
+
+    sendCount(1);
+    s_missionStartPending = true;   // a MISSION_START arms during the upload
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0.0f, 700, 800, 30.0f);
+
+    const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+    ASSERT_NE(ack, nullptr);
+    mavlink_mission_ack_t a;
+    mavlink_msg_mission_ack_decode(ack, &a);
+    EXPECT_EQ(a.type, MAV_MISSION_DENIED);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, 1);
+    EXPECT_EQ(flightPlanConfig()->waypoints[0].latitude, 300);
+}
+
+TEST_F(MavlinkMissionTest, ClearRejectedWhileAMissionStartIsPending)
+{
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0.0f, 300, 400, 20.0f);
+
+    s_missionStartPending = true;
     mavlink_message_t msg;
     mavlink_msg_mission_clear_all_pack(GCS_SYS, GCS_COMP, &msg, 1, 0, MAV_MISSION_TYPE_MISSION);
     feed(msg);

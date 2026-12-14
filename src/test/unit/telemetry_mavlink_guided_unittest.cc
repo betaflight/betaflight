@@ -94,8 +94,12 @@ extern "C" {
     static bool missionTakesOff;
     static int32_t missionTakeoffAltCm;
     static int takeoffCheckIndex;
+    static int firstTakeoffCheckIndex;
     bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
     {
+        if (firstTakeoffCheckIndex < 0) {
+            firstTakeoffCheckIndex = index;
+        }
         takeoffCheckIndex = index;
         *altCm = missionTakeoffAltCm;
         return missionTakesOff;
@@ -160,6 +164,7 @@ protected:
         startResult = true;
         missionTakesOff = false;
         takeoffCheckIndex = -1;
+        firstTakeoffCheckIndex = -1;
         missionItemCount = 20;
         missionTakeoffAltCm = HERE_ALT_CM + 1000;
         speedOverrideCmS = -1;
@@ -530,6 +535,7 @@ TEST_F(MavlinkGuidedTest, AGroundMissionStartChecksTheTakeoffOfTheMappedWaypoint
     ENABLE_STATE(GPS_FIX_HOME);
 
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 2), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(firstTakeoffCheckIndex, 1);
     EXPECT_EQ(takeoffCheckIndex, 1);
     EXPECT_EQ(startIndex, 1);
     EXPECT_TRUE(throttleRaised);
@@ -537,7 +543,9 @@ TEST_F(MavlinkGuidedTest, AGroundMissionStartChecksTheTakeoffOfTheMappedWaypoint
     // A seq above 255 is mapped, not truncated
     throttleRaised = false;
     missionItemCount = 400;
+    firstTakeoffCheckIndex = -1;
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 300), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(firstTakeoffCheckIndex, 150);
     EXPECT_EQ(takeoffCheckIndex, 150);
     EXPECT_EQ(startIndex, 150);
 }

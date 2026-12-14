@@ -69,6 +69,7 @@ extern "C" {
     uint8_t flightPlanNavGetMissionIndex(void) { return 0; }
     bool flightPlanNavIsMissionPaused(void) { return false; }
     bool flightPlanNavIsFlyingMission(void) { return false; }
+    bool mavlinkMissionStartPending(void) { return false; }
     bool flightPlanNavIsMissionComplete(void) { return false; }
     flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_TARGETING; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn) {}
