@@ -719,7 +719,7 @@ STATIC_UNIT_TESTED float applyRxChannelRangeConfiguraton(float sample, scaleRang
     return sample;
 }
 
-static void readRxChannelsApplyRanges(void)
+STATIC_UNIT_TESTED void readRxChannelsApplyRanges(void)
 {
     for (int channel = 0; channel < rxChannelCount; channel++) {
 
@@ -727,6 +727,10 @@ static void readRxChannelsApplyRanges(void)
 
         // sample the channel
         float sample;
+        if (rawChannel == RCMAP_UNMAPPED_INDEX) {
+            // function has no radio channel (e.g. roll/pitch on a car or boat transmitter)
+            sample = rxConfig()->midrc;
+        } else
 #if defined(USE_RX_MSP_OVERRIDE)
         if (rxConfig()->msp_override_channels_mask) {
             sample = rxMspOverrideReadRawRc(&rxRuntimeState, rxConfig(), rawChannel);
@@ -865,10 +869,43 @@ bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs)
 
 void parseRcChannels(const char *input, rxConfig_t *rxConfig)
 {
+    // functions that do not appear in the input have no radio channel
+    for (unsigned i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
+        rxConfig->rcmap[i] = RCMAP_UNMAPPED_INDEX;
+    }
     for (const char *c = input; *c; c++) {
         const char *s = strchr(rcChannelLetters, *c);
         if (s && (s < rcChannelLetters + RX_MAPPABLE_CHANNEL_COUNT)) {
             rxConfig->rcmap[s - rcChannelLetters] = c - input;
+        }
+    }
+}
+
+// Valid when every function has either a unique radio channel or none, and throttle has one.
+bool rcmapIsValid(const uint8_t *rcmap)
+{
+    uint32_t usedChannels = 0;
+    for (unsigned i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
+        if (rcmap[i] == RCMAP_UNMAPPED_INDEX) {
+            continue;
+        }
+        if (rcmap[i] >= RX_MAPPABLE_CHANNEL_COUNT || (usedChannels & (1U << rcmap[i]))) {
+            return false;
+        }
+        usedChannels |= 1U << rcmap[i];
+    }
+    return rcmap[THROTTLE] != RCMAP_UNMAPPED_INDEX;
+}
+
+// Renders rcmap as one letter per radio channel, with RCMAP_UNMAPPED_CHAR for unused channels.
+// buf must hold RX_MAPPABLE_CHANNEL_COUNT + 1 chars.
+void rcmapToString(const uint8_t *rcmap, char *buf)
+{
+    memset(buf, RCMAP_UNMAPPED_CHAR, RX_MAPPABLE_CHANNEL_COUNT);
+    buf[RX_MAPPABLE_CHANNEL_COUNT] = '\0';
+    for (unsigned i = 0; i < RX_MAPPABLE_CHANNEL_COUNT; i++) {
+        if (rcmap[i] < RX_MAPPABLE_CHANNEL_COUNT) {
+            buf[rcmap[i]] = rcChannelLetters[i];
         }
     }
 }

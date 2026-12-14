@@ -384,6 +384,8 @@ bool parseLedStripConfig(int, const char *){return false; }
 const char rcChannelLetters[] = "AERT12345678abcdefgh";
 
 void parseRcChannels(const char *, rxConfig_t *){}
+void rcmapToString(const uint8_t *, char *buf) { buf[0] = 0; }
+bool rcmapIsValid(const uint8_t *) { return true; }
 void mixerLoadMix(int, motorMixer_t *) {}
 bool setModeColor(ledModeIndex_e, int, int) { return false; }
 float motorConvertFromExternal(uint16_t) { return 1.0; }

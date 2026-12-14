@@ -231,6 +231,8 @@ bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs);
 struct rxConfig_s;
 
 void parseRcChannels(const char *input, struct rxConfig_s *rxConfig);
+bool rcmapIsValid(const uint8_t *rcmap);
+void rcmapToString(const uint8_t *rcmap, char *buf);
 
 #define RSSI_MAX_VALUE 1023
 
