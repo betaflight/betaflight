@@ -1633,11 +1633,11 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_PSAS_TRIM_DEADBAND, VAR_UINT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 5, 100 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_deadband) },
     { PARAM_NAME_PSAS_TRIM_LOWPASS_TIME, VAR_UINT16 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 200, 3000 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_lowpass_time) },
     { PARAM_NAME_PSAS_TRIM_RATE, VAR_UINT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 5, 100 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_rate) },
-    { PARAM_NAME_PSAS_TRIM_LIMIT, VAR_UINT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 10, 80 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_limit) },
+    { PARAM_NAME_PSAS_TRIM_LIMIT, VAR_UINT8 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 1, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_limit) },
     { PARAM_NAME_PSAS_TRIM_TAU_RESET, VAR_UINT16 | PROFILE_PSAS_VALUE, .config.minmaxUnsigned = { 50, 2000 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_tau_reset) },
-    { PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -75, 75 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_ROLL]) },
-    { PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -75, 75 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_PITCH]) },
-    { PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -75, 75 }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_YAW]) },
+    { PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_ROLL]) },
+    { PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_PITCH]) },
+    { PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_YAW]) },
 #endif
 // PG_TELEMETRY_CONFIG
 #ifdef USE_TELEMETRY
