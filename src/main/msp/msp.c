@@ -3454,6 +3454,10 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 
     case MSP_SET_SENSOR_ALIGNMENT: {
+#if defined(USE_MAG)
+        const uint8_t previousMagAlignment = compassConfig()->mag_alignment;
+        const sensorAlignment_t previousMagCustomAlignment = compassConfig()->mag_customAlignment;
+#endif
         sbufReadU8(src);
         sbufReadU8(src);  // discard deprecated acc_align
 #if defined(USE_MAG)
@@ -3475,6 +3479,14 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             sbufReadU16(src);
 #endif
         }
+
+#if defined(USE_MAG)
+        // The mag alignment is applied at boot (compassInit).
+        if (compassConfig()->mag_alignment != previousMagAlignment
+            || memcmp(&previousMagCustomAlignment, &compassConfig()->mag_customAlignment, sizeof(previousMagCustomAlignment)) != 0) {
+            setRebootRequired();
+        }
+#endif
 
         break;
     }
@@ -4254,11 +4266,17 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 #endif
 
-    case MSP_SET_BOARD_ALIGNMENT_CONFIG:
+    case MSP_SET_BOARD_ALIGNMENT_CONFIG: {
+        const boardAlignment_t previous = *boardAlignment();
         boardAlignmentMutable()->rollDegrees = sbufReadS16Constrained(src, BOARD_ALIGNMENT_MIN, BOARD_ALIGNMENT_MAX);
         boardAlignmentMutable()->pitchDegrees = sbufReadS16Constrained(src, BOARD_ALIGNMENT_MIN, BOARD_ALIGNMENT_MAX);
         boardAlignmentMutable()->yawDegrees = sbufReadS16Constrained(src, BOARD_ALIGNMENT_MIN, BOARD_ALIGNMENT_MAX);
+        // The board alignment is applied at boot (initBoardAlignment).
+        if (memcmp(&previous, boardAlignment(), sizeof(previous)) != 0) {
+            setRebootRequired();
+        }
         break;
+    }
 
     case MSP_SET_MIXER_CONFIG:
 #ifndef USE_QUAD_MIXER_ONLY
