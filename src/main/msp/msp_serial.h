@@ -132,18 +132,6 @@ typedef struct __attribute__((packed)) {
 
 #define MSP_MAX_HEADER_SIZE     9
 
-#if defined(USE_LED_STRIP_STATUS_MODE)
-#include "io/ledstrip.h"
-#ifndef MSP_LED_STRIP_PROFILE_INBUF_MARGIN
-#define MSP_LED_STRIP_PROFILE_INBUF_MARGIN 8
-#endif
-#define MSP_LED_STRIP_PROFILE_MIN_INBUF_SIZE (LED_STRIP_PROFILE_MSP_SET_PAYLOAD_SIZE + MSP_MAX_HEADER_SIZE + MSP_LED_STRIP_PROFILE_INBUF_MARGIN)
-#if MSP_PORT_INBUF_SIZE < MSP_LED_STRIP_PROFILE_MIN_INBUF_SIZE
-#undef MSP_PORT_INBUF_SIZE
-#define MSP_PORT_INBUF_SIZE MSP_LED_STRIP_PROFILE_MIN_INBUF_SIZE
-#endif
-#endif
-
 struct serialPort_s;
 typedef struct mspPort_s {
     struct serialPort_s *port; // null when port unused.

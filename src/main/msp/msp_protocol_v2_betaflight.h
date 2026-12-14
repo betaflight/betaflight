@@ -39,8 +39,8 @@
 #define MSP2_CLI_COMMAND                    0x3012
 // 0x3013 is MSP2_SENSOR_HX711 in betaflight/betaflight#15868
 #define MSP2_GET_LED_STRIP_PROFILE_COUNT    0x3014  // returns LED_PROFILE_COUNT (uint8)
-#define MSP2_GET_LED_STRIP_PROFILE_CONFIG   0x3015  // payload: profileIndex (uint8); response: profileIndex + profile blob
-#define MSP2_SET_LED_STRIP_PROFILE_CONFIG   0x3016  // payload: profileIndex + profile blob; requires MSP_PORT_INBUF_SIZE >= LED_STRIP_PROFILE_MSP_SET_PAYLOAD_SIZE
+#define MSP2_GET_LED_STRIP_PROFILE_CONFIG   0x3015  // request: profileIndex, section [, start]; reply: profileIndex, section, start, count, data
+#define MSP2_SET_LED_STRIP_PROFILE_CONFIG   0x3016  // request: profileIndex, section, start, data; VALUES may append active profile
 
 // MSP2_CLI_COMMAND response flags (byte following the u16 total-length header)
 #define MSP2_CLI_COMMAND_FLAG_TRUNCATED     (1 << 0) // output exceeded the pageable buffer

@@ -37,6 +37,7 @@
 #include "common/color.h"
 #include "common/maths.h"
 #include "common/printf.h"
+#include "common/streambuf.h"
 #include "common/typeconversion.h"
 #include "common/utils.h"
 
@@ -180,7 +181,7 @@ static hsvColor_t getHsvFromVtxFrequency(uint16_t freq)
 #endif
 
 
-PG_REGISTER_WITH_RESET_FN(ledStripConfig_t, ledStripConfig, PG_LED_STRIP_CONFIG, 6);
+PG_REGISTER_WITH_RESET_FN(ledStripConfig_t, ledStripConfig, PG_LED_STRIP_CONFIG, 3);
 
 // Default LED strip brightness (percent). A target may lower this, e.g. when a
 // single bright addressable LED is used as a status indicator.
@@ -205,10 +206,8 @@ void pgResetFn_ledStripConfig(ledStripConfig_t *ledStripConfig)
     ledStripConfig->ledstrip_brightness = LED_STRIP_DEFAULT_BRIGHTNESS;
     ledStripConfig->ledstrip_rainbow_delta = 0;
     ledStripConfig->ledstrip_rainbow_freq = 120;
-    ledStripConfig->ledstrip_larson_freq = LED_LARSON_FREQ_DEFAULT;
-    ledStripConfig->ledstrip_blink_period_ms = LED_BLINK_PERIOD_MS_DEFAULT;
-    ledStripConfig->ledstrip_blink_on_ms = LED_BLINK_ON_MS_DEFAULT;
-    ledStripConfig->ledstrip_blink_pattern = LED_BLINK_PATTERN_ALTERNATE;
+    ledStripConfig->ledstrip_larson_step = LED_LARSON_STEP_DEFAULT;
+    ledStripConfig->ledstrip_blink_pattern = LED_BLINK_PATTERN_DOUBLE;
     ledStripConfig->ledstrip_blink_flash_ms = LED_BLINK_FLASH_MS_DEFAULT;
     ledStripConfig->ledstrip_blink_gap_ms = LED_BLINK_GAP_MS_DEFAULT;
     ledStripConfig->ledstrip_blink_pause_ms = LED_BLINK_PAUSE_MS_DEFAULT;
@@ -265,25 +264,23 @@ static const specialColorIndexes_t defaultSpecialColors[] = {
     }}
 };
 
-PG_REGISTER_WITH_RESET_FN(ledStripProfilesConfig_t, ledStripProfilesConfig, PG_LED_STRIP_STATUS_MODE_CONFIG, 7);
+STATIC_ASSERT(LED_PROFILE_RACE == 0, led_profile_race_index);
+STATIC_ASSERT(LED_PROFILE_BEACON == 1, led_profile_beacon_index);
+STATIC_ASSERT(LED_STRIP_SIMPLE_PROFILE_COUNT == LED_PROFILE_STATUS, led_simple_profile_count);
 
 static const char * const defaultLedProfileNames[LED_PROFILE_COUNT] = {
     "RACE",
     "BEACON",
-#ifdef USE_LED_STRIP_STATUS_MODE
     "STATUS",
-#endif
 };
 
-static void initDefaultLedProfileNames(ledStripProfilesConfig_t *ledStripProfilesConfig)
+static void setDefaultLedProfileName(ledStripStatusModeConfig_t *profile, uint8_t profileIndex)
 {
-    for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-        strncpy(ledStripProfilesConfig->profileNames[profileIndex], defaultLedProfileNames[profileIndex], MAX_LED_PROFILE_NAME_LENGTH);
-        ledStripProfilesConfig->profileNames[profileIndex][MAX_LED_PROFILE_NAME_LENGTH] = '\0';
-    }
+    strncpy(profile->profileName, defaultLedProfileNames[profileIndex], MAX_LED_PROFILE_NAME_LENGTH);
+    profile->profileName[MAX_LED_PROFILE_NAME_LENGTH] = '\0';
 }
 
-static void pgResetFn_ledStripStatusModeProfile(ledStripStatusModeConfig_t *ledStripStatusModeConfig)
+static void resetLedStripStatusModeProfile(ledStripStatusModeConfig_t *ledStripStatusModeConfig)
 {
     memset(ledStripStatusModeConfig->ledConfigs, 0, LED_STRIP_MAX_LENGTH * sizeof(ledConfig_t));
 #ifdef LED_STRIP_DEFAULT_LED0
@@ -301,15 +298,14 @@ static void pgResetFn_ledStripStatusModeProfile(ledStripStatusModeConfig_t *ledS
     memcpy_fn(&ledStripStatusModeConfig->specialColors, &defaultSpecialColors, sizeof(defaultSpecialColors));
     ledStripStatusModeConfig->ledstrip_aux_channel = THROTTLE;
     ledStripStatusModeConfig->profile_brightness = LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER;
-    ledStripStatusModeConfig->profile_larson_freq = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
+    ledStripStatusModeConfig->profile_larson_step = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     ledStripStatusModeConfig->profile_rainbow_delta = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     ledStripStatusModeConfig->profile_rainbow_freq = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-    ledStripStatusModeConfig->profile_blink_period = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-    ledStripStatusModeConfig->profile_blink_on_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     ledStripStatusModeConfig->profile_blink_pattern = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     ledStripStatusModeConfig->profile_blink_flash_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     ledStripStatusModeConfig->profile_blink_gap_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
     ledStripStatusModeConfig->profile_blink_pause_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
+    ledStripStatusModeConfig->profile_renderer = LED_PROFILE_RENDERER_OVERLAY;
 }
 
 static ledConfig_t makeSolidColorLed(colorId_e color, bool blink)
@@ -336,43 +332,71 @@ static void setSimpleProfileGrid(ledStripStatusModeConfig_t *profile, colorId_e 
 
 static void initSolidColorProfile(ledStripStatusModeConfig_t *profile, colorId_e color, bool blink)
 {
-    pgResetFn_ledStripStatusModeProfile(profile);
+    resetLedStripStatusModeProfile(profile);
     setSimpleProfileGrid(profile, color, blink);
+    profile->profile_renderer = LED_PROFILE_RENDERER_SIMPLE;
 }
 
-void pgResetFn_ledStripProfilesConfig(ledStripProfilesConfig_t *ledStripProfilesConfig)
+PG_REGISTER_WITH_RESET_FN(ledStripStatusModeConfig_t, ledStripStatusModeConfig, PG_LED_STRIP_STATUS_MODE_CONFIG, 0);
+
+void pgResetFn_ledStripStatusModeConfig(ledStripStatusModeConfig_t *ledStripStatusModeConfig)
 {
-    pgResetFn_ledStripStatusModeProfile(&ledStripProfilesConfig->profiles[LED_PROFILE_STATUS]);
-    initSolidColorProfile(&ledStripProfilesConfig->profiles[LED_PROFILE_RACE], COLOR_ORANGE, false);
-    initSolidColorProfile(&ledStripProfilesConfig->profiles[LED_PROFILE_BEACON], COLOR_WHITE, true);
-    initDefaultLedProfileNames(ledStripProfilesConfig);
+    resetLedStripStatusModeProfile(ledStripStatusModeConfig);
+    setDefaultLedProfileName(ledStripStatusModeConfig, LED_PROFILE_STATUS);
 }
+
+void pgResetFn_ledStripProfiles(ledStripStatusModeConfig_t *ledStripProfiles)
+{
+    initSolidColorProfile(&ledStripProfiles[LED_PROFILE_RACE], COLOR_ORANGE, false);
+    setDefaultLedProfileName(&ledStripProfiles[LED_PROFILE_RACE], LED_PROFILE_RACE);
+    // STATUS loads first (PG 545). Copy its palette so RACE keeps the color
+    // that ledstrip_race_color selected before this PG existed.
+    memcpy(ledStripProfiles[LED_PROFILE_RACE].colors,
+        ledStripStatusModeConfig()->colors,
+        sizeof(ledStripProfiles[LED_PROFILE_RACE].colors));
+    initSolidColorProfile(&ledStripProfiles[LED_PROFILE_BEACON], COLOR_WHITE, true);
+    setDefaultLedProfileName(&ledStripProfiles[LED_PROFILE_BEACON], LED_PROFILE_BEACON);
+}
+
+PG_REGISTER_ARRAY_WITH_RESET_FN(ledStripStatusModeConfig_t, LED_STRIP_SIMPLE_PROFILE_COUNT, ledStripProfiles, PG_LED_STRIP_PROFILES, 0);
 
 const ledStripStatusModeConfig_t *ledStripProfileConfig(uint8_t profile)
 {
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
+    if (profile < LED_STRIP_SIMPLE_PROFILE_COUNT) {
+        return ledStripProfiles(profile);
     }
-    return &ledStripProfilesConfig()->profiles[profile];
+
+    return ledStripStatusModeConfig();
 }
 
 ledStripStatusModeConfig_t *ledStripProfileConfigMutable(uint8_t profile)
 {
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
+    if (profile < LED_STRIP_SIMPLE_PROFILE_COUNT) {
+        return ledStripProfilesMutable(profile);
     }
-    return &ledStripProfilesConfigMutable()->profiles[profile];
+
+    return ledStripStatusModeConfigMutable();
+}
+
+const ledStripStatusModeConfig_t *ledStripProfileConfigCopy(uint8_t profile)
+{
+    if (profile < LED_STRIP_SIMPLE_PROFILE_COUNT) {
+        return &ledStripProfiles_CopyArray[profile];
+    }
+
+    return &ledStripStatusModeConfig_Copy;
 }
 
 const char *ledStripProfileName(uint8_t profile)
 {
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
+    const char *name = ledStripProfileConfig(profile)->profileName;
 
-    const char *name = ledStripProfilesConfig()->profileNames[profile];
     if (name[0] != '\0') {
         return name;
+    }
+
+    if (profile >= LED_PROFILE_COUNT) {
+        profile = LED_PROFILE_STATUS;
     }
 
     return defaultLedProfileNames[profile];
@@ -380,11 +404,7 @@ const char *ledStripProfileName(uint8_t profile)
 
 char *ledStripProfileNameMutable(uint8_t profile)
 {
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    return ledStripProfilesConfigMutable()->profileNames[profile];
+    return ledStripProfileConfigMutable(profile)->profileName;
 }
 
 const ledStripStatusModeConfig_t *ledStripActiveProfileConfig(void)
@@ -412,57 +432,183 @@ void syncActiveLedProfileConfig(void)
     resetLedStripProfileRenderState();
 }
 
-static bool ledStripProfileHasGeneratedSimpleLayout(const ledStripStatusModeConfig_t *profile)
+bool ledStripProfileUsesSimpleRenderer(const ledStripStatusModeConfig_t *profile)
 {
-    const ledConfig_t reference = profile->ledConfigs[0];
+    return profile->profile_renderer == LED_PROFILE_RENDERER_SIMPLE;
+}
 
-    if (ledGetFunction(&reference) != LED_FUNCTION_COLOR || ledGetDirection(&reference) != 0) {
-        return false;
+void ledStripProfileMspWriteLeds(sbuf_t *dst, const ledStripStatusModeConfig_t *profile, uint8_t start, uint8_t count)
+{
+    for (uint8_t i = 0; i < count; i++) {
+        sbufWriteU32(dst, profile->ledConfigs[start + i]);
     }
+}
 
-    if (ledGetOverlay(&reference) & ~LED_FLAG_OVERLAY(LED_OVERLAY_BLINK)) {
-        return false;
+void ledStripProfileMspWriteColors(sbuf_t *dst, const ledStripStatusModeConfig_t *profile)
+{
+    for (int i = 0; i < LED_CONFIGURABLE_COLOR_COUNT; i++) {
+        const hsvColor_t *color = &profile->colors[i];
+        sbufWriteU16(dst, color->h);
+        sbufWriteU8(dst, color->s);
+        sbufWriteU8(dst, color->v);
     }
+}
 
-    for (int ledIndex = 1; ledIndex < LED_STRIP_MAX_LENGTH; ledIndex++) {
-        if (profile->ledConfigs[ledIndex] != reference) {
-            return false;
+void ledStripProfileMspWriteModeColors(sbuf_t *dst, const ledStripStatusModeConfig_t *profile)
+{
+    for (int i = 0; i < LED_MODE_COUNT; i++) {
+        for (int j = 0; j < LED_DIRECTION_COUNT; j++) {
+            sbufWriteU8(dst, i);
+            sbufWriteU8(dst, j);
+            sbufWriteU8(dst, profile->modeColors[i].color[j]);
         }
     }
+    for (int j = 0; j < LED_SPECIAL_COLOR_COUNT; j++) {
+        sbufWriteU8(dst, LED_MODE_COUNT);
+        sbufWriteU8(dst, j);
+        sbufWriteU8(dst, profile->specialColors.color[j]);
+    }
+    sbufWriteU8(dst, LED_AUX_CHANNEL);
+    sbufWriteU8(dst, 0);
+    sbufWriteU8(dst, profile->ledstrip_aux_channel);
+}
 
+void ledStripProfileMspWriteValues(sbuf_t *dst, const ledStripStatusModeConfig_t *profile)
+{
+    sbufWriteU8(dst, profile->profile_brightness);
+    sbufWriteU8(dst, profile->profile_larson_step);
+    sbufWriteU16(dst, profile->profile_rainbow_delta);
+    sbufWriteU16(dst, profile->profile_rainbow_freq);
+    sbufWriteU8(dst, profile->profile_blink_pattern);
+    sbufWriteU16(dst, profile->profile_blink_flash_ms);
+    sbufWriteU16(dst, profile->profile_blink_gap_ms);
+    sbufWriteU16(dst, profile->profile_blink_pause_ms);
+    sbufWriteU8(dst, profile->profile_renderer);
+}
+
+bool ledStripProfileMspReadLeds(sbuf_t *src, ledStripStatusModeConfig_t *profile, uint8_t start, uint8_t count)
+{
+    if (count == 0 || start + count > LED_STRIP_MAX_LENGTH) {
+        return false;
+    }
+    if (sbufBytesRemaining(src) != (int)(count * 4U)) {
+        return false;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        profile->ledConfigs[start + i] = sbufReadU32(src);
+    }
     return true;
 }
 
-bool ledStripProfileUsesSimpleRenderer(const ledStripStatusModeConfig_t *profile)
+bool ledStripProfileMspReadColors(sbuf_t *src, ledStripStatusModeConfig_t *profile)
 {
-    if (!ledStripProfileHasGeneratedSimpleLayout(profile)) {
+    if (sbufBytesRemaining(src) != LED_CONFIGURABLE_COLOR_COUNT * 4) {
         return false;
     }
-
-    const uint8_t overlay = ledGetOverlay(&profile->ledConfigs[0]);
-    if (!(overlay & LED_FLAG_OVERLAY(LED_OVERLAY_BLINK))) {
-        return true;
+    for (int i = 0; i < LED_CONFIGURABLE_COLOR_COUNT; i++) {
+        hsvColor_t *color = &profile->colors[i];
+        color->h = sbufReadU16(src);
+        color->s = sbufReadU8(src);
+        color->v = sbufReadU8(src);
+        if (color->h > HSV_HUE_MAX) {
+            return false;
+        }
     }
-
-    return profile->profile_blink_pattern == LED_STRIP_PROFILE_OVERLAY_USE_MASTER
-        && profile->profile_blink_flash_ms == LED_STRIP_PROFILE_OVERLAY_USE_MASTER
-        && profile->profile_blink_gap_ms == LED_STRIP_PROFILE_OVERLAY_USE_MASTER
-        && profile->profile_blink_pause_ms == LED_STRIP_PROFILE_OVERLAY_USE_MASTER
-        && profile->profile_blink_period == LED_STRIP_PROFILE_OVERLAY_USE_MASTER
-        && profile->profile_blink_on_ms == LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
+    return true;
 }
 
-void syncSimpleLedProfilesFromConfig(void)
+bool ledStripProfileMspReadModeColors(sbuf_t *src, ledStripStatusModeConfig_t *profile)
 {
-    ledStripStatusModeConfig_t *raceProfile = ledStripProfileConfigMutable(LED_PROFILE_RACE);
-    if (ledStripProfileHasGeneratedSimpleLayout(raceProfile)) {
-        setSimpleProfileGrid(raceProfile, ledStripConfig()->ledstrip_race_color, false);
+    const int modeColorEntries = LED_STRIP_PROFILE_MODE_COLOR_ENTRY_COUNT;
+    if (sbufBytesRemaining(src) != modeColorEntries * 3) {
+        return false;
     }
+    uint64_t seenDest = 0;
+    for (int entry = 0; entry < modeColorEntries; entry++) {
+        const ledModeIndex_e modeIdx = sbufReadU8(src);
+        const int funIdx = sbufReadU8(src);
+        const int colorIndex = sbufReadU8(src);
+        int destIndex = -1;
+        if (colorIndex < 0 || colorIndex >= LED_CONFIGURABLE_COLOR_COUNT) {
+            return false;
+        }
+        if (modeIdx < LED_MODE_COUNT) {
+            if (funIdx < 0 || funIdx >= LED_DIRECTION_COUNT) {
+                return false;
+            }
+            destIndex = modeIdx * LED_DIRECTION_COUNT + funIdx;
+            profile->modeColors[modeIdx].color[funIdx] = colorIndex;
+        } else if (modeIdx == LED_SPECIAL) {
+            if (funIdx < 0 || funIdx >= LED_SPECIAL_COLOR_COUNT) {
+                return false;
+            }
+            destIndex = LED_MODE_COUNT * LED_DIRECTION_COUNT + funIdx;
+            profile->specialColors.color[funIdx] = colorIndex;
+        } else if (modeIdx == LED_AUX_CHANNEL) {
+            if (funIdx != 0) {
+                return false;
+            }
+            destIndex = LED_MODE_COUNT * LED_DIRECTION_COUNT + LED_SPECIAL_COLOR_COUNT;
+            profile->ledstrip_aux_channel = colorIndex;
+        } else {
+            return false;
+        }
+        const uint64_t destBit = 1ULL << destIndex;
+        if (seenDest & destBit) {
+            return false;
+        }
+        seenDest |= destBit;
+    }
+    return seenDest == ((1ULL << modeColorEntries) - 1);
+}
 
-    ledStripStatusModeConfig_t *beaconProfile = ledStripProfileConfigMutable(LED_PROFILE_BEACON);
-    if (ledStripProfileHasGeneratedSimpleLayout(beaconProfile)) {
-        setSimpleProfileGrid(beaconProfile, ledStripConfig()->ledstrip_beacon_color, true);
+bool ledStripProfileMspReadValues(sbuf_t *src, ledStripStatusModeConfig_t *profile)
+{
+    if (sbufBytesRemaining(src) < (int)LED_STRIP_PROFILE_MSP_VALUES_SIZE) {
+        return false;
     }
+    const uint8_t brightness = sbufReadU8(src);
+    if (!ledStripProfileBrightnessIsValid(brightness)) {
+        return false;
+    }
+    profile->profile_brightness = brightness;
+    profile->profile_larson_step = sbufReadU8(src);
+    const uint16_t rainbowDelta = sbufReadU16(src);
+    if (rainbowDelta > HSV_HUE_MAX) {
+        return false;
+    }
+    profile->profile_rainbow_delta = rainbowDelta;
+    const uint16_t rainbowFreq = sbufReadU16(src);
+    if (rainbowFreq > LED_STRIP_RAINBOW_FREQ_MAX) {
+        return false;
+    }
+    profile->profile_rainbow_freq = rainbowFreq;
+    const uint8_t pattern = sbufReadU8(src);
+    if (pattern >= LED_BLINK_PATTERN_COUNT) {
+        return false;
+    }
+    profile->profile_blink_pattern = pattern;
+    const uint16_t flashMs = sbufReadU16(src);
+    if (!ledStripProfileBlinkFlashOrGapIsValid(flashMs)) {
+        return false;
+    }
+    profile->profile_blink_flash_ms = flashMs;
+    const uint16_t gapMs = sbufReadU16(src);
+    if (!ledStripProfileBlinkFlashOrGapIsValid(gapMs)) {
+        return false;
+    }
+    profile->profile_blink_gap_ms = gapMs;
+    const uint16_t pauseMs = sbufReadU16(src);
+    if (!ledStripProfileBlinkPauseIsValid(pauseMs)) {
+        return false;
+    }
+    profile->profile_blink_pause_ms = pauseMs;
+    const uint8_t renderer = sbufReadU8(src);
+    if (renderer >= LED_PROFILE_RENDERER_COUNT) {
+        return false;
+    }
+    profile->profile_renderer = renderer;
+    return true;
 }
 
 static ledProfileSequence_t applySimpleProfile(timeUs_t currentTimeUs)
@@ -474,8 +620,9 @@ static ledProfileSequence_t applySimpleProfile(timeUs_t currentTimeUs)
 
     hsvColor_t currentHsv = hsv[COLOR_BLACK];
     const ledStripStatusModeConfig_t *profile = ledStripActiveProfileConfig();
-    const ledConfig_t *ledConfig = &profile->ledConfigs[0];
-    const uint8_t profileColorIndex = ledGetColor(ledConfig);
+    const colorId_e profileColorIndex = (ledStripConfig()->ledstrip_profile == LED_PROFILE_BEACON)
+        ? ledStripConfig()->ledstrip_beacon_color
+        : ledStripConfig()->ledstrip_race_color;
     const hsvColor_t visualBeeperHsv = hsv[ledStripConfig()->ledstrip_visual_beeper_color];
 
     unsigned flashPeriod = 0;
@@ -553,369 +700,6 @@ static ledProfileSequence_t applySimpleProfile(timeUs_t currentTimeUs)
     }
 
     return LED_PROFILE_SLOW;
-}
-
-uint8_t migrateLedBlinkPattern(uint8_t pattern)
-{
-    if (pattern == LED_BLINK_PATTERN_DOUBLE_DEPRECATED) {
-        return LED_BLINK_PATTERN_BEACON;
-    }
-
-    return pattern;
-}
-
-static void convertLegacyPeriodOnToFlashPause(uint16_t periodMs, uint16_t onMs, uint16_t *flashMs, uint16_t *pauseMs)
-{
-    if (periodMs < 50) {
-        periodMs = LED_BLINK_PERIOD_MS_DEFAULT;
-    }
-
-    if (onMs < 1) {
-        onMs = LED_BLINK_ON_MS_DEFAULT;
-    }
-
-    if (onMs > periodMs) {
-        onMs = periodMs;
-    }
-
-    *flashMs = onMs;
-    *pauseMs = periodMs - onMs;
-
-    if (*flashMs < LED_BLINK_FLASH_MS_MIN) {
-        *flashMs = LED_BLINK_FLASH_MS_MIN;
-    } else if (*flashMs > 300) {
-        *flashMs = 300;
-    }
-
-    if (*pauseMs < LED_BLINK_PAUSE_MS_MIN_ALTERNATE) {
-        *pauseMs = LED_BLINK_PAUSE_MS_MIN_ALTERNATE;
-    } else if (*pauseMs > 2000) {
-        *pauseMs = 2000;
-    }
-}
-
-static void migrateMasterAlternateBlinkFromLegacyPeriodOn(void)
-{
-    const uint8_t pattern = migrateLedBlinkPattern(ledStripConfig_System.ledstrip_blink_pattern);
-
-    if (pattern != LED_BLINK_PATTERN_ALTERNATE) {
-        return;
-    }
-
-    const uint16_t periodMs = ledStripConfig_System.ledstrip_blink_period_ms;
-    const uint16_t onMs = ledStripConfig_System.ledstrip_blink_on_ms;
-    const bool legacyTimingCustom = (periodMs != LED_BLINK_PERIOD_MS_DEFAULT) || (onMs != LED_BLINK_ON_MS_DEFAULT);
-    const bool flashPauseAtDefaults =
-        (ledStripConfig_System.ledstrip_blink_flash_ms == LED_BLINK_FLASH_MS_DEFAULT) &&
-        (ledStripConfig_System.ledstrip_blink_pause_ms == LED_BLINK_PAUSE_MS_DEFAULT);
-
-    if (legacyTimingCustom && flashPauseAtDefaults) {
-        convertLegacyPeriodOnToFlashPause(
-            periodMs,
-            onMs,
-            &ledStripConfig_System.ledstrip_blink_flash_ms,
-            &ledStripConfig_System.ledstrip_blink_pause_ms
-        );
-    }
-}
-
-static void migrateProfileAlternateBlinkFromLegacyPeriodOn(ledStripStatusModeConfig_t *profile)
-{
-    const uint8_t pattern = profile->profile_blink_pattern;
-
-    if (pattern != 0 && pattern != LED_BLINK_PATTERN_ALTERNATE) {
-        return;
-    }
-
-    if (profile->profile_blink_flash_ms != 0 || profile->profile_blink_pause_ms != 0) {
-        return;
-    }
-
-    if (profile->profile_blink_period == 0 && profile->profile_blink_on_ms == 0) {
-        return;
-    }
-
-    const uint16_t periodMs = profile->profile_blink_period > 0 ? profile->profile_blink_period : LED_BLINK_PERIOD_MS_DEFAULT;
-    const uint16_t onMs = profile->profile_blink_on_ms > 0 ? profile->profile_blink_on_ms : LED_BLINK_ON_MS_DEFAULT;
-
-    convertLegacyPeriodOnToFlashPause(periodMs, onMs, &profile->profile_blink_flash_ms, &profile->profile_blink_pause_ms);
-}
-
-bool loadLedStripConfig(const void *from, int size, int version)
-{
-    pgResetInstance(&ledStripConfig_Registry, (uint8_t *)&ledStripConfig_System);
-
-    if (version == pgVersion(&ledStripConfig_Registry)) {
-        const int take = MIN(size, (int)sizeof(ledStripConfig_t));
-        memcpy(&ledStripConfig_System, from, take);
-        ledStripConfig_System.ledstrip_blink_pattern = migrateLedBlinkPattern(ledStripConfig_System.ledstrip_blink_pattern);
-        return true;
-    }
-
-    if (version == 5) {
-        const size_t periodOffset = offsetof(ledStripConfig_t, ledstrip_blink_period_ms);
-        const size_t oldSize = offsetof(ledStripConfig_t, ledstrip_blink_flash_ms);
-
-        if (size >= (int)oldSize) {
-            memcpy(&ledStripConfig_System, from, periodOffset);
-            const uint8_t *oldConfig = (const uint8_t *)from;
-            const uint16_t periodMs = *(const uint16_t *)(oldConfig + periodOffset);
-            const uint8_t blinkPercent = oldConfig[periodOffset + sizeof(uint16_t)];
-            const uint8_t blinkPattern = oldConfig[periodOffset + sizeof(uint16_t) + 1];
-            uint16_t onMs = (uint16_t)((uint32_t)periodMs * blinkPercent / 100);
-
-            if (onMs < 1) {
-                onMs = 1;
-            }
-
-            ledStripConfig_System.ledstrip_blink_period_ms = periodMs;
-            ledStripConfig_System.ledstrip_blink_on_ms = onMs;
-            ledStripConfig_System.ledstrip_blink_pattern = migrateLedBlinkPattern(blinkPattern);
-            ledStripConfig_System.ledstrip_blink_flash_ms = *(const uint16_t *)(oldConfig + periodOffset + sizeof(uint16_t) + 2);
-            ledStripConfig_System.ledstrip_blink_gap_ms = *(const uint16_t *)(oldConfig + periodOffset + sizeof(uint16_t) + 4);
-            ledStripConfig_System.ledstrip_blink_pause_ms = *(const uint16_t *)(oldConfig + periodOffset + sizeof(uint16_t) + 6);
-            migrateMasterAlternateBlinkFromLegacyPeriodOn();
-            return true;
-        }
-    }
-
-    if (version == 4) {
-        const size_t oldSize = offsetof(ledStripConfig_t, ledstrip_blink_flash_ms);
-
-        if (size >= (int)oldSize) {
-            memcpy(&ledStripConfig_System, from, oldSize);
-            return true;
-        }
-    }
-
-    if (version == 3) {
-        const size_t oldSize = offsetof(ledStripConfig_t, ledstrip_larson_freq);
-
-        if (size >= (int)oldSize) {
-            memcpy(&ledStripConfig_System, from, oldSize);
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool loadLedStripProfilesConfig(const void *from, int size, int version)
-{
-    pgResetInstance(&ledStripProfilesConfig_Registry, (uint8_t *)&ledStripProfilesConfig_System);
-
-    if (version == pgVersion(&ledStripProfilesConfig_Registry)) {
-        const int take = MIN(size, (int)sizeof(ledStripProfilesConfig_t));
-        memcpy(&ledStripProfilesConfig_System, from, take);
-        for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-            ledStripStatusModeConfig_t *profile = &ledStripProfilesConfig_System.profiles[profileIndex];
-            profile->profile_blink_pattern = migrateLedBlinkPattern(profile->profile_blink_pattern);
-        }
-        return true;
-    }
-
-    if (version == 6) {
-        const size_t periodOffset = offsetof(ledStripStatusModeConfig_t, profile_blink_period);
-        const size_t oldProfileSize = periodOffset + sizeof(uint16_t) + 1 + 1 + 3 * sizeof(uint16_t);
-        const size_t oldProfilesSize = oldProfileSize * LED_PROFILE_COUNT;
-
-        if (size >= (int)oldProfilesSize) {
-            for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-                const uint8_t *oldProfile = (const uint8_t *)from + profileIndex * oldProfileSize;
-                ledStripStatusModeConfig_t *profile = &ledStripProfilesConfig_System.profiles[profileIndex];
-
-                memcpy(profile, oldProfile, periodOffset);
-                const uint16_t periodMs = *(const uint16_t *)(oldProfile + periodOffset);
-                const uint8_t blinkPercent = oldProfile[periodOffset + sizeof(uint16_t)];
-                const uint8_t blinkPattern = oldProfile[periodOffset + sizeof(uint16_t) + 1];
-                uint16_t onMs = (uint16_t)((uint32_t)periodMs * blinkPercent / 100);
-
-                if (onMs < 1) {
-                    onMs = 1;
-                }
-
-                profile->profile_blink_period = periodMs;
-                profile->profile_blink_pattern = migrateLedBlinkPattern(blinkPattern);
-
-                if (blinkPercent == 0 || periodMs == 0) {
-                    profile->profile_blink_on_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                } else {
-                    profile->profile_blink_on_ms = onMs;
-                }
-
-                profile->profile_blink_flash_ms = *(const uint16_t *)(oldProfile + periodOffset + sizeof(uint16_t) + 2);
-                profile->profile_blink_gap_ms = *(const uint16_t *)(oldProfile + periodOffset + sizeof(uint16_t) + 4);
-                profile->profile_blink_pause_ms = *(const uint16_t *)(oldProfile + periodOffset + sizeof(uint16_t) + 6);
-                migrateProfileAlternateBlinkFromLegacyPeriodOn(profile);
-            }
-
-            if (size >= (int)(oldProfilesSize + sizeof(ledStripProfilesConfig_System.profileNames))) {
-                memcpy(
-                    ledStripProfilesConfig_System.profileNames,
-                    (const uint8_t *)from + oldProfilesSize,
-                    sizeof(ledStripProfilesConfig_System.profileNames)
-                );
-            } else {
-                initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-            }
-            return true;
-        }
-    }
-
-    if (version == 5) {
-        const size_t oldProfileSize = offsetof(ledStripStatusModeConfig_t, profile_blink_flash_ms);
-        const size_t oldProfilesSize = oldProfileSize * LED_PROFILE_COUNT;
-
-        if (size >= (int)oldProfilesSize) {
-            for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-                memcpy(
-                    &ledStripProfilesConfig_System.profiles[profileIndex],
-                    (const uint8_t *)from + profileIndex * oldProfileSize,
-                    oldProfileSize
-                );
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_flash_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_gap_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_pause_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-            }
-
-            for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-                ledStripStatusModeConfig_t *profile = &ledStripProfilesConfig_System.profiles[profileIndex];
-                profile->profile_blink_pattern = migrateLedBlinkPattern(profile->profile_blink_pattern);
-                migrateProfileAlternateBlinkFromLegacyPeriodOn(profile);
-            }
-
-            if (size >= (int)(oldProfilesSize + sizeof(ledStripProfilesConfig_System.profileNames))) {
-                memcpy(
-                    ledStripProfilesConfig_System.profileNames,
-                    (const uint8_t *)from + oldProfilesSize,
-                    sizeof(ledStripProfilesConfig_System.profileNames)
-                );
-            } else {
-                initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-            }
-            return true;
-        }
-    }
-
-    if (version == 4) {
-        const size_t oldProfileSize = offsetof(ledStripStatusModeConfig_t, profile_blink_period);
-        const size_t oldProfilesSize = oldProfileSize * LED_PROFILE_COUNT;
-
-        if (size >= (int)oldProfilesSize) {
-            for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-                memcpy(
-                    &ledStripProfilesConfig_System.profiles[profileIndex],
-                    (const uint8_t *)from + profileIndex * oldProfileSize,
-                    oldProfileSize
-                );
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_period = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_on_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_pattern = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-            }
-
-            if (size >= (int)(oldProfilesSize + sizeof(ledStripProfilesConfig_System.profileNames))) {
-                memcpy(
-                    ledStripProfilesConfig_System.profileNames,
-                    (const uint8_t *)from + oldProfilesSize,
-                    sizeof(ledStripProfilesConfig_System.profileNames)
-                );
-            } else {
-                initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-            }
-            return true;
-        }
-    }
-
-    if (version == 3) {
-        const size_t oldProfileSize = offsetof(ledStripStatusModeConfig_t, profile_larson_freq);
-        const size_t oldProfilesSize = oldProfileSize * LED_PROFILE_COUNT;
-
-        if (size >= (int)oldProfilesSize) {
-            for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-                memcpy(
-                    &ledStripProfilesConfig_System.profiles[profileIndex],
-                    (const uint8_t *)from + profileIndex * oldProfileSize,
-                    oldProfileSize
-                );
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_larson_freq = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_rainbow_delta = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_rainbow_freq = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_period = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_on_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_pattern = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-            }
-
-            if (size >= (int)(oldProfilesSize + sizeof(ledStripProfilesConfig_System.profileNames))) {
-                memcpy(
-                    ledStripProfilesConfig_System.profileNames,
-                    (const uint8_t *)from + oldProfilesSize,
-                    sizeof(ledStripProfilesConfig_System.profileNames)
-                );
-            } else {
-                initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-            }
-            return true;
-        }
-    }
-
-    if (version == 2) {
-        const size_t oldProfileSize = offsetof(ledStripStatusModeConfig_t, profile_brightness);
-        const size_t oldProfilesSize = oldProfileSize * LED_PROFILE_COUNT;
-
-        if (size >= (int)oldProfilesSize) {
-            for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-                memcpy(
-                    &ledStripProfilesConfig_System.profiles[profileIndex],
-                    (const uint8_t *)from + profileIndex * oldProfileSize,
-                    oldProfileSize
-                );
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_brightness = LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_larson_freq = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_rainbow_delta = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_rainbow_freq = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_period = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_on_ms = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-                ledStripProfilesConfig_System.profiles[profileIndex].profile_blink_pattern = LED_STRIP_PROFILE_OVERLAY_USE_MASTER;
-            }
-
-            if (size >= (int)(oldProfilesSize + sizeof(ledStripProfilesConfig_System.profileNames))) {
-                memcpy(
-                    ledStripProfilesConfig_System.profileNames,
-                    (const uint8_t *)from + oldProfilesSize,
-                    sizeof(ledStripProfilesConfig_System.profileNames)
-                );
-            } else {
-                initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-            }
-            return true;
-        }
-    }
-
-    if (version == 1 && size >= (int)(offsetof(ledStripStatusModeConfig_t, profile_brightness) * LED_PROFILE_COUNT)) {
-        const size_t oldProfileSize = offsetof(ledStripStatusModeConfig_t, profile_brightness);
-        for (unsigned profileIndex = 0; profileIndex < LED_PROFILE_COUNT; profileIndex++) {
-            memcpy(
-                &ledStripProfilesConfig_System.profiles[profileIndex],
-                (const uint8_t *)from + profileIndex * oldProfileSize,
-                oldProfileSize
-            );
-            ledStripProfilesConfig_System.profiles[profileIndex].profile_brightness = LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER;
-        }
-        initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-        return true;
-    }
-
-    if (version == 0 && size >= (int)offsetof(ledStripStatusModeConfig_t, profile_brightness)) {
-        const size_t oldProfileSize = offsetof(ledStripStatusModeConfig_t, profile_brightness);
-        memcpy(&ledStripProfilesConfig_System.profiles[LED_PROFILE_STATUS], from, MIN(size, (int)oldProfileSize));
-        ledStripProfilesConfig_System.profiles[LED_PROFILE_STATUS].profile_brightness = LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER;
-        initSolidColorProfile(&ledStripProfilesConfig_System.profiles[LED_PROFILE_RACE], ledStripConfig()->ledstrip_race_color, false);
-        initSolidColorProfile(&ledStripProfilesConfig_System.profiles[LED_PROFILE_BEACON], ledStripConfig()->ledstrip_beacon_color, true);
-        initDefaultLedProfileNames(&ledStripProfilesConfig_System);
-        return true;
-    }
-
-    return false;
 }
 
 #define ROTATION_SEQUENCE_LED_COUNT 6 // 2 on, 4 off
@@ -1771,7 +1555,7 @@ static void applyLarsonScannerLayer(bool updateNow, timeUs_t *timer)
     static larsonParameters_t larsonParameters = { 0, 0, 1 };
 
     if (updateNow) {
-        const uint16_t larsonFreq = ledStripProfileGetLarsonFreq(ledStripConfig()->ledstrip_profile);
+        const uint16_t larsonFreq = ledStripProfileGetLarsonStep(ledStripConfig()->ledstrip_profile);
         larsonScannerNextStep(&larsonParameters, larsonFreq);
         *timer += HZ_TO_US(LED_OVERLAY_LARSON_RATE_HZ);
     }
@@ -1791,22 +1575,34 @@ static void applyLarsonScannerLayer(bool updateNow, timeUs_t *timer)
     }
 }
 
-// blink overlay: configurable period, duty, and pattern per profile
+static uint16_t ledBlinkLayerRateFromMs(uint16_t durationMs, uint16_t rateHz)
+{
+    if (durationMs >= LED_BLINK_LAYER_MIN_SEGMENT_MS) {
+        const uint16_t durationRateHz = LED_BLINK_LAYER_RATE_NUMERATOR / durationMs;
+
+        if (durationRateHz > rateHz) {
+            return durationRateHz;
+        }
+    }
+
+    return rateHz;
+}
+
+// blink overlay: FLASH or DOUBLE pattern per profile
 static bool ledBlinkLayerIsLedOn(uint8_t profile)
 {
     const uint8_t pattern = ledStripProfileGetBlinkPattern(profile);
+    const uint32_t cycleMs = ledStripProfileGetBlinkCycleMs(profile);
 
-    if (pattern == LED_BLINK_PATTERN_BEACON) {
-        const uint16_t flashMs = ledStripProfileGetBlinkFlashMs(profile);
+    if (cycleMs < LED_BLINK_LAYER_MIN_CYCLE_MS) {
+        return true;
+    }
+
+    const uint16_t flashMs = ledStripProfileGetBlinkFlashMs(profile);
+    const uint32_t phase = millis() % cycleMs;
+
+    if (pattern == LED_BLINK_PATTERN_DOUBLE) {
         const uint16_t gapMs = ledStripProfileGetBlinkGapMs(profile);
-        const uint16_t pauseMs = ledStripProfileGetBlinkPauseMs(profile);
-        const uint32_t cycleMs = (uint32_t)flashMs + gapMs + flashMs + pauseMs;
-
-        if (cycleMs < 50) {
-            return true;
-        }
-
-        const uint32_t phase = millis() % cycleMs;
         const uint32_t flashEnd = flashMs;
         const uint32_t gapEnd = flashEnd + gapMs;
         const uint32_t secondFlashEnd = gapEnd + flashMs;
@@ -1819,23 +1615,11 @@ static bool ledBlinkLayerIsLedOn(uint8_t profile)
             return false;
         }
 
-        if (phase < secondFlashEnd) {
-            return true;
-        }
-
-        return false;
+        return phase < secondFlashEnd;
     }
 
-    if (pattern == LED_BLINK_PATTERN_ALTERNATE) {
-        const uint16_t flashMs = ledStripProfileGetBlinkFlashMs(profile);
-        const uint16_t pauseMs = ledStripProfileGetBlinkPauseMs(profile);
-        const uint32_t cycleMs = (uint32_t)flashMs + pauseMs;
-
-        if (cycleMs < 50) {
-            return true;
-        }
-
-        return (millis() % cycleMs) < flashMs;
+    if (pattern == LED_BLINK_PATTERN_FLASH) {
+        return phase < flashMs;
     }
 
     return true;
@@ -1846,52 +1630,20 @@ static void applyLedBlinkLayer(bool updateNow, timeUs_t *timer)
     if (updateNow) {
         const uint8_t profile = ledStripConfig()->ledstrip_profile;
         const uint8_t pattern = ledStripProfileGetBlinkPattern(profile);
-        uint16_t periodMs;
-
-        if (pattern == LED_BLINK_PATTERN_BEACON) {
-            periodMs = ledStripProfileGetBlinkFlashMs(profile)
-                + ledStripProfileGetBlinkGapMs(profile)
-                + ledStripProfileGetBlinkFlashMs(profile)
-                + ledStripProfileGetBlinkPauseMs(profile);
-        } else if (pattern == LED_BLINK_PATTERN_ALTERNATE) {
-            periodMs = ledStripProfileGetBlinkFlashMs(profile)
-                + ledStripProfileGetBlinkPauseMs(profile);
-        } else {
-            periodMs = 500;
-        }
-
+        const uint32_t cycleMs = ledStripProfileGetBlinkCycleMs(profile);
+        const uint16_t periodMs = (cycleMs > UINT16_MAX) ? UINT16_MAX : (uint16_t)cycleMs;
         uint16_t rateHz = LED_OVERLAY_BLINK_RATE_HZ;
 
-        if (periodMs >= 50) {
-            const uint16_t periodRateHz = 4000 / periodMs;
-
-            if (periodRateHz > rateHz) {
-                rateHz = periodRateHz;
-            }
+        if (periodMs >= LED_BLINK_LAYER_MIN_CYCLE_MS) {
+            rateHz = ledBlinkLayerRateFromMs(periodMs, rateHz);
         }
 
-        if (pattern == LED_BLINK_PATTERN_BEACON || pattern == LED_BLINK_PATTERN_ALTERNATE) {
-            const uint16_t flashMs = ledStripProfileGetBlinkFlashMs(profile);
-
-            if (flashMs >= 10) {
-                const uint16_t flashRateHz = 4000 / flashMs;
-
-                if (flashRateHz > rateHz) {
-                    rateHz = flashRateHz;
-                }
-            }
+        if (pattern == LED_BLINK_PATTERN_DOUBLE || pattern == LED_BLINK_PATTERN_FLASH) {
+            rateHz = ledBlinkLayerRateFromMs(ledStripProfileGetBlinkFlashMs(profile), rateHz);
         }
 
-        if (pattern == LED_BLINK_PATTERN_BEACON) {
-            const uint16_t gapMs = ledStripProfileGetBlinkGapMs(profile);
-
-            if (gapMs >= 10) {
-                const uint16_t gapRateHz = 4000 / gapMs;
-
-                if (gapRateHz > rateHz) {
-                    rateHz = gapRateHz;
-                }
-            }
+        if (pattern == LED_BLINK_PATTERN_DOUBLE) {
+            rateHz = ledBlinkLayerRateFromMs(ledStripProfileGetBlinkGapMs(profile), rateHz);
         }
 
         *timer += HZ_TO_US(rateHz);
@@ -1946,14 +1698,18 @@ static struct {
 
 void resetLedStripProfileRenderState(void)
 {
+    const timeUs_t now = micros();
+
     ledStripRenderState.timId = 0;
     ledStripRenderState.timActive = 0;
     ledStripRenderState.fixedLayersApplied = false;
     ledStripRenderState.applyProfile = true;
     ledStripRenderState.multipassProfile = false;
     ledStripRenderState.multipassUpdate = false;
-    ledStripRenderState.updateStartTimeUs = 0;
-    memset(timerVal, 0, sizeof(timerVal));
+    ledStripRenderState.updateStartTimeUs = now;
+    for (timId_e timId = 0; timId < timTimerCount; timId++) {
+        timerVal[timId] = now;
+    }
 }
 #endif
 
@@ -2292,206 +2048,123 @@ void setLedProfile(uint8_t profile)
 #endif
 }
 
-uint16_t ledStripProfileGetLarsonFreq(uint8_t profile)
-{
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileLarsonFreq = ledStripProfileConfig(profile)->profile_larson_freq;
-    if (profileLarsonFreq > 0) {
-        return profileLarsonFreq;
-    }
+static uint8_t ledStripResolvedProfile(uint8_t profile)
+{
+    return (profile < LED_PROFILE_COUNT) ? profile : LED_PROFILE_STATUS;
+}
 #endif
-    UNUSED(profile);
 
-    const uint16_t masterLarsonFreq = ledStripConfig()->ledstrip_larson_freq;
-    if (masterLarsonFreq > 0) {
-        return masterLarsonFreq;
+static uint16_t ledStripOverrideOrMaster(uint16_t profileValue, uint16_t masterValue, uint16_t minValid, uint16_t fallback)
+{
+    if (profileValue >= minValid) {
+        return profileValue;
     }
 
-    return LED_LARSON_FREQ_DEFAULT;
+    if (masterValue >= minValid) {
+        return masterValue;
+    }
+
+    return fallback;
+}
+
+uint8_t ledStripProfileGetLarsonStep(uint8_t profile)
+{
+    uint16_t profileValue = 0;
+
+#if defined(USE_LED_STRIP_STATUS_MODE)
+    profileValue = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_larson_step;
+#else
+    UNUSED(profile);
+#endif
+
+    return (uint8_t)ledStripOverrideOrMaster(profileValue, ledStripConfig()->ledstrip_larson_step, LED_LARSON_STEP_MIN, LED_LARSON_STEP_DEFAULT);
 }
 
 uint16_t ledStripProfileGetRainbowDelta(uint8_t profile)
 {
-#if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
+    uint16_t profileValue = 0;
 
-    const uint16_t profileRainbowDelta = ledStripProfileConfig(profile)->profile_rainbow_delta;
-    if (profileRainbowDelta > 0) {
-        return profileRainbowDelta;
-    }
-#endif
+#if defined(USE_LED_STRIP_STATUS_MODE)
+    profileValue = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_rainbow_delta;
+#else
     UNUSED(profile);
-    return ledStripConfig()->ledstrip_rainbow_delta;
+#endif
+
+    return ledStripOverrideOrMaster(profileValue, ledStripConfig()->ledstrip_rainbow_delta, 1, 0);
 }
 
 uint16_t ledStripProfileGetRainbowFreq(uint8_t profile)
 {
+    uint16_t profileValue = 0;
+
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileRainbowFreq = ledStripProfileConfig(profile)->profile_rainbow_freq;
-    if (profileRainbowFreq > 0) {
-        return profileRainbowFreq;
-    }
-#endif
+    profileValue = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_rainbow_freq;
+#else
     UNUSED(profile);
-
-    const uint16_t masterRainbowFreq = ledStripConfig()->ledstrip_rainbow_freq;
-    if (masterRainbowFreq > 0) {
-        return masterRainbowFreq;
-    }
-
-    return 1;
-}
-
-uint16_t ledStripProfileGetBlinkPeriod(uint8_t profile)
-{
-#if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileBlinkPeriod = ledStripProfileConfig(profile)->profile_blink_period;
-    if (profileBlinkPeriod > 0) {
-        return profileBlinkPeriod;
-    }
 #endif
-    UNUSED(profile);
 
-    const uint16_t masterBlinkPeriod = ledStripConfig()->ledstrip_blink_period_ms;
-    if (masterBlinkPeriod >= 50) {
-        return masterBlinkPeriod;
-    }
-
-    return LED_BLINK_PERIOD_MS_DEFAULT;
-}
-
-uint16_t ledStripProfileGetBlinkOnMs(uint8_t profile)
-{
-#if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileBlinkOnMs = ledStripProfileConfig(profile)->profile_blink_on_ms;
-    if (profileBlinkOnMs > 0) {
-        return profileBlinkOnMs;
-    }
-#endif
-    UNUSED(profile);
-
-    const uint16_t masterBlinkOnMs = ledStripConfig()->ledstrip_blink_on_ms;
-    if (masterBlinkOnMs > 0) {
-        return masterBlinkOnMs;
-    }
-
-    return LED_BLINK_ON_MS_DEFAULT;
+    return ledStripOverrideOrMaster(profileValue, ledStripConfig()->ledstrip_rainbow_freq, LED_STRIP_RAINBOW_FREQ_MIN, LED_STRIP_RAINBOW_FREQ_MIN);
 }
 
 uint8_t ledStripProfileGetBlinkPattern(uint8_t profile)
 {
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
+    const uint8_t profileBlinkPattern = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_blink_pattern;
+    if (profileBlinkPattern == LED_BLINK_PATTERN_FLASH || profileBlinkPattern == LED_BLINK_PATTERN_DOUBLE) {
+        return profileBlinkPattern;
     }
-
-    const uint8_t profileBlinkPattern = ledStripProfileConfig(profile)->profile_blink_pattern;
-    if (profileBlinkPattern >= LED_BLINK_PATTERN_ALTERNATE) {
-        return migrateLedBlinkPattern(profileBlinkPattern);
-    }
-#endif
+#else
     UNUSED(profile);
+#endif
 
     const uint8_t masterBlinkPattern = ledStripConfig()->ledstrip_blink_pattern;
-    if (masterBlinkPattern >= LED_BLINK_PATTERN_ALTERNATE) {
-        return migrateLedBlinkPattern(masterBlinkPattern);
+    if (masterBlinkPattern == LED_BLINK_PATTERN_FLASH || masterBlinkPattern == LED_BLINK_PATTERN_DOUBLE) {
+        return masterBlinkPattern;
     }
 
-    return LED_BLINK_PATTERN_ALTERNATE;
+    return LED_BLINK_PATTERN_DOUBLE;
 }
 
 uint16_t ledStripProfileGetBlinkFlashMs(uint8_t profile)
 {
+    uint16_t profileValue = 0;
+
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileBlinkFlashMs = ledStripProfileConfig(profile)->profile_blink_flash_ms;
-    if (profileBlinkFlashMs >= LED_BLINK_FLASH_MS_MIN) {
-        return profileBlinkFlashMs;
-    }
-#endif
+    profileValue = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_blink_flash_ms;
+#else
     UNUSED(profile);
+#endif
 
-    const uint16_t masterBlinkFlashMs = ledStripConfig()->ledstrip_blink_flash_ms;
-    if (masterBlinkFlashMs >= LED_BLINK_FLASH_MS_MIN) {
-        return masterBlinkFlashMs;
-    }
-
-    return LED_BLINK_FLASH_MS_DEFAULT;
+    return ledStripOverrideOrMaster(profileValue, ledStripConfig()->ledstrip_blink_flash_ms, LED_BLINK_FLASH_MS_MIN, LED_BLINK_FLASH_MS_DEFAULT);
 }
 
 uint16_t ledStripProfileGetBlinkGapMs(uint8_t profile)
 {
+    uint16_t profileValue = 0;
+
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileBlinkGapMs = ledStripProfileConfig(profile)->profile_blink_gap_ms;
-    if (profileBlinkGapMs >= 20) {
-        return profileBlinkGapMs;
-    }
-#endif
+    profileValue = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_blink_gap_ms;
+#else
     UNUSED(profile);
+#endif
 
-    const uint16_t masterBlinkGapMs = ledStripConfig()->ledstrip_blink_gap_ms;
-    if (masterBlinkGapMs >= 20) {
-        return masterBlinkGapMs;
-    }
-
-    return LED_BLINK_GAP_MS_DEFAULT;
+    return ledStripOverrideOrMaster(profileValue, ledStripConfig()->ledstrip_blink_gap_ms, LED_BLINK_FLASH_MS_MIN, LED_BLINK_GAP_MS_DEFAULT);
 }
 
 uint16_t ledStripProfileGetBlinkPauseMs(uint8_t profile)
 {
-    uint16_t pauseMs = LED_BLINK_PAUSE_MS_DEFAULT;
+    uint16_t profileValue = 0;
 
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint16_t profileBlinkPauseMs = ledStripProfileConfig(profile)->profile_blink_pause_ms;
-    if (profileBlinkPauseMs >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE) {
-        pauseMs = profileBlinkPauseMs;
-    } else {
-        const uint16_t masterBlinkPauseMs = ledStripConfig()->ledstrip_blink_pause_ms;
-        if (masterBlinkPauseMs >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE) {
-            pauseMs = masterBlinkPauseMs;
-        }
-    }
+    profileValue = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_blink_pause_ms;
 #else
     UNUSED(profile);
-
-    const uint16_t masterBlinkPauseMs = ledStripConfig()->ledstrip_blink_pause_ms;
-    if (masterBlinkPauseMs >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE) {
-        pauseMs = masterBlinkPauseMs;
-    }
 #endif
 
-    const uint8_t pattern = ledStripProfileGetBlinkPattern(profile);
-    const uint16_t minPauseMs = (pattern == LED_BLINK_PATTERN_ALTERNATE)
-        ? LED_BLINK_PAUSE_MS_MIN_ALTERNATE
+    uint16_t pauseMs = ledStripOverrideOrMaster(profileValue, ledStripConfig()->ledstrip_blink_pause_ms, LED_BLINK_PAUSE_MS_MIN_FLASH, LED_BLINK_PAUSE_MS_DEFAULT);
+    const uint16_t minPauseMs = (ledStripProfileGetBlinkPattern(profile) == LED_BLINK_PATTERN_FLASH)
+        ? LED_BLINK_PAUSE_MS_MIN_FLASH
         : LED_BLINK_PAUSE_MS_MIN;
 
     if (pauseMs < minPauseMs) {
@@ -2501,22 +2174,36 @@ uint16_t ledStripProfileGetBlinkPauseMs(uint8_t profile)
     return pauseMs;
 }
 
+uint32_t ledStripProfileGetBlinkCycleMs(uint8_t profile)
+{
+    const uint8_t pattern = ledStripProfileGetBlinkPattern(profile);
+    const uint16_t flashMs = ledStripProfileGetBlinkFlashMs(profile);
+    const uint16_t pauseMs = ledStripProfileGetBlinkPauseMs(profile);
+
+    if (pattern == LED_BLINK_PATTERN_DOUBLE) {
+        return (uint32_t)flashMs + ledStripProfileGetBlinkGapMs(profile) + flashMs + pauseMs;
+    }
+
+    if (pattern == LED_BLINK_PATTERN_FLASH) {
+        return (uint32_t)flashMs + pauseMs;
+    }
+
+    return LED_BLINK_LAYER_FALLBACK_PERIOD_MS;
+}
+
 uint8_t ledStripProfileGetBrightness(uint8_t profile)
 {
 #if defined(USE_LED_STRIP_STATUS_MODE)
-    if (profile >= LED_PROFILE_COUNT) {
-        profile = LED_PROFILE_STATUS;
-    }
-
-    const uint8_t profileBrightness = ledStripProfileConfig(profile)->profile_brightness;
+    const uint8_t profileBrightness = ledStripProfileConfig(ledStripResolvedProfile(profile))->profile_brightness;
     if (profileBrightness == LED_STRIP_PROFILE_BRIGHTNESS_OFF) {
         return 0;
     }
     if (profileBrightness >= LED_STRIP_BRIGHTNESS_MIN) {
         return profileBrightness;
     }
-#endif
+#else
     UNUSED(profile);
+#endif
     return ledStripConfig()->ledstrip_brightness;
 }
 

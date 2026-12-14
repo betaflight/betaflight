@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <string.h>
 #include <math.h>
 #include <ctype.h>
@@ -206,6 +207,9 @@ static bool configIsInCopy = false;
 static int8_t pidProfileIndexToUse = CURRENT_PROFILE_INDEX;
 static int8_t rateProfileIndexToUse = CURRENT_PROFILE_INDEX;
 static int8_t batteryProfileIndexToUse = CURRENT_PROFILE_INDEX;
+#ifdef USE_LED_STRIP_STATUS_MODE
+static int8_t ledProfileIndexToUse = CURRENT_PROFILE_INDEX;
+#endif
 
 #ifdef USE_CLI_BATCH
 static bool commandBatchActive = false;
@@ -897,6 +901,24 @@ static uint8_t getBatteryProfileIndexToUse(void)
     return batteryProfileIndexToUse == CURRENT_PROFILE_INDEX ? getCurrentBatteryProfileIndex() : batteryProfileIndexToUse;
 }
 
+#ifdef USE_LED_STRIP_STATUS_MODE
+static uint8_t getLedProfileIndexToUse(void)
+{
+    return ledProfileIndexToUse == CURRENT_PROFILE_INDEX ? getLedProfile() : ledProfileIndexToUse;
+}
+
+static const uint8_t *cliLedProfileValueBase(bool useCopy)
+{
+    const uint8_t index = getLedProfileIndexToUse();
+
+    if (useCopy) {
+        return (const uint8_t *)ledStripProfileConfigCopy(index);
+    }
+
+    return (const uint8_t *)ledStripProfileConfig(index);
+}
+#endif
+
 static uint16_t getValueOffset(const clivalue_t *value)
 {
     switch (value->type & VALUE_SECTION_MASK) {
@@ -909,12 +931,21 @@ static uint16_t getValueOffset(const clivalue_t *value)
         return value->offset + sizeof(controlRateConfig_t) * getRateProfileIndexToUse();
     case PROFILE_BATTERY_VALUE:
         return value->offset + sizeof(batteryProfile_t) * getBatteryProfileIndexToUse();
+#ifdef USE_LED_STRIP_STATUS_MODE
+    case PROFILE_LED_VALUE:
+        return value->offset;
+#endif
     }
     return 0;
 }
 
 STATIC_UNIT_TESTED void *cliGetValuePointer(const clivalue_t *value)
 {
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if ((value->type & VALUE_SECTION_MASK) == PROFILE_LED_VALUE) {
+        return CONST_CAST(void *, cliLedProfileValueBase(isWritingConfigToCopy()) + value->offset);
+    }
+#endif
     const pgRegistry_t* rec = pgFind(value->pgn);
     if (isWritingConfigToCopy()) {
         return CONST_CAST(void *, rec->copy + getValueOffset(value));
@@ -923,30 +954,55 @@ STATIC_UNIT_TESTED void *cliGetValuePointer(const clivalue_t *value)
     }
 }
 
+static const void *cliValueDumpPointer(const clivalue_t *value)
+{
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if ((value->type & VALUE_SECTION_MASK) == PROFILE_LED_VALUE) {
+        return cliLedProfileValueBase(true) + value->offset;
+    }
+#endif
+    return pgFind(value->pgn)->copy + getValueOffset(value);
+}
+
+static const void *cliValueDefaultPointer(const clivalue_t *value)
+{
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if ((value->type & VALUE_SECTION_MASK) == PROFILE_LED_VALUE) {
+        return cliLedProfileValueBase(false) + value->offset;
+    }
+#endif
+    return pgFind(value->pgn)->address + getValueOffset(value);
+}
+
 static const char *dumpPgValue(const char *cmdName, const clivalue_t *value, dumpFlags_t dumpMask, const char *headingStr)
 {
-    const pgRegistry_t *pg = pgFind(value->pgn);
 #ifdef DEBUG
-    if (!pg) {
-        cliPrintLinef("VALUE %s ERROR", value->name);
-        return headingStr; // if it's not found, the pgn shouldn't be in the value table!
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if ((value->type & VALUE_SECTION_MASK) != PROFILE_LED_VALUE)
+#endif
+    {
+        if (!pgFind(value->pgn)) {
+            cliPrintLinef("VALUE %s ERROR", value->name);
+            return headingStr; // if it's not found, the pgn shouldn't be in the value table!
+        }
     }
 #endif
 
     const char *format = "set %s = ";
     const char *defaultFormat = "#set %s = ";
-    const int valueOffset = getValueOffset(value);
-    const bool equalsDefault = valuePtrEqualsDefault(value, pg->copy + valueOffset, pg->address + valueOffset);
+    const void *dumpPtr = cliValueDumpPointer(value);
+    const void *defaultPtr = cliValueDefaultPointer(value);
+    const bool equalsDefault = valuePtrEqualsDefault(value, dumpPtr, defaultPtr);
 
     headingStr = cliPrintSectionHeading(dumpMask, !equalsDefault, headingStr);
     if (((dumpMask & DO_DIFF) == 0) || !equalsDefault) {
         if (dumpMask & SHOW_DEFAULTS && !equalsDefault) {
             cliPrintf(defaultFormat, value->name);
-            printValuePointer(cmdName, value, (uint8_t*)pg->address + valueOffset, false);
+            printValuePointer(cmdName, value, defaultPtr, false);
             cliPrintLinefeed();
         }
         cliPrintf(format, value->name);
-        printValuePointer(cmdName, value, pg->copy + valueOffset, false);
+        printValuePointer(cmdName, value, dumpPtr, false);
         cliPrintLinefeed();
     }
     return headingStr;
@@ -1107,33 +1163,23 @@ static void cliSetVar(const clivalue_t *var, const uint32_t value)
 
 #ifdef USE_LED_STRIP
 #ifdef USE_LED_STRIP_STATUS_MODE
-static void cliSyncSimpleLedProfilesFromMasterColors(const char *name)
+static bool cliLedStripProfileOverrideAllowed(const clivalue_t *var, uint32_t value)
 {
-    if (strcmp(name, "ledstrip_race_color") == 0 || strcmp(name, "ledstrip_beacon_color") == 0) {
-        syncSimpleLedProfilesFromConfig();
-        syncActiveLedProfileConfig();
-    }
-}
-
-static bool cliLedStripProfileOverrideAllowed(const char *name, uint32_t value)
-{
-    if (strncmp(name, "ledstrip_profile_", 17) != 0) {
+    if ((var->type & VALUE_SECTION_MASK) != PROFILE_LED_VALUE) {
         return true;
     }
 
-    if (strstr(name, "_brightness")) {
+    switch (var->offset) {
+    case offsetof(ledStripStatusModeConfig_t, profile_brightness):
         return ledStripProfileBrightnessIsValid(value);
-    }
-
-    if (strstr(name, "_blink_flash_ms") || strstr(name, "_blink_gap_ms")) {
+    case offsetof(ledStripStatusModeConfig_t, profile_blink_flash_ms):
+    case offsetof(ledStripStatusModeConfig_t, profile_blink_gap_ms):
         return ledStripProfileBlinkFlashOrGapIsValid(value);
-    }
-
-    if (strstr(name, "_blink_pause_ms")) {
+    case offsetof(ledStripStatusModeConfig_t, profile_blink_pause_ms):
         return ledStripProfileBlinkPauseIsValid(value);
+    default:
+        return true;
     }
-
-    return true;
 }
 #endif
 
@@ -1148,16 +1194,12 @@ static bool cliSetVarWithHook(const clivalue_t *var, uint32_t value)
     }
 
 #ifdef USE_LED_STRIP_STATUS_MODE
-    if (!cliLedStripProfileOverrideAllowed(var->name, value)) {
+    if (!cliLedStripProfileOverrideAllowed(var, value)) {
         return false;
     }
 #endif
 
     cliSetVar(var, value);
-
-#ifdef USE_LED_STRIP_STATUS_MODE
-    cliSyncSimpleLedProfilesFromMasterColors(var->name);
-#endif
 
     return true;
 }
@@ -2303,123 +2345,28 @@ static const char *ledStripProfileCliName(uint8_t profileIndex)
     return tableEntry->values[0];
 }
 
-static const char *ledStripProfileBlinkPatternCliName(uint8_t pattern)
-{
-    pattern = migrateLedBlinkPattern(pattern);
-
-    const lookupTableEntry_t *tableEntry = &lookupTables[TABLE_LED_BLINK_PATTERN];
-
-    if (pattern < tableEntry->valueCount && tableEntry->values[pattern]) {
-        return tableEntry->values[pattern];
-    }
-
-    return tableEntry->values[0];
-}
-
 static bool printLedStripProfileDump(
+    const char *cmdName,
     dumpFlags_t dumpMask,
     ledProfile_e profileIndex,
     const char *profileHeading
 )
 {
-    const ledStripStatusModeConfig_t *profileCopy = &ledStripProfilesConfig_Copy.profiles[profileIndex];
-    const ledStripStatusModeConfig_t *profileCurrent = &ledStripProfilesConfig()->profiles[profileIndex];
-    const char *profileNameCopy = ledStripProfilesConfig_Copy.profileNames[profileIndex];
-    const char *profileNameCurrent = ledStripProfilesConfig()->profileNames[profileIndex];
+    const ledStripStatusModeConfig_t *profileCopy = ledStripProfileConfigCopy(profileIndex);
+    const ledStripStatusModeConfig_t *profileCurrent = ledStripProfileConfig(profileIndex);
 
-    const bool profileConfigEqualsDefault = ledStripProfileConfigEquals(profileCopy, profileCurrent);
-    const bool profileNameEqualsDefault = strcmp(profileNameCopy, profileNameCurrent) == 0;
-
-    if ((dumpMask & DO_DIFF) && profileConfigEqualsDefault && profileNameEqualsDefault) {
+    if ((dumpMask & DO_DIFF) && ledStripProfileConfigEquals(profileCopy, profileCurrent)) {
         return false;
     }
 
     cliPrintHashLine(profileHeading);
 
-    // Required for preset replay: route led/color/mode_color to this profile.
+    // Required for preset replay: route led/color/mode_color and PROFILE_LED_VALUE to this profile.
     cliDumpPrintLinef(0, false, "set ledstrip_profile = %s", ledStripProfileCliName(profileIndex));
 
-    {
-        const char *format = "set ledstrip_profile_%u_brightness = %u";
-        const bool equalsDefault = profileCopy->profile_brightness == profileCurrent->profile_brightness;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_brightness);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_brightness);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_larson_freq = %u";
-        const bool equalsDefault = profileCopy->profile_larson_freq == profileCurrent->profile_larson_freq;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_larson_freq);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_larson_freq);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_rainbow_delta = %u";
-        const bool equalsDefault = profileCopy->profile_rainbow_delta == profileCurrent->profile_rainbow_delta;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_rainbow_delta);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_rainbow_delta);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_rainbow_freq = %u";
-        const bool equalsDefault = profileCopy->profile_rainbow_freq == profileCurrent->profile_rainbow_freq;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_rainbow_freq);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_rainbow_freq);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_blink_period = %u";
-        const bool equalsDefault = profileCopy->profile_blink_period == profileCurrent->profile_blink_period;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_blink_period);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_blink_period);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_blink_on_ms = %u";
-        const bool equalsDefault = profileCopy->profile_blink_on_ms == profileCurrent->profile_blink_on_ms;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCurrent->profile_blink_on_ms);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, profileCopy->profile_blink_on_ms);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_blink_pattern = %s";
-        const bool equalsDefault = profileCopy->profile_blink_pattern == profileCurrent->profile_blink_pattern;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, ledStripProfileBlinkPatternCliName(profileCurrent->profile_blink_pattern));
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, ledStripProfileBlinkPatternCliName(profileCopy->profile_blink_pattern));
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_blink_flash_ms = %u";
-        const uint16_t currentFlash = ledStripProfileBlinkFlashOrGapCliValue(profileCurrent->profile_blink_flash_ms);
-        const uint16_t copyFlash = ledStripProfileBlinkFlashOrGapCliValue(profileCopy->profile_blink_flash_ms);
-        const bool equalsDefault = copyFlash == currentFlash;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, currentFlash);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, copyFlash);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_blink_gap_ms = %u";
-        const uint16_t currentGap = ledStripProfileBlinkFlashOrGapCliValue(profileCurrent->profile_blink_gap_ms);
-        const uint16_t copyGap = ledStripProfileBlinkFlashOrGapCliValue(profileCopy->profile_blink_gap_ms);
-        const bool equalsDefault = copyGap == currentGap;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, currentGap);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, copyGap);
-    }
-
-    {
-        const char *format = "set ledstrip_profile_%u_blink_pause_ms = %u";
-        const uint16_t currentPause = ledStripProfileBlinkPauseCliValue(profileCurrent->profile_blink_pause_ms);
-        const uint16_t copyPause = ledStripProfileBlinkPauseCliValue(profileCopy->profile_blink_pause_ms);
-        const bool equalsDefault = copyPause == currentPause;
-        cliDefaultPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, currentPause);
-        cliDumpPrintLinef(dumpMask, equalsDefault, format, profileIndex + 1, copyPause);
-    }
-
-    if (!profileNameEqualsDefault || !(dumpMask & DO_DIFF)) {
-        const char *format = "set ledstrip_profile_%u_name = %s";
-        const char *nameForDump = profileNameCopy[0] ? profileNameCopy : emptyName;
-        cliDumpPrintLinef(dumpMask, profileNameEqualsDefault, format, profileIndex + 1, nameForDump);
-    }
+    ledProfileIndexToUse = profileIndex;
+    dumpAllValues(cmdName, PROFILE_LED_VALUE, dumpMask, NULL);
+    ledProfileIndexToUse = CURRENT_PROFILE_INDEX;
 
     printLed(dumpMask, profileCopy->ledConfigs, profileCurrent->ledConfigs, "led");
     printColor(dumpMask, profileCopy->colors, profileCurrent->colors, "color");
@@ -5484,16 +5431,12 @@ RAM_CODE static void cliDefaults(const char *cmdName, char *cmdline)
 
 static void cliPrintVarDefault(const char *cmdName, const clivalue_t *value)
 {
-    const pgRegistry_t *pg = pgFind(value->pgn);
-    if (pg) {
-        const char *defaultFormat = "Default value: ";
-        const int valueOffset = getValueOffset(value);
-        const bool equalsDefault = valuePtrEqualsDefault(value, pg->copy + valueOffset, pg->address + valueOffset);
-        if (!equalsDefault) {
-            cliPrintf(defaultFormat, value->name);
-            printValuePointer(cmdName, value, (uint8_t*)pg->address + valueOffset, false);
-            cliPrintLinefeed();
-        }
+    const void *dumpPtr = cliValueDumpPointer(value);
+    const void *defaultPtr = cliValueDefaultPointer(value);
+    if (!valuePtrEqualsDefault(value, dumpPtr, defaultPtr)) {
+        cliPrint("Default value: ");
+        printValuePointer(cmdName, value, defaultPtr, false);
+        cliPrintLinefeed();
     }
 }
 
@@ -5505,6 +5448,9 @@ RAM_CODE STATIC_UNIT_TESTED void cliGet(const char *cmdName, char *cmdline)
     pidProfileIndexToUse = getCurrentPidProfileIndex();
     rateProfileIndexToUse = getCurrentControlRateProfileIndex();
     batteryProfileIndexToUse = getCurrentBatteryProfileIndex();
+#ifdef USE_LED_STRIP_STATUS_MODE
+    ledProfileIndexToUse = getLedProfile();
+#endif
 
     backupAndResetConfigs();
 
@@ -5530,6 +5476,13 @@ RAM_CODE STATIC_UNIT_TESTED void cliGet(const char *cmdName, char *cmdline)
                 cliBatteryProfile(cmdName, "");
 
                 break;
+#ifdef USE_LED_STRIP_STATUS_MODE
+            case PROFILE_LED_VALUE:
+                cliPrintf("ledstrip_profile = %s", ledStripProfileCliName(getLedProfileIndexToUse()));
+                cliPrintLinefeed();
+
+                break;
+#endif
             default:
 
                 break;
@@ -5546,6 +5499,9 @@ RAM_CODE STATIC_UNIT_TESTED void cliGet(const char *cmdName, char *cmdline)
     pidProfileIndexToUse = CURRENT_PROFILE_INDEX;
     rateProfileIndexToUse = CURRENT_PROFILE_INDEX;
     batteryProfileIndexToUse = CURRENT_PROFILE_INDEX;
+#ifdef USE_LED_STRIP_STATUS_MODE
+    ledProfileIndexToUse = CURRENT_PROFILE_INDEX;
+#endif
 
     if (!matchedCommands) {
         cliPrintErrorLinef(cmdName, ERROR_INVALID_NAME, cmdline);
@@ -5928,12 +5884,16 @@ int cliGetSettingByName(const char *name, char *buf, int bufLen)
     }
 
     const clivalue_t *val = &valueTable[index];
-    const pgRegistry_t *rec = pgFind(val->pgn);
-    if (!rec) {
-        return -1;
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if ((val->type & VALUE_SECTION_MASK) != PROFILE_LED_VALUE)
+#endif
+    {
+        if (!pgFind(val->pgn)) {
+            return -1;
+        }
     }
 
-    const void *ptr = rec->address + getValueOffset(val);
+    const void *ptr = cliGetValuePointer(val);
 
     // write prefix "name = " bounded by bufLen
     const int nameLen = strlen(val->name);
@@ -6243,12 +6203,16 @@ bool cliSetSettingByName(const char *cmdline)
     }
 
     const clivalue_t *val = &valueTable[index];
-    const pgRegistry_t *rec = pgFind(val->pgn);
-    if (!rec) {
-        return false;
+#ifdef USE_LED_STRIP_STATUS_MODE
+    if ((val->type & VALUE_SECTION_MASK) != PROFILE_LED_VALUE)
+#endif
+    {
+        if (!pgFind(val->pgn)) {
+            return false;
+        }
     }
 
-    void *ptr = CONST_CAST(void *, rec->address + getValueOffset(val));
+    void *ptr = cliGetValuePointer(val);
 
     switch (val->type & VALUE_MODE_MASK) {
     case MODE_DIRECT: {
@@ -6283,7 +6247,7 @@ bool cliSetSettingByName(const char *cmdline)
                     return false;
                 }
 #ifdef USE_LED_STRIP_STATUS_MODE
-                if (!cliLedStripProfileOverrideAllowed(val->name, (uint32_t)v)) {
+                if (!cliLedStripProfileOverrideAllowed(val, (uint32_t)v)) {
                     return false;
                 }
 #endif
@@ -6416,8 +6380,6 @@ bool cliSetSettingByName(const char *cmdline)
 #ifdef USE_LED_STRIP_STATUS_MODE
     if (strcmp(val->name, "ledstrip_profile") == 0) {
         syncActiveLedProfileConfig();
-    } else {
-        cliSyncSimpleLedProfilesFromMasterColors(val->name);
     }
 #endif
 #endif
@@ -8807,9 +8769,9 @@ static void printConfig(const char *cmdName, char *cmdline, bool doDiff)
 
 #ifdef USE_LED_STRIP_STATUS_MODE
             bool ledProfileDumped = false;
-            ledProfileDumped |= printLedStripProfileDump(dumpMask, LED_PROFILE_RACE, "LED profile RACE");
-            ledProfileDumped |= printLedStripProfileDump(dumpMask, LED_PROFILE_BEACON, "LED profile BEACON");
-            ledProfileDumped |= printLedStripProfileDump(dumpMask, LED_PROFILE_STATUS, "LED profile STATUS");
+            ledProfileDumped |= printLedStripProfileDump(cmdName, dumpMask, LED_PROFILE_RACE, "LED profile RACE");
+            ledProfileDumped |= printLedStripProfileDump(cmdName, dumpMask, LED_PROFILE_BEACON, "LED profile BEACON");
+            ledProfileDumped |= printLedStripProfileDump(cmdName, dumpMask, LED_PROFILE_STATUS, "LED profile STATUS");
             if (ledProfileDumped) {
                 printLedStripProfileRestore(dumpMask);
             }

@@ -263,7 +263,7 @@ TEST(CrossFireMSPTest, MspV2RequestTooBigTest)
     crsfFrame = *(const crsfFrame_t*)framePtr;
     crsfFrameDone = true;
     uint8_t *frameStart = (uint8_t *)&crsfFrame.frame.payload + 2;
-    // MSPv2 size LE at bytes 4-5. LED profile inBuf is larger than the old 256-byte fixture.
+    // MSPv2 size LE at bytes 4-5.
     const uint16_t tooBig = MSP_TLM_INBUF_SIZE + 1;
     frameStart[4] = tooBig & 0xff;
     frameStart[5] = tooBig >> 8;

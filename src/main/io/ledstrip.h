@@ -21,6 +21,7 @@
 #pragma once
 
 #include "common/color.h"
+#include "common/streambuf.h"
 #include "common/time.h"
 
 #include "drivers/io_types.h"
@@ -160,13 +161,17 @@ typedef enum {
 } ledProfile_e;
 
 typedef enum {
-    LED_BLINK_PATTERN_ALTERNATE = 1, // Flash: single flash + pause
-    LED_BLINK_PATTERN_BEACON = 3,    // Double flash: flash + gap + flash + pause
+    LED_PROFILE_RENDERER_OVERLAY = 0,
+    LED_PROFILE_RENDERER_SIMPLE,
+    LED_PROFILE_RENDERER_COUNT
+} ledProfileRenderer_e;
+
+typedef enum {
+    LED_BLINK_PATTERN_AUTO = 0,
+    LED_BLINK_PATTERN_FLASH,
+    LED_BLINK_PATTERN_DOUBLE,
+    LED_BLINK_PATTERN_COUNT
 } ledBlinkPattern_e;
-
-#define LED_BLINK_PATTERN_DOUBLE_DEPRECATED 2
-
-uint8_t migrateLedBlinkPattern(uint8_t pattern);
 
 #define MAX_LED_PROFILE_NAME_LENGTH 8u
 
@@ -201,9 +206,7 @@ typedef struct ledStripConfig_s {
     uint8_t ledstrip_brightness;
     uint16_t ledstrip_rainbow_delta;
     uint16_t ledstrip_rainbow_freq;
-    uint16_t ledstrip_larson_freq;
-    uint16_t ledstrip_blink_period_ms;
-    uint16_t ledstrip_blink_on_ms;
+    uint8_t ledstrip_larson_step;
     uint8_t ledstrip_blink_pattern;
     uint16_t ledstrip_blink_flash_ms;
     uint16_t ledstrip_blink_gap_ms;
@@ -211,6 +214,14 @@ typedef struct ledStripConfig_s {
 } ledStripConfig_t;
 
 PG_DECLARE(ledStripConfig_t, ledStripConfig);
+
+#define LED_LARSON_STEP_DEFAULT 15
+#define LED_LARSON_STEP_MIN 1
+#define LED_LARSON_STEP_MAX 255
+#define LED_BLINK_LAYER_MIN_CYCLE_MS 50
+#define LED_BLINK_LAYER_FALLBACK_PERIOD_MS 500
+#define LED_BLINK_LAYER_RATE_NUMERATOR 4000
+#define LED_BLINK_LAYER_MIN_SEGMENT_MS 10
 
 #if defined(USE_LED_STRIP_STATUS_MODE)
 #define LED_STRIP_PROFILE_BRIGHTNESS_USE_MASTER 0
@@ -223,17 +234,14 @@ static inline bool ledStripProfileBrightnessIsValid(uint8_t brightness)
         || (brightness >= LED_STRIP_BRIGHTNESS_MIN && brightness <= LED_STRIP_BRIGHTNESS_MAX);
 }
 #define LED_STRIP_PROFILE_OVERLAY_USE_MASTER 0
-#define LED_LARSON_FREQ_DEFAULT 15
-#define LED_BLINK_PERIOD_MS_DEFAULT 500
-#define LED_BLINK_ON_MS_DEFAULT 250
-#define LED_BLINK_FLASH_MS_DEFAULT 120
+#define LED_BLINK_FLASH_MS_DEFAULT 100
 #define LED_BLINK_FLASH_MS_MIN 20
 #define LED_BLINK_FLASH_MS_MAX 300
 #define LED_BLINK_PAUSE_MS_MIN 200
-#define LED_BLINK_PAUSE_MS_MIN_ALTERNATE 100
+#define LED_BLINK_PAUSE_MS_MIN_FLASH 100
 #define LED_BLINK_PAUSE_MS_MAX 2000
-#define LED_BLINK_GAP_MS_DEFAULT 120
-#define LED_BLINK_PAUSE_MS_DEFAULT 2000
+#define LED_BLINK_GAP_MS_DEFAULT 100
+#define LED_BLINK_PAUSE_MS_DEFAULT 1300
 
 static inline bool ledStripProfileBlinkFlashOrGapIsValid(uint16_t value)
 {
@@ -242,7 +250,7 @@ static inline bool ledStripProfileBlinkFlashOrGapIsValid(uint16_t value)
 
 static inline bool ledStripProfileBlinkPauseIsValid(uint16_t value)
 {
-    return value == 0 || (value >= LED_BLINK_PAUSE_MS_MIN_ALTERNATE && value <= LED_BLINK_PAUSE_MS_MAX);
+    return value == 0 || (value >= LED_BLINK_PAUSE_MS_MIN_FLASH && value <= LED_BLINK_PAUSE_MS_MAX);
 }
 
 static inline uint16_t ledStripProfileBlinkFlashOrGapCliValue(uint16_t value)
@@ -262,54 +270,56 @@ typedef struct ledStripStatusModeConfig_s {
     specialColorIndexes_t specialColors;
     uint8_t ledstrip_aux_channel;
     uint8_t profile_brightness; // 0 = master, 1 = off, else 5-100
-    uint16_t profile_larson_freq; // 0 = use ledStripConfig()->ledstrip_larson_freq, else 1-255
+    uint8_t profile_larson_step; // 0 = use ledStripConfig()->ledstrip_larson_step, else 1-255
     uint16_t profile_rainbow_delta; // 0 = use ledStripConfig()->ledstrip_rainbow_delta
     uint16_t profile_rainbow_freq; // 0 = use ledStripConfig()->ledstrip_rainbow_freq, else 1-2000
-    uint16_t profile_blink_period; // 0 = use ledStripConfig()->ledstrip_blink_period_ms, else 50-10000
-    uint16_t profile_blink_on_ms; // 0 = use ledStripConfig()->ledstrip_blink_on_ms, else 1-10000
-    uint8_t profile_blink_pattern; // 0 = use ledStripConfig()->ledstrip_blink_pattern, else LED_BLINK_PATTERN_*
+    uint8_t profile_blink_pattern; // 0 = AUTO (master), else LED_BLINK_PATTERN_FLASH or LED_BLINK_PATTERN_DOUBLE
     uint16_t profile_blink_flash_ms; // 0 = use ledStripConfig()->ledstrip_blink_flash_ms, else 20-300
     uint16_t profile_blink_gap_ms; // 0 = use ledStripConfig()->ledstrip_blink_gap_ms, else 20-300
-    uint16_t profile_blink_pause_ms; // 0 = use ledStripConfig()->ledstrip_blink_pause_ms, else 100-2000 (Double flash: min 200 at runtime)
+    uint16_t profile_blink_pause_ms; // 0 = use ledStripConfig()->ledstrip_blink_pause_ms, else 100-2000 (DOUBLE: min 200 at runtime)
+    char profileName[MAX_LED_PROFILE_NAME_LENGTH + 1];
+    uint8_t profile_renderer; // LED_PROFILE_RENDERER_*
 } ledStripStatusModeConfig_t;
 
-typedef struct ledStripProfilesConfig_s {
-    ledStripStatusModeConfig_t profiles[LED_PROFILE_COUNT];
-    char profileNames[LED_PROFILE_COUNT][MAX_LED_PROFILE_NAME_LENGTH + 1];
-} ledStripProfilesConfig_t;
+PG_DECLARE(ledStripStatusModeConfig_t, ledStripStatusModeConfig);
 
-PG_DECLARE(ledStripProfilesConfig_t, ledStripProfilesConfig);
+#define LED_STRIP_SIMPLE_PROFILE_COUNT 2
+PG_DECLARE_ARRAY(ledStripStatusModeConfig_t, LED_STRIP_SIMPLE_PROFILE_COUNT, ledStripProfiles);
 
 const ledStripStatusModeConfig_t *ledStripProfileConfig(uint8_t profile);
 ledStripStatusModeConfig_t *ledStripProfileConfigMutable(uint8_t profile);
+const ledStripStatusModeConfig_t *ledStripProfileConfigCopy(uint8_t profile);
 const char *ledStripProfileName(uint8_t profile);
 char *ledStripProfileNameMutable(uint8_t profile);
 const ledStripStatusModeConfig_t *ledStripActiveProfileConfig(void);
 ledStripStatusModeConfig_t *ledStripActiveProfileConfigMutable(void);
 
-static inline const ledStripStatusModeConfig_t *ledStripStatusModeConfig(void)
-{
-    return ledStripProfileConfig(LED_PROFILE_STATUS);
-}
-
-static inline ledStripStatusModeConfig_t *ledStripStatusModeConfigMutable(void)
-{
-    return ledStripProfileConfigMutable(LED_PROFILE_STATUS);
-}
-
 void updateActiveLedProfilePointers(void);
 void syncActiveLedProfileConfig(void);
-bool loadLedStripConfig(const void *from, int size, int version);
-bool loadLedStripProfilesConfig(const void *from, int size, int version);
 void resetLedStripProfileRenderState(void);
 bool ledStripProfileUsesSimpleRenderer(const ledStripStatusModeConfig_t *profile);
-void syncSimpleLedProfilesFromConfig(void);
 
-// MSP2 profile blob size (must match sbufWriteLedStripProfileConfig in msp.c).
+// MSP2 profile transfer: one section per packet so the payload fits MSP_PORT_INBUF_SIZE (192).
+typedef enum {
+    LED_STRIP_PROFILE_MSP_SECTION_LEDS = 0,
+    LED_STRIP_PROFILE_MSP_SECTION_COLORS,
+    LED_STRIP_PROFILE_MSP_SECTION_MODE_COLORS,
+    LED_STRIP_PROFILE_MSP_SECTION_VALUES,
+    LED_STRIP_PROFILE_MSP_SECTION_COUNT
+} ledStripProfileMspSection_e;
+
 #define LED_STRIP_PROFILE_MODE_COLOR_ENTRY_COUNT (LED_MODE_COUNT * LED_DIRECTION_COUNT + LED_SPECIAL_COLOR_COUNT + 1)
-#define LED_STRIP_PROFILE_MSP_BLOB_TRAILING_SIZE 18 // overlay fields after AUX (already in MODE_COLOR_ENTRY_COUNT)
-#define LED_STRIP_PROFILE_MSP_BLOB_SIZE (LED_STRIP_MAX_LENGTH * 4U + LED_CONFIGURABLE_COLOR_COUNT * 4U + LED_STRIP_PROFILE_MODE_COLOR_ENTRY_COUNT * 3U + LED_STRIP_PROFILE_MSP_BLOB_TRAILING_SIZE)
-#define LED_STRIP_PROFILE_MSP_SET_PAYLOAD_SIZE (2U + LED_STRIP_PROFILE_MSP_BLOB_SIZE) // profileIndex + blob + optional active profile
+#define LED_STRIP_PROFILE_MSP_LED_CHUNK 32U
+#define LED_STRIP_PROFILE_MSP_VALUES_SIZE 14U // brightness, step, rainbow delta/freq, blink, renderer
+
+void ledStripProfileMspWriteLeds(sbuf_t *dst, const ledStripStatusModeConfig_t *profile, uint8_t start, uint8_t count);
+void ledStripProfileMspWriteColors(sbuf_t *dst, const ledStripStatusModeConfig_t *profile);
+void ledStripProfileMspWriteModeColors(sbuf_t *dst, const ledStripStatusModeConfig_t *profile);
+void ledStripProfileMspWriteValues(sbuf_t *dst, const ledStripStatusModeConfig_t *profile);
+bool ledStripProfileMspReadLeds(sbuf_t *src, ledStripStatusModeConfig_t *profile, uint8_t start, uint8_t count);
+bool ledStripProfileMspReadColors(sbuf_t *src, ledStripStatusModeConfig_t *profile);
+bool ledStripProfileMspReadModeColors(sbuf_t *src, ledStripStatusModeConfig_t *profile);
+bool ledStripProfileMspReadValues(sbuf_t *src, ledStripStatusModeConfig_t *profile);
 #endif
 
 #define LF(name) LED_FUNCTION_ ## name
@@ -355,13 +365,12 @@ uint8_t getLedBrightness(void);
 void setLedBrightness(uint8_t brightness);
 uint8_t ledStripProfileGetBrightness(uint8_t profile);
 void ledStripProfileSetBrightness(uint8_t profile, uint8_t brightness);
-uint16_t ledStripProfileGetLarsonFreq(uint8_t profile);
+uint8_t ledStripProfileGetLarsonStep(uint8_t profile);
 uint16_t ledStripProfileGetRainbowDelta(uint8_t profile);
 uint16_t ledStripProfileGetRainbowFreq(uint8_t profile);
-uint16_t ledStripProfileGetBlinkPeriod(uint8_t profile);
-uint16_t ledStripProfileGetBlinkOnMs(uint8_t profile);
 uint8_t ledStripProfileGetBlinkPattern(uint8_t profile);
 uint16_t ledStripProfileGetBlinkFlashMs(uint8_t profile);
 uint16_t ledStripProfileGetBlinkGapMs(uint8_t profile);
 uint16_t ledStripProfileGetBlinkPauseMs(uint8_t profile);
+uint32_t ledStripProfileGetBlinkCycleMs(uint8_t profile);
 uint8_t ledStripGetActiveBrightness(void);
