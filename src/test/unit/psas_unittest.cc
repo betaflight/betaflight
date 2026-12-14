@@ -1184,8 +1184,7 @@ TEST_F(PsasTest, OffSelectedOutsidePsasDropsHeldTrimOnReentry)
     EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
 
     // Re-enter PSAS: output must be reset to the configured neutral before
-    // the first update. With neutral 0 the old reset-to-zero code would pass
-    // too, so a nonzero neutral is required to exercise the new behavior.
+    // the first update. The neutral is nonzero, so a reset to zero fails here.
     flightModeFlags = PSAS_MODE;
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 15.0f);
