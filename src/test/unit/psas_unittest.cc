@@ -990,20 +990,27 @@ TEST(PsasTrimming, FixStateHoldsOutput)
 TEST(PsasTrimming, OffStateDecaysOutput)
 {
     // tauReset = 100 * 0.001 = 0.1 s
-    // decay: output -= output / 0.1 * 0.001 = output * 0.01  (≈ -1%/step)
+    // OFF state decays toward neutralPos, not toward zero:
+    //   output -= (output - neutralPos) / tauReset * dT
+    //   => output = neutralPos + (initial - neutralPos) * 0.99^100
+    // With neutralPos == 0 this is indistinguishable from decay-to-zero,
+    // so a nonzero neutral is required to actually exercise the new behavior.
     setupTrimming(0x07, 1, 100, 50, 100);
+    psasTrimmingData.neutralPos[FD_ROLL] = 0.1f;
     testRcDeflection[FD_ROLL] = 0.5f;
     setPsasTrimmingState(TRIMMING_ADJUSTMENT);
     for (int i = 0; i < 10; i++) psasTrimmingUpdate();
     const float initial = getPsasTrimmingOutput(FD_ROLL);
-    ASSERT_GT(initial, 0.0f);
+    ASSERT_GT(initial, psasTrimmingData.neutralPos[FD_ROLL]);
 
     setPsasTrimmingState(TRIMMING_OFF);
     for (int i = 0; i < 100; i++) psasTrimmingUpdate();
 
-    const float expected = initial * powf(0.99f, 100.0f);
+    const float expected = psasTrimmingData.neutralPos[FD_ROLL]
+                         + (initial - psasTrimmingData.neutralPos[FD_ROLL]) * powf(0.99f, 100.0f);
     EXPECT_NEAR(getPsasTrimmingOutput(FD_ROLL), expected, 1e-4f);
     EXPECT_LT(getPsasTrimmingOutput(FD_ROLL), initial);
+    EXPECT_GT(getPsasTrimmingOutput(FD_ROLL), psasTrimmingData.neutralPos[FD_ROLL]);
 }
 
 TEST(PsasTrimming, InitAppliesClampedNonzeroNeutralPositions)
