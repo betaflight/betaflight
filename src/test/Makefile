@@ -840,6 +840,7 @@ telemetry_mavlink_remote_arm_unittest_SRC := \
 
 telemetry_mavlink_remote_arm_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
+		USE_SERIALRX_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
@@ -859,7 +860,7 @@ telemetry_mavlink_link_unittest_DEFINES := \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
-		ENABLE_REMOTE_ARM=0
+		ENABLE_REMOTE_ARM=1
 
 telemetry_mavlink_guided_unittest_C_FLAGS := -ffast-math
 
@@ -876,7 +877,8 @@ telemetry_mavlink_guided_unittest_DEFINES := \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
 		ENABLE_REMOTE_ARM=1 \
 		ENABLE_FLIGHT_PLAN=1 \
-		USE_POSITION_HOLD=
+		USE_POSITION_HOLD= \
+		USE_SERIALRX_MAVLINK=
 
 telemetry_mavlink_mission_unittest_C_FLAGS := -ffast-math
 
