@@ -1330,17 +1330,6 @@ static bool missionItemToWaypointIndex(uint16_t seq, uint8_t *index)
 #endif
 }
 
-// A mission ground start waits for a position fix with the waypoint index it
-// was given. The mission store must not change until the start begins or ends.
-bool mavlinkMissionStartPending(void)
-{
-#if MAVLINK_GROUND_START
-    return pendingStart.kind == GROUND_START_MISSION && pendingStartLive();
-#else
-    return false;
-#endif
-}
-
 static uint16_t missionItemTotal(void)
 {
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
@@ -1470,6 +1459,17 @@ static uint8_t handleRebootShutdown(float param1)
 
 
 #endif // ENABLE_TELEMETRY_MAVLINK_COMMANDS
+
+// A mission ground start waits for a position fix with the waypoint index it
+// was given. The mission store must not change until the start begins or ends.
+bool mavlinkMissionStartPending(void)
+{
+#if MAVLINK_GROUND_START
+    return pendingStart.kind == GROUND_START_MISSION && pendingStartLive();
+#else
+    return false;
+#endif
+}
 
 static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
 {
