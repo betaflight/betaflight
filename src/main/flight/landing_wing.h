@@ -150,10 +150,8 @@ bool landingWingUpdate(timeUs_t nowUs);
 void landingWingStop(void);
 landingWingPhase_e landingWingGetPhase(void);
 
-#ifdef UNIT_TEST
 uint8_t landingWingGetAttempts(void);
 landingWingGoAround_e landingWingGetGoAround(void);
 float landingWingGetFinalCourseDeg(void);       // < 0 before the pattern is laid out
-#endif
 
 #endif // USE_WING

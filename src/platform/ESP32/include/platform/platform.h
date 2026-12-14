@@ -248,10 +248,6 @@ extern uint32_t systemUniqueId[3];
 
 #define USE_LATE_TASK_STATISTICS
 
-#ifndef DEFAULT_VOLTAGE_METER_SCALE
-#define DEFAULT_VOLTAGE_METER_SCALE   100
-#endif
-
 #define USE_RPM_FILTER
 #define USE_DYN_IDLE
 #define USE_DYN_NOTCH_FILTER

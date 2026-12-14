@@ -230,7 +230,6 @@ void compassPreInit(void)
 #endif
 }
 
-#if !ENABLE_SIMULATOR
 static bool compassDetect(magDev_t *magDev, sensor_align_e *alignment)
 {
     *alignment = MAG_ALIGN;
@@ -246,6 +245,15 @@ static bool compassDetect(magDev_t *magDev, sensor_align_e *alignment)
             return true;
         }
         return false;
+    }
+#endif
+
+#ifdef USE_VIRTUAL_MAG
+    if (compassConfig()->mag_hardware != MAG_NONE && virtualMagDetect(magDev)) {
+        *alignment = ALIGN_DEFAULT; // virtual mag data is already in the body frame
+        detectedSensors[SENSOR_INDEX_MAG] = MAG_DEFAULT;
+        sensorsSet(SENSOR_MAG);
+        return true;
     }
 #endif
 
@@ -483,23 +491,6 @@ static bool compassDetect(magDev_t *magDev, sensor_align_e *alignment)
     sensorsSet(SENSOR_MAG);
     return true;
 }
-#else
-static bool compassDetect(magDev_t *dev, sensor_align_e *alignment)
-{
-#if defined(USE_VIRTUAL_MAG)
-    *alignment = ALIGN_DEFAULT; // virtual mag data is already in the body frame
-    if (compassConfig()->mag_hardware != MAG_NONE && virtualMagDetect(dev)) {
-        detectedSensors[SENSOR_INDEX_MAG] = MAG_DEFAULT;
-        sensorsSet(SENSOR_MAG);
-        return true;
-    }
-#endif
-    UNUSED(dev);
-    UNUSED(alignment);
-
-    return false;
-}
-#endif // !ENABLE_SIMULATOR
 
 static bool compassHasCalibration(void)
 {

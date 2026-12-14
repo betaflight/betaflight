@@ -27,6 +27,10 @@
 #define VIRTUAL_GYRO_SAMPLE_RATE_HZ 1000
 #endif
 
+#ifndef VIRTUAL_GYRO_SCALE
+#define VIRTUAL_GYRO_SCALE 1.0f
+#endif
+
 struct accDev_s;
 extern struct accDev_s *virtualAccDev;
 bool virtualAccDetect(struct accDev_s *acc);

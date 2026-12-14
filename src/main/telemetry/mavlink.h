@@ -22,8 +22,10 @@
 
 #include "common/time.h"
 
+#include "pg/mavlink_gcs.h"
+
 #define MIN_MAVLINK_TELEMETRY_UPDATE_INTERVAL_MS 20
-#define MAVLINK_SYSTEM_ID 1
+#define MAVLINK_SYSTEM_ID (mavlinkGcsConfig()->fcSysid) // reads the mavlink_sysid setting
 
 void initMAVLinkTelemetry(void);
 void handleMAVLinkTelemetry(void);

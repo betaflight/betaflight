@@ -33,7 +33,11 @@ extern "C" {
     #include "pg/autopilot.h"
     #include "pg/flight_plan.h"
     #include "flight/flight_plan_nav.h"
+    #include "pg/pg_ids.h"
     #include "telemetry/mavlink_mission.h"
+    #include "pg/mavlink_gcs.h"
+
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
 
     uint16_t flightModeFlags = 0;
     uint8_t stateFlags = 0;
@@ -109,6 +113,8 @@ protected:
 
         flightPlanConfig_t *plan = flightPlanConfigMutable();
         memset(plan, 0, sizeof(*plan));
+
+        mavlinkGcsConfigMutable()->fcSysid = 1;
 
         s_navActive = false;
         s_navInjected = false;
@@ -1643,4 +1649,16 @@ TEST_F(MavlinkMissionNumberingTest, LeadingAndNoChangeSpeedItemsKeepTheNumbering
         EXPECT_EQ(downloaded[seq].command, items[seq].command) << seq;
         EXPECT_EQ(downloaded[seq].x, items[seq].x) << seq;
     }
+}
+
+TEST_F(MavlinkMissionTest, RequestListFollowsMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_COUNT), 0);
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 7, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_COUNT), 1);
 }

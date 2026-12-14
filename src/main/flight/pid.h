@@ -593,17 +593,6 @@ float pidApplyThrustLinearization(float motorValue);
 float pidCompensateThrustLinearization(float throttle);
 #endif
 
-#ifdef UNIT_TEST
-#include "sensors/acceleration.h"
-extern float axisError[XYZ_AXIS_COUNT];
-void applyItermRelax(const int axis, const float iterm,
-    const float gyroRate, float *itermErrorRate, float *currentPidSetpoint);
-void rotateItermAndAxisError();
-float pidLevel(int axis, const pidProfile_t *pidProfile,
-    const rollAndPitchTrims_t *angleTrim, float rawSetpoint, float horizonLevelStrength);
-float calcHorizonLevelStrength(void);
-#endif
-
 void dynLpfDTermUpdate(float throttle);
 void pidSetItermReset(bool enabled);
 #ifdef USE_WING
