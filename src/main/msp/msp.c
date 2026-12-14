@@ -4829,11 +4829,11 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         tempProfile.psas_trim_deadband = sbufReadU8Constrained(src, 5, 100);
         tempProfile.psas_trim_lowpass_time = sbufReadU16Constrained(src, 200, 3000);
         tempProfile.psas_trim_rate = sbufReadU8Constrained(src, 5, 100);
-        tempProfile.psas_trim_limit = sbufReadU8Constrained(src, 10, 80);
+        tempProfile.psas_trim_limit = sbufReadU8Constrained(src, 1, PSAS_TRIMMING_OUTPUT_RANGE);
         tempProfile.psas_trim_tau_reset = sbufReadU16Constrained(src, 50, 2000);
-        tempProfile.psas_trim_neutral[0] = sbufReadS8Constrained(src, -75, 75);
-        tempProfile.psas_trim_neutral[1] = sbufReadS8Constrained(src, -75, 75);
-        tempProfile.psas_trim_neutral[2] = sbufReadS8Constrained(src, -75, 75);
+        tempProfile.psas_trim_neutral[0] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
+        tempProfile.psas_trim_neutral[1] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
+        tempProfile.psas_trim_neutral[2] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
 
         // Commit only after validation succeeded.
         *currentPsasProfile = tempProfile;
