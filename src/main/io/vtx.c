@@ -159,10 +159,18 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
     return settings;
 }
 
-static bool isVtxUpdateAllowed(void)
+STATIC_UNIT_TESTED bool isVtxUpdateAllowed(void)
 {
     return !ARMING_FLAG(ARMED) || vtxSettingsConfig()->armedUpdates;
 }
+
+#if defined(VTX_SETTINGS_FREQCMD)
+STATIC_UNIT_TESTED bool isVtxFrequencyUpdateAllowed(void)
+{
+    // While armed, the VTX does not change to the pit mode frequency. With armed updates on, it can change back from it.
+    return isVtxUpdateAllowed() && !(ARMING_FLAG(ARMED) && isPitModeFrequencyActive());
+}
+#endif
 
 static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 {
@@ -183,8 +191,7 @@ static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 #if defined(VTX_SETTINGS_FREQCMD)
 static bool vtxProcessFrequency(vtxDevice_t *vtxDevice)
 {
-    // While armed, the VTX does not change to the pit mode frequency. With armed updates on, it can change back from it.
-    if (!isVtxUpdateAllowed() || (ARMING_FLAG(ARMED) && isPitModeFrequencyActive())) {
+    if (!isVtxFrequencyUpdateAllowed()) {
         return false;
     }
 
