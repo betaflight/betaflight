@@ -65,6 +65,12 @@ static pt1Filter_t psasLiftCoefLowpass;
 static pt1Filter_t psasAccelZLowpass;
 static pt1Filter_t psasAccelYLowpass;
 
+// Quantized speedRelation (x1000) used to compute the speed-curve gains.
+// Quantization lets the cache hit for float speed sources (pitot, TPA) whose
+// value jitters below the 0.1% step. speedRelation is always positive, so
+// INT32_MIN is a safe "not computed yet" sentinel.
+static int32_t lastSpeedRelationQ = INT32_MIN;
+
 PG_REGISTER_ARRAY_WITH_RESET_FN(psasProfile_t, PSAS_PROFILE_COUNT, psasProfiles, PG_PSAS_PROFILE, 1);
 void resetPsasProfile(psasProfile_t *psasProfile)
 {
@@ -158,6 +164,7 @@ static void psasFiltersReset(void)
 void psasInit(const psasProfile_t *psasProfile)
 {
     psasFiltersInit(psasProfile);
+    lastSpeedRelationQ = INT32_MIN;  // force recompute of speed-curve gains
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         psasRuntime.stick_gain[axis] = psasProfile->psas_stick_gain[axis];
         psasRuntime.damping_gain[axis] = psasProfile->psas_damping_gain[axis] * 0.001f;
@@ -377,7 +384,7 @@ static float FAST_CODE_NOINLINE computePower(float speedRelation, uint8_t power)
     case 30:
         return speedRelation * speedRelation * speedRelation;
     default:
-        return expf(0.1f * power * logf(speedRelation));
+        return exp2f(0.1f * power * log2f(speedRelation));
     }
 }
 
@@ -443,6 +450,18 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
 
     // Compute PSAS hyperbolic curves
     float speedRelation = psasProfile->psas_speed_optimum_vref / MAX(speed, 0.1f);
+
+    // The speed input (GPS, pitot, TPA estimate) updates orders of magnitude
+    // slower than the PID loop. Quantize speedRelation to 0.1% and skip the
+    // powf-based recompute when the quantized value has not changed; the
+    // cached gains stay valid. The 0.1% step bounds the gain step to
+    // (1.001^power - 1), i.e. ~2% at the default power of 20.
+    const int32_t speedRelationQ = lrintf(speedRelation * 1000.0f);
+    if (speedRelationQ == lastSpeedRelationQ) {
+        return;
+    }
+    lastSpeedRelationQ = speedRelationQ;
+
     float curve = computePower(speedRelation, psasProfile->psas_speed_main_curve_power);
     float mainCurve = constrainf(curve, psasProfile->psas_speed_main_curve_min * 0.01f, psasProfile->psas_speed_main_curve_max * 0.01f);
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
