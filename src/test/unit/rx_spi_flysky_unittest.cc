@@ -56,13 +56,16 @@ extern "C" {
     bool rxSpiCheckBindRequested(bool) { return false; }
     void rxSpiLedBlinkRxLoss(rx_spi_received_e) {}
     void rxSpiLedBlinkBind(void) {}
-
-    rx_spi_protocol_e protocol = (rx_spi_protocol_e)0;
 }
 
-static void set_protocol(rx_spi_protocol_e proto)
+static void set_protocol(rx_spi_protocol_e protocol)
 {
-    protocol = proto;
+    rxSpiConfig_t rxSpiConfig = {};
+    rxRuntimeState_t rxRuntimeState = {};
+    rxSpiExtiConfig_t extiConfig = {};
+
+    rxSpiConfig.rx_spi_protocol = protocol;
+    ASSERT_TRUE(flySkyInit(&rxSpiConfig, &rxRuntimeState, &extiConfig));
 }
 
 static void buildFlySkyPayload(uint8_t *payload, const uint16_t *channels)
@@ -70,11 +73,11 @@ static void buildFlySkyPayload(uint8_t *payload, const uint16_t *channels)
     memset(payload, 0, 28);
 	uint16_t val;
 
-    for(uint8_t ch=0; ch<8; ch++) {
+    for (uint8_t ch=0; ch<8; ch++) {
         val = channels[ch];
 
-        payload[0 + ch*2] = val;
-        payload[1 + ch*2] = (val>>8)&0x0F;
+        payload[0 + ch * 2] = val;
+        payload[1 + ch * 2] = (val>>8) & 0x0F;
     }
 }
 
@@ -83,28 +86,26 @@ static void buildFlySky2APayload(uint8_t *payload, const uint16_t *channels)
     memset(payload, 0, 28);
 	uint16_t val;
 
-    for(uint8_t ch=0; ch<16; ch++) {
+    /* packing analog to Multiprotocol module code */
+    for (uint8_t ch=0; ch<16; ch++) {
         val = channels[ch];
 
-        if(ch<14)
-        {
-            payload[0 + ch*2] = val;
-            payload[1 + ch*2] = (val>>8)&0x0F;
-        }
-        else
-        {
-            payload[1 + (ch-14)*6] |= (val)<<4;
-            payload[3 + (ch-14)*6] |= (val)&0xF0;
-            payload[5 + (ch-14)*6] |= (val>>4)&0xF0;
+        if (ch < 14) {
+            payload[0 + ch * 2] = val;
+            payload[1 + ch * 2] = (val >> 8) & 0x0F;
+        } else {
+            payload[1 + (ch - 14) * 6] |= val << 4;
+            payload[3 + (ch - 14) * 6] |= val & 0xF0;
+            payload[5 + (ch - 14) * 6] |= (val >> 4) & 0xF0;
         }
     }
 }
 
 TEST(RxSpiFlySkyUnitTest, TestConvert8ChannelPayload)
 {
-    uint8_t payload[28];
-    uint16_t rcData[16] = {};
-    uint16_t channels[16] = {};
+    uint8_t payload[28] = {0};
+    uint16_t rcData[16] = {0};
+    uint16_t channels[16] = {0};
 
     for (unsigned i = 0; i < 8; i++) {
         channels[i] = 0x320 + i;
@@ -118,13 +119,17 @@ TEST(RxSpiFlySkyUnitTest, TestConvert8ChannelPayload)
     for (unsigned i = 0; i < 8; i++) {
         EXPECT_EQ(channels[i], rcData[i]);
     }
+
+    for (unsigned i = 8; i < 16; i++) {
+        EXPECT_EQ(0, rcData[i]);
+    }
 }
 
 TEST(RxSpiFlySkyUnitTest, TestConvertPacked16ChannelPayload)
 {
-    uint8_t payload[28];
-    uint16_t rcData[16] = {};
-    uint16_t channels[16] = {};
+    uint8_t payload[28] = {0};
+    uint16_t rcData[16] = {0};
+    uint16_t channels[16] = {0};
 
     for (unsigned i = 0; i < 14; i++) {
         channels[i] = 0x210 + i;
@@ -147,9 +152,9 @@ TEST(RxSpiFlySkyUnitTest, TestConvertPacked16ChannelPayload)
 
 TEST(RxSpiFlySkyUnitTest, TestConvertLegacy14ChannelPayload)
 {
-    uint8_t payload[28];
-    uint16_t rcData[16] = {};
-    uint16_t channels[16] = {};
+    uint8_t payload[28] = {0};
+    uint16_t rcData[16] = {0};
+    uint16_t channels[16] = {0};
 
     for (unsigned i = 0; i < 14; i++) {
         channels[i] = 0x320 + i;
@@ -163,6 +168,8 @@ TEST(RxSpiFlySkyUnitTest, TestConvertLegacy14ChannelPayload)
     for (unsigned i = 0; i < 14; i++) {
         EXPECT_EQ(channels[i], rcData[i]);
     }
-    EXPECT_EQ(1500, rcData[14]);
-    EXPECT_EQ(1500, rcData[15]);
+
+    for (unsigned i = 14; i < 16; i++) {
+        EXPECT_EQ(PWM_RANGE_MIDDLE, rcData[i]);
+    }
 }
