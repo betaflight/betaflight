@@ -87,23 +87,27 @@ static void init_sram_config(void)
 {
     // Make sure the SRAM config is correct
     const flash_usd_eopb0_type sram_cfg = get_sram_config();
-    uint16_t usd_data;
-    if(FLASH->usd_bit.usderr != SET)
-    {
-        usd_data = USD->eopb0;
-        //check sram config status, make sure the flash is powerup and stable before program eopb0 
-        if((usd_data == 0xFFFF) || ((uint8_t)(usd_data & 0xFF) == (uint8_t)(~((usd_data >> 8) & 0xFF))))
-        {
-            if(((usd_data) & USD_EOPB0_SRAM_CONFIG_MASK) != sram_cfg) {
-                flash_unlock();
-                flash_user_system_data_erase();
-                flash_eopb0_config(sram_cfg);
-                systemReset();
-            }
-        } else {
-            //flash power supply is not steady ,reset and try again
-            systemReset(); 
-        }
+    // The USD loader sets USDERR when a USD byte does not match its inverse code.
+    // The loader then forces that byte to 0xFF. Do not erase the USD in this condition.
+    if (flash_flag_get(FLASH_USDERR_FLAG) == SET) {
+        return;
+    }
+
+    // EOPB0: the low byte is the data and the high byte is its inverse code.
+    // 0xFFFF is the erased state. The loader accepts it.
+    const uint16_t eopb0 = USD->eopb0;
+    const uint8_t eopb0Data = eopb0 & 0xFF;
+    const uint8_t eopb0Inverse = eopb0 >> 8;
+    if (eopb0 != 0xFFFF && eopb0Data != (uint8_t)~eopb0Inverse) {
+        // The flash read is not stable after power-up. Reset and read again. Do not erase the USD.
+        systemReset();
+    }
+
+    if ((eopb0Data & USD_EOPB0_SRAM_CONFIG_MASK) != sram_cfg) {
+        flash_unlock();
+        flash_user_system_data_erase();
+        flash_eopb0_config(sram_cfg);
+        systemReset();
     }
 }
 
