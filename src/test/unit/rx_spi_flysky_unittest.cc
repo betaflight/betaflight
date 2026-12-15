@@ -26,8 +26,8 @@ extern "C" {
     #include "drivers/time.h"
     #include "rx/a7105_flysky.h"
     #include "rx/rx.h"
-    #include "rx/rx_spi_common.h"
     #include "rx/rx_spi.h"
+    #include "rx/rx_spi_common.h"
     #include "sensors/battery.h"
 }
 
@@ -73,11 +73,11 @@ static void buildFlySkyPayload(uint8_t *payload, const uint16_t *channels)
     memset(payload, 0, 28);
     uint16_t val;
 
-    for (uint8_t ch=0; ch<8; ch++) {
+    for (uint8_t ch = 0; ch < 8; ch++) {
         val = channels[ch];
 
         payload[0 + ch * 2] = val;
-        payload[1 + ch * 2] = (val>>8) & 0x0F;
+        payload[1 + ch * 2] = (val >> 8) & 0x0F;
     }
 }
 
@@ -87,7 +87,7 @@ static void buildFlySky2APayload(uint8_t *payload, const uint16_t *channels)
     uint16_t val;
 
     /* packing analog to Multiprotocol module code */
-    for (uint8_t ch=0; ch<16; ch++) {
+    for (uint8_t ch = 0; ch < 16; ch++) {
         val = channels[ch];
 
         if (ch < 14) {
