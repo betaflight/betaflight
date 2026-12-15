@@ -129,7 +129,8 @@ const adcTagMap_t adcTagMap[] = {
 #endif
 
     /* STM32C5 ADC1 / ADC2 pin mappings, from the STM32C591 datasheet pin
-     * table (DS "Additional functions" column; STM32C5A3 is identical).
+     * table (DS "Additional functions" column). The STM32C5A3 and STM32C562
+     * datasheets give the same ADC1 / ADC2 map; C562 has no ADC3.
      * ADC1 and ADC2 do NOT share one map: PA4-PA7 / PC0 are ADC1-only,
      * PC4 / PC5 / PB0-PB2 / PH4 / PH5 are ADC2-only. ADC3 is not
      * supported, so its inputs (PE7-PE15, and the ADC3 side of PB0-PB2 /
