@@ -78,14 +78,14 @@ uint8_t bbPuPdMode;
 FAST_DATA_ZERO_INIT timeUs_t dshotFrameUs;
 
 const timerHardware_t bbTimerHardware[] = {
-    DEF_TIM(ATIM1, CH1, NONE, 0, 0, 0),
-    DEF_TIM(ATIM1, CH2, NONE, 0, 1, 0),
-    DEF_TIM(ATIM1, CH3, NONE, 0, 2, 0),
-    DEF_TIM(ATIM1, CH4, NONE, 0, 3, 0),
     DEF_TIM(ATIM2, CH1, NONE, 0, 0, 0),
     DEF_TIM(ATIM2, CH2, NONE, 0, 1, 0),
     DEF_TIM(ATIM2, CH3, NONE, 0, 2, 0),
     DEF_TIM(ATIM2, CH4, NONE, 0, 3, 0),
+    DEF_TIM(ATIM1, CH1, NONE, 0, 0, 0),
+    DEF_TIM(ATIM1, CH2, NONE, 0, 1, 0),
+    DEF_TIM(ATIM1, CH3, NONE, 0, 2, 0),
+    DEF_TIM(ATIM1, CH4, NONE, 0, 3, 0),
 };
 
 static FAST_DATA_ZERO_INIT timeUs_t lastSendUs;
