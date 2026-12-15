@@ -119,7 +119,13 @@ const timerHardware_t *timerAllocate(ioTag_t ioTag, resourceOwner_e owner, uint8
         if (timerIOConfig(i)->ioTag == ioTag) {
             const timerHardware_t *timer = timerGetByTagAndIndex(ioTag, timerIOConfig(i)->index);
 
-            if (timerGetOwner(timer)->owner) {
+            const resourceOwner_t *timerOwner = timerGetOwner(timer);
+            if (timerOwner->owner) {
+                // A timer reserved early (see gyroReserveClkInTimers()) is handed
+                // back to the same owner and index when its driver initialises
+                if (timerOwner->owner == owner && timerOwner->index == resourceIndex) {
+                    return timer;
+                }
                 return NULL;
             }
 
