@@ -5582,6 +5582,16 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
                         valueChanged = true;
                     }
                 }
+#ifdef USE_LOOKUP_ALIASES
+                for (unsigned i = 0; i < lookupAliasCount && !matched; i++) {
+                    matched = lookupAliases[i].tableIndex == tableIndex && strcasecmp(lookupAliases[i].name, eqptr) == 0;
+
+                    if (matched) {
+                        cliSetVar(val, lookupAliases[i].value);
+                        valueChanged = true;
+                    }
+                }
+#endif
             }
 
             break;
@@ -7969,6 +7979,18 @@ RAM_CODE static void cliDma(const char *cmdName, char* cmdline)
 #endif // USE_RESOURCE_MGMT
 
 #ifdef USE_TIMER_MGMT
+// Timer name as the MCU manufacturer uses it: TIM8 on STM32, ATIM2 on X32
+static const char *timerName(int8_t timerNumber)
+{
+#ifdef USE_TIMER_NAMES
+    return timerGetNameByNumber(timerNumber);
+#else
+    static char name[8];
+    tfp_sprintf(name, "TIM%d", timerNumber);
+    return name;
+#endif
+}
+
 static void printTimerDetails(const ioTag_t ioTag, const unsigned timerIndex, const bool equalsDefault, const dumpFlags_t dumpMask, printFn *printValue)
 {
     const char *format = "timer %c%02d AF%d";
@@ -7983,9 +8005,9 @@ static void printTimerDetails(const ioTag_t ioTag, const unsigned timerIndex, co
         );
         if (printDetails) {
             printValue(dumpMask, false,
-                "# pin %c%02d: TIM%d CH%d%s (AF%d)",
+                "# pin %c%02d: %s CH%d%s (AF%d)",
                 IO_GPIOPortIdxByTag(ioTag) + 'A', IO_GPIOPinIdxByTag(ioTag),
-                timerGetTIMNumber(timer),
+                timerName(timerGetTIMNumber(timer)),
                 CC_INDEX_FROM_CHANNEL(timer->channel) + 1,
                 timer->output & TIMER_OUTPUT_N_CHANNEL ? "N" : "",
                 timer->alternateFunction
@@ -8105,7 +8127,7 @@ static void showTimers(void)
 
     int8_t timerNumber;
     for (int i = 0; (timerNumber = timerGetNumberByIndex(i)); i++) {
-        cliPrintf("TIM%d:", timerNumber);
+        cliPrintf("%s:", timerName(timerNumber));
         bool timerUsed = false;
         for (unsigned timerIndex = 0; timerIndex < CC_CHANNELS_PER_TIMER; timerIndex++) {
             const timerHardware_t *timer = timerGetAllocatedByNumberAndChannel(timerNumber, CC_CHANNEL_FROM_INDEX(timerIndex));
@@ -8200,9 +8222,9 @@ RAM_CODE static void cliTimer(const char *cmdName, char *cmdline)
             /* output the list of available options */
             const timerHardware_t *timer;
             for (unsigned index = 0; (timer = timerGetByTagAndIndex(ioTag, index + 1)); index++) {
-                cliPrintLinef("# AF%d: TIM%d CH%d%s",
+                cliPrintLinef("# AF%d: %s CH%d%s",
                     timer->alternateFunction,
-                    timerGetTIMNumber(timer),
+                    timerName(timerGetTIMNumber(timer)),
                     CC_INDEX_FROM_CHANNEL(timer->channel) + 1,
                     timer->output & TIMER_OUTPUT_N_CHANNEL ? "N" : ""
                 );
