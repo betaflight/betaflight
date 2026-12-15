@@ -71,7 +71,7 @@ static void set_protocol(rx_spi_protocol_e protocol)
 static void buildFlySkyPayload(uint8_t *payload, const uint16_t *channels)
 {
     memset(payload, 0, 28);
-	uint16_t val;
+    uint16_t val;
 
     for (uint8_t ch=0; ch<8; ch++) {
         val = channels[ch];
@@ -84,7 +84,7 @@ static void buildFlySkyPayload(uint8_t *payload, const uint16_t *channels)
 static void buildFlySky2APayload(uint8_t *payload, const uint16_t *channels)
 {
     memset(payload, 0, 28);
-	uint16_t val;
+    uint16_t val;
 
     /* packing analog to Multiprotocol module code */
     for (uint8_t ch=0; ch<16; ch++) {
