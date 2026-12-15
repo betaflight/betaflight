@@ -735,7 +735,7 @@ class FdmFeed(threading.Thread):
         self.running = True
         self.gps_valid = True     # False emits out-of-range lat/lon: the FC's GPS goes dark
         self.altitude_bias_m = 0.0   # added to the altitude the FC reads, baro and GPS alike
-        self.history = []         # (t, east, north, up, ve, vn, vu, heading_deg) at ~10 Hz
+        self.history = []         # (t, east, north, up, ve, vn, vu, heading_deg, pitch_deg) at ~10 Hz, plus each ground-contact change
         self._hist_lock = threading.Lock()
         self._hist_decim = 0
         self._was_grounded = self.model.on_ground()
