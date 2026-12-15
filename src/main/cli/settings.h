@@ -298,8 +298,9 @@ typedef struct clivalue_s {
 
 extern const lookupTableEntry_t lookupTables[];
 
-// An extra name accepted by `set` for a lookup value, e.g. an old name kept so
-// that older CLI dumps still load. Never printed.
+// An extra name accepted when a lookup setting is written by name (CLI `set`,
+// MSP2_CLI_SETTING), e.g. an old name kept so that older CLI dumps still load.
+// Never printed.
 typedef struct lookupAlias_s {
     uint8_t tableIndex;
     uint8_t value;

@@ -5498,6 +5498,27 @@ static bool cliParseArrayValue(const char *valStr, const clivalue_t *val, void *
     return true;
 }
 
+// Value of a lookup table entry from its name, or from an alias of the name
+static bool lookupValueFromName(int tableIndex, const char *name, unsigned *value)
+{
+    const lookupTableEntry_t *tableEntry = &lookupTables[tableIndex];
+    for (unsigned i = 0; i < tableEntry->valueCount; i++) {
+        if (tableEntry->values[i] && strcasecmp(tableEntry->values[i], name) == 0) {
+            *value = i;
+            return true;
+        }
+    }
+#ifdef USE_LOOKUP_ALIASES
+    for (unsigned i = 0; i < lookupAliasCount; i++) {
+        if (lookupAliases[i].tableIndex == tableIndex && strcasecmp(lookupAliases[i].name, name) == 0) {
+            *value = lookupAliases[i].value;
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
 RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
 {
     const uint32_t len = strlen(cmdline);
@@ -5529,7 +5550,6 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
         const clivalue_t *val = &valueTable[index];
 
         bool valueChanged = false;
-        int16_t value  = 0;
         switch (val->type & VALUE_MODE_MASK) {
         case MODE_DIRECT: {
                 if ((val->type & VALUE_TYPE_MASK) == VAR_UINT32) {
@@ -5570,28 +5590,11 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
                 } else {
                     tableIndex = val->config.lookup.tableIndex;
                 }
-                const lookupTableEntry_t *tableEntry = &lookupTables[tableIndex];
-                bool matched = false;
-                for (uint32_t tableValueIndex = 0; tableValueIndex < tableEntry->valueCount && !matched; tableValueIndex++) {
-                    matched = tableEntry->values[tableValueIndex] && strcasecmp(tableEntry->values[tableValueIndex], eqptr) == 0;
-
-                    if (matched) {
-                        value = tableValueIndex;
-
-                        cliSetVar(val, value);
-                        valueChanged = true;
-                    }
+                unsigned lookupValue;
+                if (lookupValueFromName(tableIndex, eqptr, &lookupValue)) {
+                    cliSetVar(val, lookupValue);
+                    valueChanged = true;
                 }
-#ifdef USE_LOOKUP_ALIASES
-                for (unsigned i = 0; i < lookupAliasCount && !matched; i++) {
-                    matched = lookupAliases[i].tableIndex == tableIndex && strcasecmp(lookupAliases[i].name, eqptr) == 0;
-
-                    if (matched) {
-                        cliSetVar(val, lookupAliases[i].value);
-                        valueChanged = true;
-                    }
-                }
-#endif
             }
 
             break;
@@ -6099,61 +6102,55 @@ bool cliSetSettingByName(const char *cmdline)
             } else {
                 tableIndex = val->config.lookup.tableIndex;
             }
-            const lookupTableEntry_t *tableEntry = &lookupTables[tableIndex];
-            bool matched = false;
-            for (uint32_t i = 0; i < tableEntry->valueCount && !matched; i++) {
-                if (tableEntry->values[i] && strcasecmp(tableEntry->values[i], valStr) == 0) {
-                    matched = true;
-                    if ((val->type & VALUE_MODE_MASK) == MODE_BITSET) {
-                        uint32_t mask;
-                        switch (val->type & VALUE_TYPE_MASK) {
-                        case VAR_UINT8:
-                            mask = (1U << val->config.bitpos) & 0xff;
-                            *(uint8_t *)ptr = i ? (*(uint8_t *)ptr | mask) : (*(uint8_t *)ptr & ~mask);
-                            break;
-                        case VAR_UINT16:
-                            mask = (1U << val->config.bitpos) & 0xffff;
-                            *(uint16_t *)ptr = i ? (*(uint16_t *)ptr | mask) : (*(uint16_t *)ptr & ~mask);
-                            break;
-                        case VAR_UINT32:
-                            mask = 1U << val->config.bitpos;
-                            *(uint32_t *)ptr = i ? (*(uint32_t *)ptr | mask) : (*(uint32_t *)ptr & ~mask);
-                            break;
-                        case VAR_INT32:
-                            mask = 1U << val->config.bitpos;
-                            *(int32_t *)ptr = i ? (*(int32_t *)ptr | mask) : (*(int32_t *)ptr & ~mask);
-                            break;
-                        default:
-                            break;
-                        }
-                    } else {
-                        switch (val->type & VALUE_TYPE_MASK) {
-                        case VAR_UINT8:
-                            *(uint8_t *)ptr = i;
-                            break;
-                        case VAR_INT8:
-                            *(int8_t *)ptr = i;
-                            break;
-                        case VAR_UINT16:
-                            *(uint16_t *)ptr = i;
-                            break;
-                        case VAR_INT16:
-                            *(int16_t *)ptr = i;
-                            break;
-                        case VAR_UINT32:
-                            *(uint32_t *)ptr = i;
-                            break;
-                        case VAR_INT32:
-                            *(int32_t *)ptr = i;
-                            break;
-                        default:
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!matched) {
+            unsigned i;
+            if (!lookupValueFromName(tableIndex, valStr, &i)) {
                 return false;
+            }
+            if ((val->type & VALUE_MODE_MASK) == MODE_BITSET) {
+                uint32_t mask;
+                switch (val->type & VALUE_TYPE_MASK) {
+                case VAR_UINT8:
+                    mask = (1U << val->config.bitpos) & 0xff;
+                    *(uint8_t *)ptr = i ? (*(uint8_t *)ptr | mask) : (*(uint8_t *)ptr & ~mask);
+                    break;
+                case VAR_UINT16:
+                    mask = (1U << val->config.bitpos) & 0xffff;
+                    *(uint16_t *)ptr = i ? (*(uint16_t *)ptr | mask) : (*(uint16_t *)ptr & ~mask);
+                    break;
+                case VAR_UINT32:
+                    mask = 1U << val->config.bitpos;
+                    *(uint32_t *)ptr = i ? (*(uint32_t *)ptr | mask) : (*(uint32_t *)ptr & ~mask);
+                    break;
+                case VAR_INT32:
+                    mask = 1U << val->config.bitpos;
+                    *(int32_t *)ptr = i ? (*(int32_t *)ptr | mask) : (*(int32_t *)ptr & ~mask);
+                    break;
+                default:
+                    break;
+                }
+            } else {
+                switch (val->type & VALUE_TYPE_MASK) {
+                case VAR_UINT8:
+                    *(uint8_t *)ptr = i;
+                    break;
+                case VAR_INT8:
+                    *(int8_t *)ptr = i;
+                    break;
+                case VAR_UINT16:
+                    *(uint16_t *)ptr = i;
+                    break;
+                case VAR_INT16:
+                    *(int16_t *)ptr = i;
+                    break;
+                case VAR_UINT32:
+                    *(uint32_t *)ptr = i;
+                    break;
+                case VAR_INT32:
+                    *(int32_t *)ptr = i;
+                    break;
+                default:
+                    break;
+                }
             }
         }
         break;
