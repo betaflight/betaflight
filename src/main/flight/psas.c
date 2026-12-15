@@ -453,9 +453,9 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
 
     // The speed input (GPS, pitot, TPA estimate) updates orders of magnitude
     // slower than the PID loop. Quantize speedRelation to 0.1% and skip the
-    // powf-based recompute when the quantized value has not changed; the
+    // computePower() recompute when the quantized value has not changed; the
     // cached gains stay valid. The 0.1% step bounds the gain step to
-    // (1.001^power - 1), i.e. ~2% at the default power of 20.
+    // (1.001^(power/10) - 1), i.e. ~0.2% at the default power of 20.
     const int32_t speedRelationQ = lrintf(speedRelation * 1000.0f);
     if (speedRelationQ == lastSpeedRelationQ) {
         return;
