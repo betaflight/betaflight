@@ -411,16 +411,18 @@ void flySkySetRcDataFromPayload(uint16_t *rcData, const uint8_t *payload)
 {
     if (rcData && payload) {
         if (protocol == RX_SPI_A7105_FLYSKY_2A) {
-            for (unsigned i = 0; i < MAX_FLYSKY_2A_CHANNEL_COUNT - 2; i++) {
-                rcData[i] = (payload[2 * i + 1] & 0x0F) << 8 | payload[2 * i];
+            for (unsigned i = 0; i < FLYSKY_2A_SLOT_COUNT; i++) {
+                rcData[i] = payload[FLYSKY_2A_SLOT_SIZE * i] | (payload[FLYSKY_2A_SLOT_SIZE * i + 1] & 0x0F) << 8;
             }
 
-            for (unsigned i = 0; i < 2; i++) {
-                const unsigned offset = 1 + i * 6;
-                const uint16_t value = ((payload[offset] >> 4) & 0x0F)
-                    | ((payload[offset + 2] >> 4) & 0x0F) << 4
-                    | ((payload[offset + 4] >> 4) & 0x0F) << 8;
-                rcData[14 + i] = value ? value : 1500;
+            // The high nibbles of the slots carry data for additional channels 15 and 16.
+            for (unsigned i = FLYSKY_2A_SLOT_COUNT, offset = 1;
+                 i < MAX_FLYSKY_2A_CHANNEL_COUNT;
+                 i++, offset += FLYSKY_2A_PACKED_CHANNEL_BYTE_STRIDE) {
+                const uint16_t value = ((payload[offset] >> 4) & 0x0F) |
+                                       ((payload[offset + 2] >> 4) & 0x0F) << 4 |
+                                       ((payload[offset + 4] >> 4) & 0x0F) << 8;
+                rcData[i] = value ? value : PWM_RANGE_MIDDLE;
             }
         } else {
             for (unsigned i = 0; i < FLYSKY_CHANNEL_COUNT; i++) {
