@@ -4779,41 +4779,41 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         // profile untouched.
         psasProfile_t tempProfile = *currentPsasProfile;
 
-        tempProfile.psas_stick_gain[0] = sbufReadU8Constrained(src, 5, 200);
-        tempProfile.psas_stick_gain[1] = sbufReadU8Constrained(src, 5, 200);
-        tempProfile.psas_stick_gain[2] = MIN(sbufReadU8(src), 200);
-        tempProfile.psas_damping_gain[0] = MIN(sbufReadU16(src), 300);
-        tempProfile.psas_damping_gain[1] = MIN(sbufReadU16(src), 500);
-        tempProfile.psas_damping_gain[2] = MIN(sbufReadU16(src), 500);
-        tempProfile.psas_pitch_damping_filter_freq = MIN(sbufReadU16(src), 1000);
-        tempProfile.psas_accel_z_filter_freq = MIN(sbufReadU8(src), 100);
-        tempProfile.psas_pitch_stability_gain = MIN(sbufReadU16(src), 300);
-        tempProfile.psas_pitch_accel_p_gain = MIN(sbufReadU16(src), 1000);
-        tempProfile.psas_pitch_accel_i_gain = sbufReadU8(src);
-        tempProfile.psas_pitch_accel_max = MAX(sbufReadU8(src), 20);
-        tempProfile.psas_pitch_accel_min = MAX(sbufReadU8(src), 10);
-        tempProfile.psas_yaw_damping_filter_freq = MIN(sbufReadU16(src), 100);
-        tempProfile.psas_accel_y_filter_freq = MIN(sbufReadU8(src), 100);
-        tempProfile.psas_yaw_stability_gain = MIN(sbufReadU16(src), 300);
-        tempProfile.psas_wing_load = MIN(sbufReadU16(src), 1500);
-        tempProfile.psas_air_density = sbufReadU16Constrained(src, 800, 1300);
-        tempProfile.psas_lift_c_limit = sbufReadU8Constrained(src, 5, 20);
-        tempProfile.psas_aoa_limiter_gain = sbufReadU8(src);
-        tempProfile.psas_lift_coef_filter_freq = MAX(sbufReadU8(src), 10);
-        tempProfile.psas_aoa_limiter_forecast_time = sbufReadU8(src);
-        tempProfile.psas_aoa_limiter_tau_return = sbufReadU8Constrained(src, 1, 50);
-        tempProfile.psas_servo_time = sbufReadU16Constrained(src, 5, 1000);
-        tempProfile.psas_roll_yaw_clift_start = MIN(sbufReadU8(src), 20);
-        tempProfile.psas_roll_yaw_clift_stop = MIN(sbufReadU8(src), 20);
-        tempProfile.psas_roll_to_yaw_link = sbufReadU8(src);
-        tempProfile.psas_speed_curve_enabled_mask = sbufReadU8(src) & 63; // the mask uses 6 bit
-        tempProfile.psas_speed_optimum_vref = MAX(sbufReadU8(src), 1);
-        tempProfile.psas_speed_main_curve_power =  sbufReadU8Constrained(src, 5, 30);
-        tempProfile.psas_speed_roll_stick_curve_power = sbufReadU8Constrained(src, 5, 30);
-        tempProfile.psas_speed_main_curve_min = sbufReadU16Constrained(src, 1, 100);
-        tempProfile.psas_speed_main_curve_max = sbufReadU16Constrained(src, 100, 500);
-        tempProfile.psas_speed_stick_curve_min = sbufReadU16Constrained(src, 10, 100);
-        tempProfile.psas_speed_stick_curve_max = sbufReadU16Constrained(src, 100, 500);
+        tempProfile.psas_stick_gain[0] = sbufReadU8Constrained(src, PSAS_STICK_GAIN_MIN, PSAS_STICK_GAIN_MAX);
+        tempProfile.psas_stick_gain[1] = sbufReadU8Constrained(src, PSAS_STICK_GAIN_MIN, PSAS_STICK_GAIN_MAX);
+        tempProfile.psas_stick_gain[2] = MIN(sbufReadU8(src), PSAS_STICK_GAIN_MAX);
+        tempProfile.psas_damping_gain[0] = MIN(sbufReadU16(src), PSAS_DAMPING_GAIN_MAX);
+        tempProfile.psas_damping_gain[1] = MIN(sbufReadU16(src), PSAS_DAMPING_GAIN_MAX);
+        tempProfile.psas_damping_gain[2] = MIN(sbufReadU16(src), PSAS_DAMPING_GAIN_MAX);
+        tempProfile.psas_pitch_damping_filter_freq = MIN(sbufReadU16(src), PSAS_DAMPING_FILTER_FREQ_MAX);
+        tempProfile.psas_accel_z_filter_freq = MIN(sbufReadU8(src), PSAS_ACCEL_FILTER_FREQ_MAX);
+        tempProfile.psas_pitch_stability_gain = MIN(sbufReadU16(src), PSAS_STABILITY_GAIN_MAX);
+        tempProfile.psas_pitch_accel_p_gain = MIN(sbufReadU16(src), PSAS_PITCH_ACCEL_P_GAIN_MAX);
+        tempProfile.psas_pitch_accel_i_gain = MIN(sbufReadU8(src), PSAS_PITCH_ACCEL_I_GAIN_MAX);
+        tempProfile.psas_pitch_accel_max = sbufReadU8Constrained(src, PSAS_PITCH_POSITIVE_ACCEL_MIN, PSAS_PITCH_POSITIVE_ACCEL_MAX);
+        tempProfile.psas_pitch_accel_min = sbufReadU8Constrained(src, PSAS_PITCH_NEGATIVE_ACCEL_MIN, PSAS_PITCH_NEGATIVE_ACCEL_MAX);
+        tempProfile.psas_yaw_damping_filter_freq = MIN(sbufReadU16(src), PSAS_DAMPING_FILTER_FREQ_MAX);
+        tempProfile.psas_accel_y_filter_freq = MIN(sbufReadU8(src), PSAS_ACCEL_FILTER_FREQ_MAX);
+        tempProfile.psas_yaw_stability_gain = MIN(sbufReadU16(src), PSAS_STABILITY_GAIN_MAX);
+        tempProfile.psas_wing_load = MIN(sbufReadU16(src), PSAS_WING_LOAD_MAX);
+        tempProfile.psas_air_density = sbufReadU16Constrained(src, PSAS_AIR_DENSITY_MIN, PSAS_AIR_DENSITY_MAX);
+        tempProfile.psas_lift_c_limit = sbufReadU8Constrained(src, PSAS_LIFT_C_LIMIT_MIN, PSAS_LIFT_C_LIMIT_MAX);
+        tempProfile.psas_aoa_limiter_gain = MIN(sbufReadU8(src), PSAS_AOA_LIMITER_GAIN_MAX);
+        tempProfile.psas_lift_coef_filter_freq = sbufReadU8Constrained(src, PSAS_LIFT_COEF_FILTER_FREQ_MIN, PSAS_LIFT_COEF_FILTER_FREQ_MAX);
+        tempProfile.psas_aoa_limiter_forecast_time = MIN(sbufReadU8(src), PSAS_AOA_LIMITER_FORECAST_TIME_MAX);
+        tempProfile.psas_aoa_limiter_tau_return = sbufReadU8Constrained(src, PSAS_AOA_LIMITER_TAU_RETURN_MIN, PSAS_AOA_LIMITER_TAU_RETURN_MAX);
+        tempProfile.psas_servo_time = sbufReadU16Constrained(src, PSAS_SERVO_TIME_MIN, PSAS_SERVO_TIME_MAX);
+        tempProfile.psas_roll_yaw_clift_start = MIN(sbufReadU8(src), PSAS_LIFT_C_LIMIT_MAX);
+        tempProfile.psas_roll_yaw_clift_stop = MIN(sbufReadU8(src), PSAS_LIFT_C_LIMIT_MAX);
+        tempProfile.psas_roll_to_yaw_link = MIN(sbufReadU8(src), PSAS_ROLL_TO_YAW_LINK_MAX);
+        tempProfile.psas_speed_curve_enabled_mask = sbufReadU8(src) & PSAS_SPEED_CURVE_ENABLED_MASK_MAX;
+        tempProfile.psas_speed_optimum_vref = sbufReadU8Constrained(src, PSAS_SPEED_OPTIMUM_VREF_MIN, PSAS_SPEED_OPTIMUM_VREF_MAX);
+        tempProfile.psas_speed_main_curve_power =  sbufReadU8Constrained(src, PSAS_SPEED_CURVE_POWER_MIN, PSAS_SPEED_CURVE_POWER_MAX);
+        tempProfile.psas_speed_roll_stick_curve_power = sbufReadU8Constrained(src, PSAS_SPEED_CURVE_POWER_MIN, PSAS_SPEED_CURVE_POWER_MAX);
+        tempProfile.psas_speed_main_curve_min = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MINIMUM_MIN, PSAS_SPEED_CURVE_MINIMUM_MAX);
+        tempProfile.psas_speed_main_curve_max = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MAXIMUM_MIN, PSAS_SPEED_CURVE_MAXIMUM_MAX);
+        tempProfile.psas_speed_stick_curve_min = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MINIMUM_MIN, PSAS_SPEED_CURVE_MINIMUM_MAX);
+        tempProfile.psas_speed_stick_curve_max = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MAXIMUM_MIN, PSAS_SPEED_CURVE_MAXIMUM_MAX);
         tempProfile.psas_speed_curve_mode = sbufReadLookupIndex(src, TABLE_PSAS_SPEED_CURVE_MODE);
 #ifndef USE_GPS
         if (tempProfile.psas_speed_curve_mode == SPEED_CURVE_MODE_SPEED_GPS) {
@@ -4825,12 +4825,12 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             return MSP_RESULT_ERROR;
         }
 #endif
-        tempProfile.psas_trim_enabled_mask = sbufReadU8(src) & 7; // the mask uses 3 bit
-        tempProfile.psas_trim_deadband = sbufReadU8Constrained(src, 5, 100);
-        tempProfile.psas_trim_lowpass_time = sbufReadU16Constrained(src, 200, 3000);
-        tempProfile.psas_trim_rate = sbufReadU8Constrained(src, 5, 100);
-        tempProfile.psas_trim_limit = sbufReadU8Constrained(src, 1, PSAS_TRIMMING_OUTPUT_RANGE);
-        tempProfile.psas_trim_tau_reset = sbufReadU16Constrained(src, 50, 2000);
+        tempProfile.psas_trim_enabled_mask = sbufReadU8(src) & PSAS_TRIMMING_ENABLED_MASK_MAX;
+        tempProfile.psas_trim_deadband = sbufReadU8Constrained(src, PSAS_TRIM_DEADBAND_MIN, PSAS_TRIM_DEADBAND_MAX);
+        tempProfile.psas_trim_lowpass_time = sbufReadU16Constrained(src, PSAS_TRIM_LOWPASS_TIME_MIN, PSAS_TRIM_LOWPASS_TIME_MAX);
+        tempProfile.psas_trim_rate = sbufReadU8Constrained(src, PSAS_TRIM_RATE_MIN, PSAS_TRIM_RATE_MAX);
+        tempProfile.psas_trim_limit = sbufReadU8Constrained(src, PSAS_TRIMMING_OUTPUT_RANGE_MIN, PSAS_TRIMMING_OUTPUT_RANGE);
+        tempProfile.psas_trim_tau_reset = sbufReadU16Constrained(src, PSAS_TRIM_TAU_RESET_MIN, PSAS_TRIM_TAU_RESET_MAX);
         tempProfile.psas_trim_neutral[0] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
         tempProfile.psas_trim_neutral[1] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
         tempProfile.psas_trim_neutral[2] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
