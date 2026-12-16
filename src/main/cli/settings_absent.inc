@@ -1607,6 +1607,24 @@
     0x467f, // osd_radar_hud_pos
 #endif
 #if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x3e2f, // osd_radar_peer_1_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x093e, // osd_radar_peer_2_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x33f8, // osd_radar_peer_3_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x194b, // osd_radar_peer_4_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xcf04, // osd_radar_hud_home_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR && ENABLE_FLIGHT_PLAN)
+    0xde67, // osd_radar_hud_wp_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
     0xcbcb, // radar_peer_time
 #endif
 #if !(defined(USE_OSD) && ENABLE_RADAR)

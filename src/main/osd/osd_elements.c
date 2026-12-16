@@ -1434,8 +1434,7 @@ static void osdPutHyphen(osdElementParms_t *element)
     element->buff[1] = '\0';
 }
 
-// Current waypoint clamped into the stored plan; valid only when count > 0.
-static uint8_t osdWpCurrentIndex(uint8_t count)
+uint8_t osdWpCurrentIndex(uint8_t count)
 {
     const uint8_t index = flightPlanNavGetCurrentIndex();
     return (index < count) ? index : (uint8_t)(count - 1);
@@ -2461,6 +2460,14 @@ const osdElementDrawFn osdElementDrawFunction[OSD_ITEM_COUNT] = {
 #if ENABLE_RADAR
     [OSD_RADAR_PEER]              = osdElementRadarPeer,
     [OSD_RADAR_HUD]               = osdElementRadarHud,
+    [OSD_RADAR_PEER_1]            = osdElementRadarPeerFixed,
+    [OSD_RADAR_PEER_2]            = osdElementRadarPeerFixed,
+    [OSD_RADAR_PEER_3]            = osdElementRadarPeerFixed,
+    [OSD_RADAR_PEER_4]            = osdElementRadarPeerFixed,
+    [OSD_RADAR_HUD_HOME]          = osdElementRadarHudHome,
+#if ENABLE_FLIGHT_PLAN
+    [OSD_RADAR_HUD_WAYPOINT]      = osdElementRadarHudWaypoint,
+#endif
 #endif
 };
 
@@ -2533,7 +2540,16 @@ void osdAddActiveElements(void)
 #endif
 #if ENABLE_RADAR
         osdAddActiveElement(OSD_RADAR_PEER);
+        osdAddActiveElement(OSD_RADAR_PEER_1);
+        osdAddActiveElement(OSD_RADAR_PEER_2);
+        osdAddActiveElement(OSD_RADAR_PEER_3);
+        osdAddActiveElement(OSD_RADAR_PEER_4);
+        // the HUD elements stay together and in this order: each one stacks clear of the markers before it
         osdAddActiveElement(OSD_RADAR_HUD);
+        osdAddActiveElement(OSD_RADAR_HUD_HOME);
+#if ENABLE_FLIGHT_PLAN
+        osdAddActiveElement(OSD_RADAR_HUD_WAYPOINT);
+#endif
 #endif
     }
 #endif // GPS
@@ -2698,13 +2714,22 @@ bool osdDisplayActiveElement(void)
     return false;
 }
 
+// The last active element of this refresh has been drawn: start again from the first
+static void osdEndRefresh(void)
+{
+    activeElementNumber = 0;
+#if ENABLE_RADAR
+    osdResetHud();
+#endif
+}
+
 // Return true if there are more elements to draw
 bool osdDrawNextActiveElement(displayPort_t *osdDisplayPort)
 {
     static bool backgroundRendered = false;
 
     if (activeElementNumber >= activeOsdElementCount) {
-        activeElementNumber = 0;
+        osdEndRefresh();
         return false;
     }
 
@@ -2727,7 +2752,7 @@ bool osdDrawNextActiveElement(displayPort_t *osdDisplayPort)
         backgroundRendered = false;
 
         if (++activeElementNumber >= activeOsdElementCount) {
-            activeElementNumber = 0;
+            osdEndRefresh();
             return false;
         }
     }

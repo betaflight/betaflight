@@ -1899,8 +1899,16 @@ const clivalue_t valueTable[] = {
     { "osd_airspeed",            VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_AIRSPEED]) },
 #endif
 #if ENABLE_RADAR
-    { PARAM_NAME_OSD_RADAR_PEER_POS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_PEER]) },
-    { PARAM_NAME_OSD_RADAR_HUD_POS,  VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_HUD]) },
+    { PARAM_NAME_OSD_RADAR_PEER_POS,     VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_PEER]) },
+    { PARAM_NAME_OSD_RADAR_HUD_POS,      VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_HUD]) },
+    { PARAM_NAME_OSD_RADAR_PEER_1_POS,   VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_PEER_1]) },
+    { PARAM_NAME_OSD_RADAR_PEER_2_POS,   VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_PEER_2]) },
+    { PARAM_NAME_OSD_RADAR_PEER_3_POS,   VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_PEER_3]) },
+    { PARAM_NAME_OSD_RADAR_PEER_4_POS,   VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_PEER_4]) },
+    { PARAM_NAME_OSD_RADAR_HUD_HOME_POS, VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_HUD_HOME]) },
+#if ENABLE_FLIGHT_PLAN
+    { PARAM_NAME_OSD_RADAR_HUD_WP_POS,   VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_RADAR_HUD_WAYPOINT]) },
+#endif
     { PARAM_NAME_RADAR_PEER_TIME,     VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { 1, 10 },     PG_RADAR_CONFIG, offsetof(radarConfig_t, peerDisplayTimeS) },
     { PARAM_NAME_RADAR_HUD_MAX_PEERS, VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { 1, RADAR_MAX_PEERS }, PG_RADAR_CONFIG, offsetof(radarConfig_t, hudMaxPeers) },
     { PARAM_NAME_RADAR_HUD_RANGE_MIN, VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { 1, 30 },     PG_RADAR_CONFIG, offsetof(radarConfig_t, hudRangeMinM) },
