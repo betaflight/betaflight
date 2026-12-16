@@ -440,6 +440,15 @@ gps_nmea_unittest_DEFINES := \
 		USE_GPS_NMEA=
 
 
+radar_unittest_SRC := \
+		$(USER_DIR)/io/radar.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c
+
+radar_unittest_DEFINES := \
+		ENABLE_RADAR=1
+
+
 dronecan_gnss_unittest_SRC := \
 		$(TEST_DIR)/dronecan_gnss_libcanard.c
 
@@ -1187,6 +1196,18 @@ osd_nav_map_unittest_DEFINES := \
 		ENABLE_FLIGHT_PLAN=1 \
 		USE_OSD= \
 		USE_OSD_NAV_MAP=
+
+osd_radar_unittest_SRC := \
+		$(USER_DIR)/osd/osd_radar.c \
+		$(USER_DIR)/io/radar.c \
+		$(USER_DIR)/pg/radar.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c
+
+osd_radar_unittest_DEFINES := \
+		USE_GPS= \
+		USE_OSD= \
+		ENABLE_RADAR=1
 
 mavlink_mission_unittest_C_FLAGS := -ffast-math
 

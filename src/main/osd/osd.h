@@ -243,6 +243,14 @@ typedef enum {
     OSD_AIRSPEED,
 #endif
 
+#if ENABLE_RADAR
+    // After OSD_AIRSPEED on purpose: item_pos is saved by index, so an element added before
+    // it would load the saved airspeed position after an upgrade. The configurator lists
+    // the build-gated elements in this enum order, with the radar elements after PITOT_AIRSPEED.
+    OSD_RADAR_PEER,             // cycling peer readout from a FormationFlight/INAV-Radar module
+    OSD_RADAR_HUD,              // peers drawn where they are in the camera view (INAV HUD radar)
+#endif
+
     OSD_ITEM_COUNT // MUST BE LAST
 } osd_items_e;
 
