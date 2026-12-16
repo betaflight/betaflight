@@ -45,7 +45,7 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
     psasTrimmingData.tauReset = psasProfile->psas_trim_tau_reset * 0.001f;
     psasTrimmingData.enabledMask = psasProfile->psas_trim_enabled_mask;
 
-    if(psasTrimmingData.enabledMask == 0) {
+    if (psasTrimmingData.enabledMask == 0) {
         psasTrimmingData.state = TRIMMING_OFF;
     }else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT
            && !isPsasTrimmingChannelEnabled(psasTrimmingData.activeAxis)) {
