@@ -1600,6 +1600,45 @@
 #if !(defined(USE_OSD) && defined(USE_PITOT))
     0xd817, // osd_airspeed
 #endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x5b21, // osd_radar_peer_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x467f, // osd_radar_hud_pos
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xcbcb, // radar_peer_time
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xc4ea, // radar_hud_max_peers
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xe0ab, // radar_hud_range_min
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xcbba, // radar_hud_range_max
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xa59f, // radar_hud_alt_time
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x740a, // radar_hud_dist_time
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xa79d, // radar_camera_fov_h_degrees
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xfcc0, // radar_camera_fov_v_degrees
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0xbb95, // radar_camera_uptilt_degrees
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x25f5, // radar_hud_margin_h
+#endif
+#if !(defined(USE_OSD) && ENABLE_RADAR)
+    0x23ab, // radar_hud_margin_v
+#endif
 #if !PLATFORM_TRAIT_CONFIG_HSE
     0xea0a, // system_hse_mhz
 #endif
