@@ -102,7 +102,7 @@ void setPsasTrimmingState(uint8_t state)
 
 static inline float deadBand(float value, float zone)
 {
-    if(fabsf(value) < zone) {
+    if (fabsf(value) < zone) {
         return 0.0f;
     }
     return value > 0.0f ? value - zone : value + zone;
