@@ -412,6 +412,19 @@ flight_mixer_wing_unittest_DEFINES := \
 gps_conversion_unittest_SRC := \
 		$(USER_DIR)/common/gps_conversion.c
 
+gps_distance_unittest_SRC := \
+		$(USER_DIR)/io/gps.c \
+		$(USER_DIR)/common/gps_conversion.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/gps.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+gps_distance_unittest_DEFINES := \
+		USE_GPS=
+
 gps_nmea_unittest_SRC := \
 		$(USER_DIR)/io/gps.c \
 		$(USER_DIR)/common/gps_conversion.c \
