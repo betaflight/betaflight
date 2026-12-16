@@ -48,6 +48,7 @@ const int TEST_UPDATE_OSD_TIME = 30;
 extern "C" {
     extern task_t *currentTask;
     extern uint32_t lastTargetCycles;
+    uint32_t gyroPeriodCycles(timeUs_t startUs, timeUs_t endUs, uint32_t cyclesPerUs);
     timeDelta_t unittest_scheduler_taskRequiredTimeUs;
     bool taskGyroRan = false;
     bool taskFilterRan = false;
@@ -475,6 +476,39 @@ TEST(SchedulerUnittest, TestPriorityBump)
     runScheduler();
     EXPECT_EQ(&tasks[TASK_ACCEL], selectedTask);
     EXPECT_EQ(11000 + TEST_UPDATE_ACCEL_TIME, simulatedTime);
+}
+
+TEST(SchedulerUnittest, GyroRateWindowExceedsCycleCounterRange)
+{
+    EXPECT_EQ(240000u, gyroPeriodCycles(0, 12500000, 480)); // 2 kHz, 6 billion cycles
+    EXPECT_EQ(480000u, gyroPeriodCycles(0, 25000000, 480)); // 1 kHz, 12 billion cycles
+    EXPECT_EQ(187500u, gyroPeriodCycles(0, 7812500, 600));  // 3.2 kHz, 4.6875 billion cycles
+}
+
+TEST(SchedulerUnittest, GyroRateWindowKeepsFractionalMicroseconds)
+{
+    // At 1.1 kHz the period is about 909.09 us. Truncate only the final cycle count.
+    EXPECT_EQ(472727u, gyroPeriodCycles(0, 22727273, 520));
+}
+
+TEST(SchedulerUnittest, GyroRateWindowFitsCycleCounter)
+{
+    EXPECT_EQ(75000u, gyroPeriodCycles(0, 3906250, 480)); // 6.4 kHz
+    EXPECT_EQ(60000u, gyroPeriodCycles(0, 3125000, 480)); // 8 kHz
+}
+
+TEST(SchedulerUnittest, GyroRateWindowMatchesWideReferenceAcrossMicrosWrap)
+{
+    const timeUs_t startUs = TIMEUS_MAX - 1000000;
+    for (const uint32_t rateHz : {1000u, 1100u, 2000u, 2001u, 3200u, 6400u, 8000u}) {
+        const uint32_t sampleUs = (uint64_t)GYRO_RATE_COUNT * 1000000 / rateHz;
+        for (const uint32_t cyclesPerUs : {100u, 480u, 520u, 600u, 1000u, 1200u}) {
+            SCOPED_TRACE(::testing::Message() << rateHz << " Hz at " << cyclesPerUs << " MHz");
+            const uint32_t expected = (uint64_t)sampleUs * cyclesPerUs / GYRO_RATE_COUNT;
+            EXPECT_EQ(expected, gyroPeriodCycles(0, sampleUs, cyclesPerUs));
+            EXPECT_EQ(expected, gyroPeriodCycles(startUs, startUs + sampleUs, cyclesPerUs));
+        }
+    }
 }
 
 TEST(SchedulerUnittest, TestGyroTask)
