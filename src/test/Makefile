@@ -1201,12 +1201,17 @@ osd_radar_unittest_SRC := \
 		$(USER_DIR)/osd/osd_radar.c \
 		$(USER_DIR)/io/radar.c \
 		$(USER_DIR)/pg/radar.c \
+		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/common/maths.c \
-		$(USER_DIR)/common/streambuf.c
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/typeconversion.c
 
 osd_radar_unittest_DEFINES := \
 		USE_GPS= \
 		USE_OSD= \
+		USE_FLIGHT_PLAN= \
+		ENABLE_FLIGHT_PLAN=1 \
 		ENABLE_RADAR=1
 
 mavlink_mission_unittest_C_FLAGS := -ffast-math

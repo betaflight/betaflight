@@ -47,6 +47,7 @@ extern "C" {
     #include "osd/osd_elements.h"
     #include "osd/osd_radar.h"
 
+    #include "pg/flight_plan.h"
     #include "pg/radar.h"
 }
 
@@ -61,6 +62,8 @@ extern "C" {
 #define METRES_TO_LAT_UNITS(m) lrintf((m) * 100.0f / EARTH_ANGLE_TO_CM)
 
 static timeMs_t fakeMillis;
+static uint8_t testWpIndex;
+static int32_t testAltitudeCm;
 
 struct HudText {
     int col;
@@ -93,6 +96,11 @@ protected:
         stateFlags = GPS_FIX;
         memset(&gpsSol, 0, sizeof(gpsSol));
         memset(&attitude, 0, sizeof(attitude));
+        memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+        GPS_distanceToHome = 0;
+        GPS_directionToHome = 0;
+        testWpIndex = 0;
+        testAltitudeCm = 0;
 
         memset(&displayPort, 0, sizeof(displayPort));
         displayPort.cols = SCREEN_COLS;
@@ -120,10 +128,9 @@ protected:
         ASSERT_TRUE(radarReceivePos(&src, fakeMillis));
     }
 
-    // Draws one HUD frame the way osdDrawSingleElement() does: one call for each string
-    std::vector<HudText> drawHud(void)
+    // Draws the strings of one HUD element the way osdDrawSingleElement() does: one call for each string
+    void drawElement(osdElementDrawFn drawFn, std::vector<HudText> &texts)
     {
-        std::vector<HudText> texts;
         char buff[OSD_ELEMENT_BUFFER_LENGTH];
         osdElementParms_t element;
         int guard = 2 * RADAR_MAX_PEERS + 1;
@@ -136,14 +143,48 @@ protected:
             element.drawElement = true;
             element.rendered = true;
 
-            osdElementRadarHud(&element);
+            drawFn(&element);
 
             if (element.drawElement) {
                 texts.push_back({ element.elemPosX, element.elemPosY, buff });
             }
         } while (!element.rendered && --guard > 0);
+    }
+
+    // One OSD refresh of the peer HUD only
+    std::vector<HudText> drawHud(void)
+    {
+        std::vector<HudText> texts;
+
+        osdResetHud();
+        drawElement(osdElementRadarHud, texts);
 
         return texts;
+    }
+
+    // One OSD refresh of all HUD elements, in the order of osdAddActiveElements()
+    std::vector<HudText> drawAllHud(void)
+    {
+        std::vector<HudText> texts;
+
+        osdResetHud();
+        drawElement(osdElementRadarHud, texts);
+        drawElement(osdElementRadarHudHome, texts);
+        drawElement(osdElementRadarHudWaypoint, texts);
+
+        return texts;
+    }
+
+    void addWaypoint(uint8_t index, uint8_t type, float northM, float eastM)
+    {
+        waypoint_t *waypoint = &flightPlanConfigMutable()->waypoints[index];
+
+        waypoint->type = type;
+        waypoint->latitude = METRES_TO_LAT_UNITS(northM);
+        waypoint->longitude = METRES_TO_LAT_UNITS(eastM);
+        if (flightPlanConfig()->waypointCount < index + 1) {
+            flightPlanConfigMutable()->waypointCount = index + 1;
+        }
     }
 
     // Returns the peer letter that the readout element shows, or '-' when it shows a hyphen
@@ -307,24 +348,33 @@ TEST_F(OsdRadarTest, DetailLineEndsInsideTheRightEdge)
     EXPECT_EQ(SCREEN_COLS, texts[1].col + (int)texts[1].text.size());
 }
 
-TEST_F(OsdRadarTest, CanvasTooNarrowForTheMarginsDrawsNothing)
+TEST_F(OsdRadarTest, CanvasTooNarrowForTheMarginsKeepsTheStringsInside)
 {
     // MSP_SET_OSD_CANVAS accepts a 5 column canvas. With the default margins the HUD area has no
     // columns, and a marker parked on the left edge (column 5) would start outside the canvas.
+    // A marker moves left so that it ends on the last column (for labels such as "WP12"), so here
+    // the pair moves inside the canvas. Every string that is drawn must be inside the canvas.
     displayPort.cols = 5;
     addPeer(1, 100, 0, 0);
 
-    EXPECT_TRUE(drawHud().empty());
+    for (const HudText &text : drawHud()) {
+        EXPECT_GE(text.col, 0);
+        EXPECT_LE(text.col + (int)text.text.size(), 5) << "'" << text.text << "' at " << text.col;
+    }
 }
 
-TEST_F(OsdRadarTest, PeerToTheRightOnACanvasTooNarrowForTheMarginsIsNotDrawn)
+TEST_F(OsdRadarTest, PeerToTheRightOnACanvasTooNarrowForTheMarginsKeepsTheStringsInside)
 {
     // The same 5 column canvas. A peer to the right is parked on the right edge, which is
-    // column -1 with the default margins, so its marker would start left of the canvas.
+    // column -1 with the default margins. The marker moves to column 0, so every string that
+    // is drawn must be inside the canvas.
     displayPort.cols = 5;
     addPeer(1, 0, 1000, 0);
 
-    EXPECT_TRUE(drawHud().empty());
+    for (const HudText &text : drawHud()) {
+        EXPECT_GE(text.col, 0);
+        EXPECT_LE(text.col + (int)text.text.size(), 5) << "'" << text.text << "' at " << text.col;
+    }
 }
 
 TEST_F(OsdRadarTest, CanvasWithOneRowDrawsNothing)
@@ -479,6 +529,78 @@ TEST_F(OsdRadarTest, ResetStartsTheHudAgainFromTheFirstString)
     EXPECT_GT(element.elemPosX, SCREEN_COLS / 2);
 }
 
+TEST_F(OsdRadarTest, HomeStacksClearOfThePeers)
+{
+    // A peer and home are both straight ahead, 100 m away at our height
+    addPeer(1, 100, 0, 0);
+    ENABLE_STATE(GPS_FIX_HOME);
+    GPS_distanceToHome = 100;
+
+    const std::vector<HudText> texts = drawAllHud();
+
+    ASSERT_EQ(4u, texts.size());
+    EXPECT_EQ('A', texts[0].text[0]);
+    EXPECT_EQ(SYM_HOMEFLAG, (uint8_t)texts[2].text[0]);
+    EXPECT_EQ(SCREEN_ROWS / 2 - 3, texts[2].row);
+    expectNoOverlap(texts);
+}
+
+TEST_F(OsdRadarTest, HomeCloserThanTheMinimumRangeIsNotDrawn)
+{
+    ENABLE_STATE(GPS_FIX_HOME);
+    GPS_distanceToHome = 2;
+
+    EXPECT_TRUE(drawAllHud().empty());
+}
+
+TEST_F(OsdRadarTest, WaypointSkipsWaypointsWithoutAPosition)
+{
+    addWaypoint(0, WAYPOINT_TYPE_ALT_CHANGE, 0, 0);
+    addWaypoint(1, WAYPOINT_TYPE_FLYOVER, 500, 0);
+
+    const std::vector<HudText> texts = drawAllHud();
+
+    ASSERT_EQ(2u, texts.size());
+    EXPECT_EQ("WP2", texts[0].text.substr(0, 3));
+    EXPECT_EQ("500M", texts[1].text);
+}
+
+TEST_F(OsdRadarTest, WaypointMarkerEndsInsideTheRightEdge)
+{
+    // "WP12" and its arrow are five cells. Parked on column cols - 3 with no side margin, the
+    // marker moves left so that it ends on the last column.
+    radarConfigMutable()->hudMarginH = 0;
+    for (uint8_t i = 0; i < 11; i++) {
+        addWaypoint(i, WAYPOINT_TYPE_FLYOVER, 100, 0);
+    }
+    addWaypoint(11, WAYPOINT_TYPE_FLYOVER, 0, 1000);
+    testWpIndex = 11;
+
+    const std::vector<HudText> texts = drawAllHud();
+
+    ASSERT_EQ(2u, texts.size());
+    EXPECT_EQ("WP12", texts[0].text.substr(0, 4));
+    EXPECT_EQ(SCREEN_COLS, texts[0].col + (int)texts[0].text.size());
+    EXPECT_LE(texts[1].col + (int)texts[1].text.size(), SCREEN_COLS);
+}
+
+TEST_F(OsdRadarTest, FixedReadoutKeepsItsLetterWithoutAPeer)
+{
+    char buff[OSD_ELEMENT_BUFFER_LENGTH] = { 0 };
+    osdElementParms_t element;
+
+    memset(&element, 0, sizeof(element));
+    element.buff = buff;
+    element.item = OSD_RADAR_PEER_2;
+    osdElementRadarPeerFixed(&element);
+    EXPECT_STREQ("B-", buff);
+
+    addPeer(2, 100, 0, 0);
+    osdElementRadarPeerFixed(&element);
+    EXPECT_EQ('B', buff[1]);
+    EXPECT_NE(SYM_HYPHEN, buff[2]);
+}
+
 // STUBS
 
 extern "C" {
@@ -488,6 +610,11 @@ extern "C" {
 
     attitudeEulerAngles_t attitude;
     gpsSolutionData_t gpsSol;
+    uint16_t GPS_distanceToHome;
+    int16_t GPS_directionToHome;
+
+    int32_t getEstimatedAltitudeCm(void) { return testAltitudeCm; }
+    uint8_t osdWpCurrentIndex(uint8_t count) { return (testWpIndex < count) ? testWpIndex : count - 1; }
 
     timeMs_t millis(void) { return fakeMillis; }
 

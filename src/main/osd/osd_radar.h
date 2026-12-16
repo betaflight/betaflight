@@ -28,8 +28,18 @@
 // One peer at a time in a fixed place, moving to the next every radar_peer_time seconds
 void osdElementRadarPeer(osdElementParms_t *element);
 
-// Peers drawn where they are in the camera view
+// A fixed readout for one peer: OSD_RADAR_PEER_1 is peer A, OSD_RADAR_PEER_2 is peer B, ...
+void osdElementRadarPeerFixed(osdElementParms_t *element);
+
+// Peers, home and the next waypoint drawn where they are in the camera view
 void osdElementRadarHud(osdElementParms_t *element);
+void osdElementRadarHudHome(osdElementParms_t *element);
+#if ENABLE_FLIGHT_PLAN
+void osdElementRadarHudWaypoint(osdElementParms_t *element);
+#endif
+
+// Called when an OSD refresh has drawn its last element: the next refresh starts with an empty HUD
+void osdResetHud(void);
 
 // Called when the active element list is rebuilt
 void osdResetRadarHud(void);

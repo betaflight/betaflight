@@ -56,6 +56,10 @@ void osdFormatTimer(char *buff, bool showSymbol, bool usePrecision, int timerInd
 uint8_t osdGetDirectionSymbolFromHeading(int heading); // heading in degrees, 0 = up, clockwise
 float osdGetMetersToSelectedUnit(int32_t meters);
 char osdGetMetersToSelectedUnitSymbol(void);
+#if ENABLE_FLIGHT_PLAN
+// The current waypoint, clamped into the stored plan. Valid only when count > 0.
+uint8_t osdWpCurrentIndex(uint8_t count);
+#endif
 int32_t osdGetSpeedToSelectedUnit(int32_t value);
 char osdGetSpeedToSelectedUnitSymbol(void);
 char osdGetTemperatureSymbolForSelectedUnit(void);
