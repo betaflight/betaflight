@@ -149,6 +149,7 @@ typedef enum {
     BF_MAV_MODE_GUIDED,
     BF_MAV_MODE_TAKEOFF,
     BF_MAV_MODE_LAND,
+    BF_MAV_MODE_HOLD,
     BF_MAV_MODE_COUNT,
 } bfMavMode_e;
 
@@ -191,6 +192,7 @@ static const bfMavModeDescriptor_t bfMavModeDescriptors[BF_MAV_MODE_COUNT] = {
     // Takeoff needs a target altitude, so only MAV_CMD_NAV_TAKEOFF enters it
     [BF_MAV_MODE_TAKEOFF]   = { "Takeoff",   MAV_STANDARD_MODE_TAKEOFF,       MAV_MODE_PROPERTY_NOT_USER_SELECTABLE },
     [BF_MAV_MODE_LAND]      = { "Land",      MAV_STANDARD_MODE_LAND,          BF_MAV_LAND_PROPERTIES },
+    [BF_MAV_MODE_HOLD]      = { "Hold",      MAV_STANDARD_MODE_NON_STANDARD,  BF_MAV_GUIDED_PROPERTIES },
 };
 
 static mavlink_message_t mavMsg;
@@ -456,6 +458,10 @@ static void mavlinkSendComponentInformation(void)
     mavlinkSerialWrite(mavBuffer, msgLength);
 }
 
+#if ENABLE_FLIGHT_PLAN
+static bool guidedHold;
+#endif
+
 static uint32_t mavlinkComputeCustomMode(void)
 {
     if (FLIGHT_MODE(FAILSAFE_MODE) || failsafeIsActive()) {
@@ -470,7 +476,10 @@ static uint32_t mavlinkComputeCustomMode(void)
             if (flightPlanNavIsTakingOff()) {
                 return BF_MAV_MODE_TAKEOFF;
             }
-            return flightPlanNavIsGuidedLanding() ? BF_MAV_MODE_LAND : BF_MAV_MODE_GUIDED;
+            if (flightPlanNavIsGuidedLanding()) {
+                return BF_MAV_MODE_LAND;
+            }
+            return guidedHold ? BF_MAV_MODE_HOLD : BF_MAV_MODE_GUIDED;
         }
 #endif
         return BF_MAV_MODE_AUTOPILOT;
@@ -748,6 +757,7 @@ static uint8_t engageGuided(const waypoint_t *wps, uint8_t count, float orbitRad
     if (!gcsMayTakeOver(senderSysid) || !flightPlanNavSetGuidedPlan(wps, count, orbitRadiusM)) {
         return MAV_RESULT_TEMPORARILY_REJECTED;
     }
+    guidedHold = false;
     if (failsafeIsActive()) {
         failsafeRequestRecovery();
     }
@@ -763,6 +773,16 @@ static uint8_t flyGuided(const waypoint_t *wp, float orbitRadiusM, uint32_t send
         return ready;
     }
     return engageGuided(wp, 1, orbitRadiusM, senderSysid);
+}
+
+static uint8_t holdHere(uint32_t senderSysid)
+{
+    const waypoint_t here = guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD);
+    const uint8_t result = flyGuided(&here, 0.0f, senderSysid);
+    if (result == MAV_RESULT_ACCEPTED) {
+        guidedHold = true;
+    }
+    return result;
 }
 #endif
 
@@ -851,13 +871,16 @@ static void stopPendingStartForModeChange(void)
 
 // Map a Betaflight custom_mode (bfMavMode_e) onto the box-mode override. ACRO
 // clears the override (manual flight); every other selectable mode forces exactly
-// one box active. GUIDED holds and LAND lands where the craft is.
+// one box active. GUIDED and HOLD hold and LAND lands where the craft is.
 static uint8_t applyMavCustomMode(uint32_t customMode, uint32_t senderSysid)
 {
 #if ENABLE_FLIGHT_PLAN
     if (customMode == BF_MAV_MODE_GUIDED) {
         const waypoint_t here = guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD);
         return flyGuided(&here, 0.0f, senderSysid);
+    }
+    if (customMode == BF_MAV_MODE_HOLD) {
+        return holdHere(senderSysid);
     }
 #ifndef USE_WING
     if (customMode == BF_MAV_MODE_LAND) {
@@ -1316,8 +1339,7 @@ static uint8_t handlePauseContinue(float continueF, uint32_t senderSysid)
     if (resume) {
         return flightPlanNavResumeMission() ? MAV_RESULT_ACCEPTED : MAV_RESULT_DENIED;
     }
-    const waypoint_t here = guidedWaypoint(NULL, WAYPOINT_TYPE_HOLD);
-    return flyGuided(&here, 0.0f, senderSysid);
+    return holdHere(senderSysid);
 }
 
 static uint8_t handleMissionStart(float firstItemF, uint32_t senderSysid)
@@ -1749,6 +1771,9 @@ void freeMAVLinkTelemetryPort(void)
 void initMAVLinkTelemetry(void)
 {
     gcsSysid = 0;
+#if ENABLE_FLIGHT_PLAN
+    guidedHold = false;
+#endif
 #if MAVLINK_GROUND_START
     cancelPendingStart();
 #endif
@@ -2153,7 +2178,7 @@ static void mavlinkSendHeartbeat(void)
     }
     if (mavCustomMode == BF_MAV_MODE_AUTOPILOT || mavCustomMode == BF_MAV_MODE_RTL) {
         mavModes |= MAV_MODE_FLAG_GUIDED_ENABLED | MAV_MODE_FLAG_AUTO_ENABLED;
-    } else if (mavCustomMode == BF_MAV_MODE_GUIDED || mavCustomMode == BF_MAV_MODE_TAKEOFF || mavCustomMode == BF_MAV_MODE_LAND) {
+    } else if (mavCustomMode == BF_MAV_MODE_GUIDED || mavCustomMode == BF_MAV_MODE_TAKEOFF || mavCustomMode == BF_MAV_MODE_LAND || mavCustomMode == BF_MAV_MODE_HOLD) {
         mavModes |= MAV_MODE_FLAG_GUIDED_ENABLED;
     }
 
