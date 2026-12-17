@@ -33,6 +33,9 @@
 #include "flight/psas_trimming.h"
 #include "flight/pid.h"
 
+// Timeout for a quick ADJUSTMENT exit/re-entry to cycle to the next enabled axis
+#define TRIMMING_AXIS_CYCLE_TIMEOUT_US 1500000U  // 1.5 s
+
 STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
 
 static void estimateActiveTrimAxis(void);
@@ -89,15 +92,47 @@ static void estimateActiveTrimAxis(void)
         }
 }
 
-void setPsasTrimmingState(uint8_t state)
+static void advanceToNextEnabledAxis(uint8_t currentAxis)
 {
-    if (psasTrimmingData.enabledMask != 0) {
-        psasTrimmingData.state = state;
-        // Active channel estimation after TRIMMING_ADJUSTMENT switch
-        if (psasTrimmingData.state == TRIMMING_ADJUSTMENT) {
-            estimateActiveTrimAxis();
+    for (uint8_t offset = 1; offset < XYZ_AXIS_COUNT; offset++) {
+        const uint8_t candidate = (currentAxis + offset) % XYZ_AXIS_COUNT;
+        if (isPsasTrimmingChannelEnabled(candidate)) {
+            psasTrimmingData.activeAxis = candidate;
+            return;
         }
     }
+    // No other enabled axis: leave activeAxis unchanged
+}
+
+void setPsasTrimmingState(uint8_t state)
+{
+    if (psasTrimmingData.enabledMask == 0) {
+        return;
+     }
+
+    const uint8_t prevState = psasTrimmingData.state;
+
+    if (prevState == TRIMMING_ADJUSTMENT && state != TRIMMING_ADJUSTMENT) {
+        psasTrimmingData.lastAdjustExitTimeUs = micros();
+        psasTrimmingData.hasLastAdjustExit = true;
+    }
+
+    psasTrimmingData.state = state;
+
+    if (state != TRIMMING_ADJUSTMENT) {
+        return;
+    }
+
+    // Entering ADJUSTMENT from OFF or FIX.
+    //  Quick re-entry after the previous exit cycles to the next enabled axis;
+    // a slower one picks by stick deflection as before.
+    if (psasTrimmingData.hasLastAdjustExit
+        && (uint32_t)(micros() - psasTrimmingData.lastAdjustExitTimeUs) < TRIMMING_AXIS_CYCLE_TIMEOUT_US) {
+        advanceToNextEnabledAxis(psasTrimmingData.activeAxis);
+    } else {
+        estimateActiveTrimAxis();
+    }
+    psasTrimmingData.hasLastAdjustExit = false;
 }
 
 static inline float deadBand(float value, float zone)

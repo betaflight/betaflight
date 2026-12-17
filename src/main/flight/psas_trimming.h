@@ -41,6 +41,8 @@ typedef struct psas_trimming_data_s {
     float stickFiltered[XYZ_AXIS_COUNT];
     float neutralPos[XYZ_AXIS_COUNT];
     float output[XYZ_AXIS_COUNT];
+    uint32_t lastAdjustExitTimeUs; // micros() when ADJUSTMENT was last left
+    bool hasLastAdjustExit;        // true if lastAdjustExitTimeUs is valid
 } psas_trimming_data_t;
 
 void psasTrimmingInit(const psasProfile_t *psasProfile);
