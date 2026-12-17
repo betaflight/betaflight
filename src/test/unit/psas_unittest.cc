@@ -101,6 +101,14 @@ extern "C" {
 #endif // USE_GPS
     bool pitotIsCalibrated(void) { return pitotCalibrated; }
     uint8_t getCurrentPsasProfileIndex(void) { return currentPsasProfileIndex; }
+
+    #include "common/time.h"
+
+    static timeUs_t mockMicros = 0;
+    timeUs_t micros(void)
+    {
+        return mockMicros;
+    }
 }
 
 class PsasTest : public ::testing::Test {
@@ -830,6 +838,7 @@ static void setupTrimming(unsigned mask, float cli_deadband, float cli_rate,
     pidRuntime.dT = 0.001f;   // 1 kHz
 
     memset(&psasTrimmingData, 0, sizeof(psasTrimmingData));
+    mockMicros = 0;
 
     // k=1 → pt1FilterApply returned input
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
@@ -1276,4 +1285,157 @@ TEST(PsasTrimming, InitZeroesOutputForDisabledAxisInFix)
     psasTrimmingInit(&profile);
 
     EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 0.0f);
+}
+
+// A quick ADJUSTMENT off/on toggle cycles to the next enabled axis instead of
+// re-picking by stick deflection.
+TEST(PsasTrimming, AdjustmentFastToggleCyclesToNextEnabledAxis)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_PITCH] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+
+    setPsasTrimmingState(TRIMMING_OFF);
+    testRcDeflection[FD_PITCH] = 0.0f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingState(), TRIMMING_ADJUSTMENT);
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_YAW);
+}
+
+// A quick toggle ignores a deflected stick: intent is expressed by the toggle.
+TEST(PsasTrimming, AdjustmentFastToggleCyclesIgnoringStick)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_PITCH] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+
+    setPsasTrimmingState(TRIMMING_OFF);
+    // Stick still hard on PITCH; the quick toggle must still advance to YAW.
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_YAW);
+}
+
+// After the cycle timeout has elapsed, the entry falls back to pick-by-stick.
+TEST(PsasTrimming, AdjustmentSlowTogglePicksByStick)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_PITCH] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+
+    setPsasTrimmingState(TRIMMING_OFF);
+    mockMicros += 2000000;  // 2 s > 1.5 s timeout
+
+    testRcDeflection[FD_PITCH] = 0.0f;
+    testRcDeflection[FD_ROLL]  = 0.5f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_ROLL);
+}
+
+// The first ever entry into ADJUSTMENT has no recorded exit and picks by stick.
+TEST(PsasTrimming, AdjustmentFirstEntryPicksByStick)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_YAW] = 0.3f;
+
+    ASSERT_FALSE(psasTrimmingData.hasLastAdjustExit);
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_YAW);
+    EXPECT_FALSE(psasTrimmingData.hasLastAdjustExit);
+}
+
+// Fast-toggle cycling skips axes disabled in the enabled mask.
+TEST(PsasTrimming, AdjustmentCycleSkipsDisabledAxes)
+{
+    setupTrimming((1 << FD_ROLL) | (1 << FD_YAW), 1, 100, 50, 100);
+    testRcDeflection[FD_ROLL] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_ROLL);
+
+    setPsasTrimmingState(TRIMMING_OFF);
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    // PITCH is disabled, so ROLL -> YAW.
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_YAW);
+}
+
+// With only one axis enabled, cycling leaves the active axis unchanged.
+TEST(PsasTrimming, AdjustmentCycleSingleEnabledAxisIsNoop)
+{
+    setupTrimming(1 << FD_PITCH, 1, 100, 50, 100);
+    testRcDeflection[FD_PITCH] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+
+    setPsasTrimmingState(TRIMMING_OFF);
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+}
+
+// Cycling wraps around: YAW -> ROLL.
+TEST(PsasTrimming, AdjustmentCycleWrapsAround)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_YAW] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_YAW);
+
+    setPsasTrimmingState(TRIMMING_OFF);
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_ROLL);
+}
+
+// Cycle starts from the axis last selected, whether by stick or by a previous
+// cycle, not from a fixed default.
+TEST(PsasTrimming, AdjustmentCycleStartsFromLastPickedAxis)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_PITCH] = 0.5f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+
+    // Slow re-entry picks ROLL by stick.
+    setPsasTrimmingState(TRIMMING_OFF);
+    mockMicros += 2000000;
+    testRcDeflection[FD_PITCH] = 0.0f;
+    testRcDeflection[FD_ROLL]  = 0.5f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_ROLL);
+
+    // Fast re-entry must advance from ROLL (the last picked axis), not from the
+    // first-enabled axis, so the result is PITCH, not ROLL again.
+    setPsasTrimmingState(TRIMMING_OFF);
+    testRcDeflection[FD_ROLL] = 0.0f;
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+}
+
+// ADJUSTMENT -> FIX -> ADJUSTMENT also counts as leaving ADJUSTMENT, so a quick
+// detour through FIX cycles the axis as well.
+TEST(PsasTrimming, AdjustmentFastToggleThroughFixCycles)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    testRcDeflection[FD_ROLL] = 0.5f;
+
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(getPsasTrimmingActiveChannel(), FD_ROLL);
+
+    setPsasTrimmingState(TRIMMING_FIX);
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+
+    EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
 }
