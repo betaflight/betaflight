@@ -36,6 +36,10 @@
 // Matches LOGICAL_MINIMUM/LOGICAL_MAXIMUM in the HID report descriptor
 #define USB_CDC_HID_RANGE_MAX 32767
 
+// A button is pressed when its channel is clearly above centre. The deadband keeps a
+// centred or jittering switch (e.g. the middle of a 3-position switch) from toggling it.
+#define USB_CDC_HID_BUTTON_THRESHOLD_US 4.0f
+
 // In the windows joystick driver, the axes are defined as shown in the second column.
 
 const uint8_t hidChannelMapping[] = {
@@ -84,7 +88,7 @@ void sendRcDataToHid(void)
     uint8_t buttons = 0;
     for (unsigned i = 0; i < USB_CDC_HID_NUM_BUTTONS; i++) {
         const uint8_t channel = hidChannelMapping[i + USB_CDC_HID_NUM_AXES];
-        if (rcGetChannel(channel) > 0.0f) {
+        if (rcGetChannel(channel) > rcUsSpanToNorm(USB_CDC_HID_BUTTON_THRESHOLD_US)) {
             buttons |= (1 << i);
         }
     }

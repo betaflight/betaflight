@@ -168,14 +168,17 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
     }
 
     /* Configure PMA (Packet Memory Area) for endpoints */
-    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, 0x00, HAL_PCD_SNG_BUF, 0x14);
-    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, 0x80, HAL_PCD_SNG_BUF, 0x54);
-    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, CDC_IN_EP, HAL_PCD_SNG_BUF, 0x94);
-    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, CDC_OUT_EP, HAL_PCD_SNG_BUF, 0xD4);
-    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, CDC_CMD_EP, HAL_PCD_SNG_BUF, 0x114);
+    // PMA layout: the buffer descriptor table (BTABLE) sits at offset 0 and takes 8 bytes
+    // per endpoint. EP0..EP3 are used (EP3 = HID IN of the CDC+HID composite), so packet
+    // buffers must start at 0x20 or SETUP packets overwrite EP3's descriptor.
+    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, 0x00, HAL_PCD_SNG_BUF, 0x20);
+    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, 0x80, HAL_PCD_SNG_BUF, 0x60);
+    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, CDC_IN_EP, HAL_PCD_SNG_BUF, 0xA0);
+    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, CDC_OUT_EP, HAL_PCD_SNG_BUF, 0xE0);
+    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, CDC_CMD_EP, HAL_PCD_SNG_BUF, 0x120);
 #ifdef USE_USB_CDC_HID
     // HID IN endpoint of the CDC+HID composite device; 17-byte reports.
-    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, HID_EPIN_ADDR, HAL_PCD_SNG_BUF, 0x154);
+    HAL_PCD_PMAConfig(&hpcd_USB_DRD_FS, HID_EPIN_ADDR, HAL_PCD_SNG_BUF, 0x160);
 #endif
 
     return USBD_OK;

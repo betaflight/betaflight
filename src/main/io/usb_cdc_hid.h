@@ -20,6 +20,9 @@
 
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #define USB_CDC_HID_NUM_AXES 8
 #define USB_CDC_HID_NUM_BUTTONS 8
 

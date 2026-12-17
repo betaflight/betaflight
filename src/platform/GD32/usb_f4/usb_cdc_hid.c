@@ -38,6 +38,12 @@ OF SUCH DAMAGE.
 #include "standard_hid_core.h"
 #include <string.h>
 #include "usbd_cdc_vcp.h"
+
+#include "common/utils.h"
+#include "io/usb_cdc_hid.h"
+
+// A report larger than the endpoint would be truncated by sendReport()
+STATIC_ASSERT(HID_IN_PACKET >= USB_CDC_HID_REPORT_SIZE, hid_report_fits_endpoint);
 #define USBD_VID                          0x28E9U
 #define USBD_PID                          0x028BU
 
