@@ -18,7 +18,9 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "platform.h"
 
@@ -31,11 +33,8 @@
 #include "sensors/battery.h"
 #include "usb_cdc_hid.h"
 
-#define USB_CDC_HID_NUM_AXES 8
-#define USB_CDC_HID_NUM_BUTTONS 8
-
-#define USB_CDC_HID_RANGE_MIN -127
-#define USB_CDC_HID_RANGE_MAX 127
+// Matches LOGICAL_MINIMUM/LOGICAL_MAXIMUM in the HID report descriptor
+#define USB_CDC_HID_RANGE_MAX 32767
 
 // In the windows joystick driver, the axes are defined as shown in the second column.
 
@@ -58,35 +57,40 @@ const uint8_t hidChannelMapping[] = {
     AUX12     // Button 8
 };
 
-static int8_t hidAxisValue(uint8_t channel)
+static int16_t hidAxisValue(uint8_t channel)
 {
-    return (int)scaleRangef(constrainf(rcGetChannel(channel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX, 0, USB_CDC_HID_RANGE_MAX - USB_CDC_HID_RANGE_MIN) + USB_CDC_HID_RANGE_MIN;
+    const float value = constrainf(rcGetChannel(channel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX);
+    return (int16_t)lrintf(value * USB_CDC_HID_RANGE_MAX);
 }
 
 void sendRcDataToHid(void)
 {
-    int8_t report[9];
-     // Axes
+    uint8_t report[USB_CDC_HID_REPORT_SIZE];
+
+    // Axes, signed 16-bit little-endian
     for (unsigned i = 0; i < USB_CDC_HID_NUM_AXES; i++) {
         const uint8_t channel = hidChannelMapping[i];
-        report[i] = hidAxisValue(channel);
+        int16_t value = hidAxisValue(channel);
         if (channel == PITCH) {
             // PITCH is inverted in Windows
-            report[i] = -report[i];
+            value = -value;
         }
+        report[i * 2] = (uint16_t)value & 0xff;
+        report[i * 2 + 1] = (uint16_t)value >> 8;
     }
 
     // Buttons
     // Each bit in one byte represents one button so we have 8 buttons in one-byte-data
-    report[8] = 0;
+    uint8_t buttons = 0;
     for (unsigned i = 0; i < USB_CDC_HID_NUM_BUTTONS; i++) {
         const uint8_t channel = hidChannelMapping[i + USB_CDC_HID_NUM_AXES];
-        if (hidAxisValue(channel) > 0) {
-            report[8] |= (1 << i);
+        if (rcGetChannel(channel) > 0.0f) {
+            buttons |= (1 << i);
         }
     }
+    report[USB_CDC_HID_NUM_AXES * 2] = buttons;
 
-    sendReport((uint8_t*)report, sizeof(report));
+    sendReport(report, sizeof(report));
 }
 
 bool cdcDeviceIsMayBeActive(void)
