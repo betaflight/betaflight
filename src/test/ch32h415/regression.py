@@ -187,6 +187,10 @@ int main(void) {
     puts("busy and write-busy polling terminate");
 }
 ''')
+flash_program_page=fn('lib/modules/CH32H41x/Peripheral/src/ch32h417_flash.c','FLASH_Status FLASH_ProgramPage_Fast(')
+flash_store='*(volatile uint32_t *)(uintptr_t)Page_Address'
+assert flash_program_page.count(flash_store)==1, 'FLASH_ProgramPage_Fast store changed; update the simulated flash mapping'
+sim_flash_program_page=flash_program_page.replace(flash_store,'*simFlashWord(Page_Address)')
 run('flash_fast_timeout', '''
 #define SR_BSY 1u
 #define SR_WR_BSY 2u
@@ -222,24 +226,29 @@ static uint32_t FLASH_FastWait(uint32_t mask) {
     registers.STATR &= ~mask;
     return 1;
 }
-static uint32_t flash[64] __attribute__((aligned(256)));
-''' + fn('lib/modules/CH32H41x/Peripheral/src/ch32h417_flash.c','FLASH_Status FLASH_ProgramPage_Fast(') + '''
+/* Simulated flash page at a fixed 32-bit address, so the test does not depend on where the host places static data. */
+#define SIM_FLASH_BASE 0x08000000u
+static uint32_t flash[64];
+static volatile uint32_t *simFlashWord(uint32_t address) {
+    if (address < SIM_FLASH_BASE || (address - SIM_FLASH_BASE) / 4 >= 64 || (address & 3)) abort();
+    return &flash[(address - SIM_FLASH_BASE) / 4];
+}
+''' + sim_flash_program_page + '''
 int main(void) {
     uint32_t input[64]; for (unsigned i=0; i<64; i++) input[i]=i+1;
-    if ((uintptr_t)flash > UINT32_MAX) return 1;
     failAt=1; registers.STATR=0; registers.CTLR=0; waits=syncs=0;
-    if (FLASH_ProgramPage_Fast((uint32_t)(uintptr_t)flash,input) != FLASH_TIMEOUT || registers.CTLR) return 2;
+    if (FLASH_ProgramPage_Fast(SIM_FLASH_BASE,input) != FLASH_TIMEOUT || registers.CTLR) return 2;
     failAt=2; registers.STATR=0; registers.CTLR=0; waits=syncs=0; memset(flash,0,sizeof(flash));
-    if (FLASH_ProgramPage_Fast((uint32_t)(uintptr_t)flash,input) != FLASH_TIMEOUT || flash[0]!=1 || flash[1] || !(registers.CTLR & CR_PAGE_PG) || (registers.CTLR & CR_PG_STRT)) return 3;
+    if (FLASH_ProgramPage_Fast(SIM_FLASH_BASE,input) != FLASH_TIMEOUT || flash[0]!=1 || flash[1] || !(registers.CTLR & CR_PAGE_PG) || (registers.CTLR & CR_PG_STRT)) return 3;
     failAt=66; registers.STATR=0; registers.CTLR=0; waits=syncs=0; memset(flash,0,sizeof(flash));
-    if (FLASH_ProgramPage_Fast((uint32_t)(uintptr_t)flash,input) != FLASH_TIMEOUT || !(registers.CTLR & CR_PAGE_PG)) return 4;
+    if (FLASH_ProgramPage_Fast(SIM_FLASH_BASE,input) != FLASH_TIMEOUT || !(registers.CTLR & CR_PAGE_PG)) return 4;
     failAt=0; registers.STATR=SR_WRPRTERR | SR_EOP; registers.CTLR=CR_PER_Set | CR_PG_Set; waits=syncs=0;
-    if (FLASH_ProgramPage_Fast((uint32_t)(uintptr_t)flash,input) != FLASH_COMPLETE || memcmp(flash,input,sizeof(flash)) || (registers.CTLR & CR_MODE_Mask) || syncs<66) return 5;
+    if (FLASH_ProgramPage_Fast(SIM_FLASH_BASE,input) != FLASH_COMPLETE || memcmp(flash,input,sizeof(flash)) || (registers.CTLR & CR_MODE_Mask) || syncs<66) return 5;
     raiseWrpOnCommit=true; registers.STATR=0; registers.CTLR=0; waits=syncs=0;
-    if (FLASH_ProgramPage_Fast((uint32_t)(uintptr_t)flash,input) != FLASH_ERROR_WRP || (registers.CTLR & CR_MODE_Mask)) return 6;
+    if (FLASH_ProgramPage_Fast(SIM_FLASH_BASE,input) != FLASH_ERROR_WRP || (registers.CTLR & CR_MODE_Mask)) return 6;
     puts("entry/latch/commit timeouts, stale flag clear, WRPRTERR detection and host IRQ guard");
 }
-''',extra_flags=('-fno-pie','-no-pie'))
+''')
 run('flash_erase_status_recovery', '''
 typedef volatile uint32_t vu32;
 #define FLASH_FLAG_BSY 1u

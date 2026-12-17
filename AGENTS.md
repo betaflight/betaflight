@@ -61,7 +61,7 @@ Betaflight has a framework for most tasks. Use it. Do not write a second solutio
   - Define a capability flag in `src/platform/<VENDOR>/target/<MCU>/target.h`. New flags obey the *Feature flags* rules below.
   - Test that flag in `src/main`. For example, `USE_PID_DENOM_CHECK` is defined in the APM32F405 `target.h` and tested in `src/main/config/config.c`.
   - Put the MCU-specific implementation in `src/platform/<VENDOR>/`, behind a common function that `src/main` calls.
-  - For the simulator, use `ENABLE_SIMULATOR`, not `SIMULATOR_BUILD`.
+  - The simulator and the unit tests are platforms too. Do not test `UNIT_TEST`, `ENABLE_SIMULATOR`, `SIMULATOR_BUILD` or `SITL` in `src/main`. Use a capability flag that the SITL `target.h`, `src/test/unit/platform.h` or a test's `_DEFINES` in `src/test/Makefile` sets, or `HOSTED_BUILD` for code that cannot build under a host OS. `make checks` finds these.
   - `make checks` finds only full target names (for example `STM32F405`). It does not find family names such as `STM32F7`. Check your change yourself.
 - **Real time.** Do not use dynamic memory allocation. Do not block or wait in interrupt handlers or scheduler tasks.
 - **Hot path.** Do not add work to the gyro or PID task without a measurement of the cycle cost. Use the `tasks` CLI command or a debug mode. Tell the result in the pull request.
@@ -116,11 +116,11 @@ Do these checks before you open a pull request. All checks must pass with no new
 
 | Check | Command |
 |-------|---------|
-| Unit tests | `make test`. CI runs `make EXTRA_FLAGS=-Werror test-all`, which also runs the tests for each target. |
+| Checks and unit tests | `make test`. CI runs the same command. It runs the static checks (`make checks`), the PG ID check, all unit tests and the CH32 regression tests. The CH32 tests need `gcc` and `python3` on the host. |
 | Build an MCU target | `make TARGET=<MCU>`, for example `make TARGET=STM32F405` |
 | Build a board | `make CONFIG=<board>`, for example `make CONFIG=MATEKF411`. The board comes from the `src/config` submodule. Run `make configs` first if the submodule is empty. |
 | Representative CI subset | `make preview`. It builds the targets in `PREVIEW_TARGETS` in the `Makefile` and runs `make test`. `make targets` shows the list. If you change a platform that is not in the list, build it with `make TARGET=<MCU>`. |
-| Static checks | `make checks`. CI runs `make EXTRA_FLAGS=-Werror checks`. |
+| Static checks only | `make checks` |
 | Simulator | `make TARGET=SITL` |
 
 - **Build what you change.** Build at least one target for each MCU family that the change affects.

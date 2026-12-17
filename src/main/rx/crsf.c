@@ -342,8 +342,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameCRC(void)
     return crc;
 }
 
-#if defined(USE_CRSF_V3) || defined(UNIT_TEST)
-STATIC_UNIT_TESTED uint8_t crsfFrameCmdCRC(void)
+MAYBE_UNUSED STATIC_UNIT_TESTED uint8_t crsfFrameCmdCRC(void)
 {
     // CRC includes type and payload
     uint8_t crc = crc8_poly_0xba(0, crsfFrame.frame.type);
@@ -352,7 +351,6 @@ STATIC_UNIT_TESTED uint8_t crsfFrameCmdCRC(void)
     }
     return crc;
 }
-#endif
 
 static bool crsfFrameLengthIsValid(void)
 {

@@ -35,7 +35,7 @@
 #include "target/common_post.h"
 #include "target/common_defaults_post.h"
 
-#if !defined(UNIT_TEST) && !ENABLE_SIMULATOR && !(USBD_DEBUG_LEVEL > 0)
+#if !defined(HOSTED_BUILD) && !(USBD_DEBUG_LEVEL > 0)
 #ifdef ENABLE_STDIO_PREINCLUDE
 // Pre-include stdio.h so its declarations of sprintf/snprintf land before
 // the poison pragma. Toolchains like xtensa-esp-elf pull stdio.h in

@@ -59,7 +59,6 @@ static extiCallbackRec_t hcsr04_extiCallbackRec;
 static IO_t echoIO;
 static IO_t triggerIO;
 
-#if !defined(UNIT_TEST)
 static void hcsr04_extiHandler(extiCallbackRec_t* cb)
 {
     UNUSED(cb);
@@ -78,7 +77,6 @@ static void hcsr04_extiHandler(extiCallbackRec_t* cb)
         }
     }
 }
-#endif
 
 static void hcsr04_init(rangefinderDev_t *dev)
 {
@@ -94,11 +92,9 @@ static void hcsr04_init(rangefinderDev_t *dev)
  */
 static  void hcsr04_start_reading(void)
 {
-#if !defined(UNIT_TEST)
     IOHi(triggerIO);
     delayMicroseconds(11);
     IOLo(triggerIO);
-#endif
 }
 
 static void hcsr04_update(rangefinderDev_t *dev)
