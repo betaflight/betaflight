@@ -25,6 +25,7 @@
 
 void gyroSetTargetLooptime(uint8_t pidDenom);
 void gyroPreInit(void);
+void gyroReserveClkInTimers(void);
 bool gyroInit(void);
 void gyroInitFilters(void);
 void gyroInitSensor(gyroSensor_t *gyroSensor, const gyroDeviceConfig_t *config);
