@@ -21,6 +21,8 @@
  *
  */
 
+#include <string.h>
+
 #include "platform.h"
 
 #ifdef USE_USB_CDC_HID
@@ -354,7 +356,19 @@ uint8_t  *USBD_HID_CDC_GetDeviceQualifierDescriptor (uint16_t *length)
 
 void sendReport(uint8_t *report, uint8_t len)
 {
-    USBD_HID_SendReport(&USBD_Device, report, len);
+    // The USB stack keeps a pointer to the report and sends it when the host polls.
+    // The OTG cores copy it to the TX FIFO later, in an interrupt. Thus keep our own
+    // copy, and change it only while no transfer is pending.
+    static uint8_t hidReport[USB_CDC_HID_REPORT_SIZE];
+    const USBD_HID_HandleTypeDef *hhid = (USBD_HID_HandleTypeDef *)USBD_Device.pHID_ClassData;
+
+    if (USBD_Device.dev_state != USBD_STATE_CONFIGURED || hhid == NULL || hhid->state != HID_IDLE) {
+        return;
+    }
+
+    len = MIN(len, sizeof(hidReport));
+    memcpy(hidReport, report, len);
+    USBD_HID_SendReport(&USBD_Device, hidReport, len);
 }
 
 #endif

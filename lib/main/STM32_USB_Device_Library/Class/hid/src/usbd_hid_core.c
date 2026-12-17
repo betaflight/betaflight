@@ -53,6 +53,14 @@
 
 #include "common/utils.h"
 
+#include <string.h>
+
+/* The core sends the report from the TX FIFO empty interrupt, after
+   USBD_HID_SendReport() has returned. Keep a copy, and do not start a new
+   transfer while one is pending. */
+static uint8_t hidReportBuf[HID_IN_PACKET];
+static volatile uint8_t hidTxBusy;
+
 
 /** @addtogroup STM32_USB_OTG_DEVICE_LIBRARY
   * @{
@@ -288,6 +296,7 @@ uint8_t  USBD_HID_Init (void  *pdev,
 {
 
   UNUSED(cfgidx);
+  hidTxBusy = 0;
   /* Open EP IN */
   DCD_EP_Open(pdev,
               HID_IN_EP,
@@ -425,7 +434,17 @@ uint8_t USBD_HID_SendReport     (USB_OTG_CORE_HANDLE  *pdev,
 {
   if (pdev->dev.device_status == USB_OTG_CONFIGURED )
   {
-    DCD_EP_Tx (pdev, HID_IN_EP, report, len);
+    if (hidTxBusy)
+    {
+      return USBD_BUSY;
+    }
+    if (len > sizeof(hidReportBuf))
+    {
+      len = sizeof(hidReportBuf);
+    }
+    memcpy(hidReportBuf, report, len);
+    hidTxBusy = 1;
+    DCD_EP_Tx (pdev, HID_IN_EP, hidReportBuf, len);
   }
   return USBD_OK;
 }
@@ -459,6 +478,7 @@ uint8_t  USBD_HID_DataIn (void  *pdev,
   be caused by  a new transfer before the end of the previous transfer */
   UNUSED(epnum);
   DCD_EP_Flush(pdev, HID_IN_EP);
+  hidTxBusy = 0;
   return USBD_OK;
 }
 
