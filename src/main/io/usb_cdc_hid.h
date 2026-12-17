@@ -26,7 +26,7 @@
 #define USB_CDC_HID_NUM_AXES 8
 #define USB_CDC_HID_NUM_BUTTONS 8
 
-// Each axis is a signed 16-bit little-endian value, followed by one byte of button bits.
+// Each axis is a 16-bit little-endian value in microseconds (1000..2000), followed by one byte of button bits.
 // Must match the HID report descriptor (REPORT_SIZE 16, REPORT_COUNT 8, then 8 x 1-bit buttons).
 #define USB_CDC_HID_REPORT_SIZE (USB_CDC_HID_NUM_AXES * 2 + 1)
 

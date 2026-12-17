@@ -33,8 +33,8 @@
 #include "sensors/battery.h"
 #include "usb_cdc_hid.h"
 
-// Matches LOGICAL_MINIMUM/LOGICAL_MAXIMUM in the HID report descriptor
-#define USB_CDC_HID_RANGE_MAX 32767
+// Axes are reported in microseconds, the same 1000..2000 range Betaflight uses for RC channels.
+// Matches LOGICAL_MINIMUM/LOGICAL_MAXIMUM in the HID report descriptor.
 
 // A button is pressed when its channel is clearly above centre. The deadband keeps a
 // centred or jittering switch (e.g. the middle of a 3-position switch) from toggling it.
@@ -61,26 +61,25 @@ const uint8_t hidChannelMapping[] = {
     AUX12     // Button 8
 };
 
-static int16_t hidAxisValue(uint8_t channel)
+static uint16_t hidAxisValue(uint8_t channel)
 {
-    const float value = constrainf(rcGetChannel(channel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX);
-    return (int16_t)lrintf(value * USB_CDC_HID_RANGE_MAX);
+    float value = constrainf(rcGetChannel(channel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX);
+    if (channel == PITCH) {
+        // PITCH is inverted in Windows
+        value = -value;
+    }
+    return (uint16_t)lrintf(rcNormToUs(value));
 }
 
 void sendRcDataToHid(void)
 {
     uint8_t report[USB_CDC_HID_REPORT_SIZE];
 
-    // Axes, signed 16-bit little-endian
+    // Axes, 16-bit little-endian, 1000..2000 us
     for (unsigned i = 0; i < USB_CDC_HID_NUM_AXES; i++) {
-        const uint8_t channel = hidChannelMapping[i];
-        int16_t value = hidAxisValue(channel);
-        if (channel == PITCH) {
-            // PITCH is inverted in Windows
-            value = -value;
-        }
-        report[i * 2] = (uint16_t)value & 0xff;
-        report[i * 2 + 1] = (uint16_t)value >> 8;
+        const uint16_t value = hidAxisValue(hidChannelMapping[i]);
+        report[i * 2] = value & 0xff;
+        report[i * 2 + 1] = value >> 8;
     }
 
     // Buttons
