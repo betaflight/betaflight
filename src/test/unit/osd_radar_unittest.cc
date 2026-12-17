@@ -158,6 +158,20 @@ protected:
 
         return (buff[0] == SYM_HYPHEN) ? '-' : buff[1];
     }
+
+    // Returns the altitude part of the readout: [up/down arrow][height difference][unit]
+    std::string peerReadoutAltitude(void)
+    {
+        char buff[OSD_ELEMENT_BUFFER_LENGTH] = { 0 };
+        osdElementParms_t element;
+
+        memset(&element, 0, sizeof(element));
+        element.buff = buff;
+        osdElementRadarPeer(&element);
+        const std::string text(buff);
+        const size_t arrow = text.find_first_of(std::string(1, (char)SYM_ARROW_SMALL_UP) + (char)SYM_ARROW_SMALL_DOWN, 2);
+        return (arrow == std::string::npos) ? "" : text.substr(arrow);
+    }
 };
 
 static bool textsOverlap(const HudText &a, const HudText &b)
@@ -344,6 +358,37 @@ TEST_F(OsdRadarTest, ReadoutMovesToTheNextPeerAfterThePeerTime)
     addPeer(1, 100, 0, 0);
     addPeer(2, 200, 0, 0);
     EXPECT_EQ(first, peerReadoutLetter());
+}
+
+TEST_F(OsdRadarTest, ExtremeOwnAltitudeGivesALimitedDifference)
+{
+    // The peer altitude is limited when it is received, but our own GPS altitude is not.
+    // With a 32 bit subtraction, these differences overflow and the arrow points the wrong way.
+    const std::string limitM = std::to_string(2 * RADAR_MAX_ALTITUDE_CM / 100) + "M";
+    const std::string up(1, (char)SYM_ARROW_SMALL_UP);
+    const std::string down(1, (char)SYM_ARROW_SMALL_DOWN);
+
+    radarConfigMutable()->hudAltTimeS = 3;
+    fakeMillis -= fakeMillis % 6000;    // the first 3 s of the 6 s cycle show the altitude
+
+    addPeer(1, 100, 0, -0.02f);
+    gpsSol.llh.altCm = INT32_MAX;
+    EXPECT_EQ(down + limitM, peerReadoutAltitude());
+    std::vector<HudText> texts = drawHud();
+    ASSERT_EQ(2u, texts.size());
+    EXPECT_EQ(down + limitM, texts[1].text);
+
+    addPeer(1, 100, 0, 0.01f);
+    gpsSol.llh.altCm = INT32_MIN;
+    EXPECT_EQ(up + limitM, peerReadoutAltitude());
+    texts = drawHud();
+    ASSERT_EQ(2u, texts.size());
+    EXPECT_EQ(up + limitM, texts[1].text);
+
+    // A normal difference is not changed
+    addPeer(1, 100, 0, 50);
+    gpsSol.llh.altCm = 0;
+    EXPECT_EQ(up + "50M", peerReadoutAltitude());
 }
 
 TEST_F(OsdRadarTest, ResetStartsTheHudAgainFromTheFirstString)

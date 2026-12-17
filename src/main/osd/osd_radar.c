@@ -72,6 +72,20 @@ static int osdRadarRelativeBearing(int32_t bearingCentiDeg)
     return lrintf(wrapDeg180f(bearingCentiDeg / 100.0f - attitude.values.yaw / 10.0f));
 }
 
+/*
+ * Height of altCm above our own height, in cm.
+ * radarReceivePos() limits the peer altitude, but our own altitude comes from the GPS
+ * receiver (for example MSP2_SENSOR_GPS) without a range check. Subtract in 64 bits and
+ * limit the result, so that the difference and ABS() of it stay inside int32_t.
+ */
+static int32_t osdRadarAltitudeDiffCm(int32_t altCm)
+{
+    const int64_t diffCm = (int64_t)altCm - gpsSol.llh.altCm;
+    const int64_t limitCm = 2 * (int64_t)RADAR_MAX_ALTITUDE_CM;
+
+    return (int32_t)MAX(MIN(diffCm, limitCm), -limitCm);
+}
+
 /* Writes [up/down arrow][height difference][unit] */
 static void osdFormatRadarAltitude(char *buff, int32_t altitudeDiffCm)
 {
@@ -91,7 +105,7 @@ static void osdFormatRadarPeer(char *buff, uint8_t peerId, const radarPeer_t *pe
     buff[0] = osdGetDirectionSymbolFromHeading(osdRadarRelativeBearing(bearingCentiDeg));
     buff[1] = radarGetPeerLetter(peerId);
     osdFormatDistanceString(&buff[2], distanceCm / 100, SYM_NONE);
-    osdFormatRadarAltitude(&buff[strlen(buff)], peer->llh.altCm - gpsSol.llh.altCm);
+    osdFormatRadarAltitude(&buff[strlen(buff)], osdRadarAltitudeDiffCm(peer->llh.altCm));
 }
 
 void osdElementRadarPeer(osdElementParms_t *element)
@@ -183,7 +197,7 @@ static unsigned osdAddRadarHudPeer(osdRadarHudText_t *texts, unsigned count, uin
 
     if (distanceM >= config->hudRangeMinM && distanceM <= config->hudRangeMaxM) {
         const int relBearingDeg = osdRadarRelativeBearing(bearingCentiDeg);
-        const int32_t altitudeDiffCm = peer->llh.altCm - gpsSol.llh.altCm;
+        const int32_t altitudeDiffCm = osdRadarAltitudeDiffCm(peer->llh.altCm);
         const int pitchDeg = DECIDEGREES_TO_DEGREES(attitude.values.pitch);
         osdRadarHudText_t *marker = &texts[count];
         osdRadarHudText_t *detail = &texts[count + 1];
