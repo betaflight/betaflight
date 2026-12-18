@@ -734,6 +734,14 @@
 #define ENABLE_SIMULATOR_GYROPID_SYNC 0
 #endif
 
+// Custom Dynamic Notch (grouped notches): on wherever the dynamic notch is available,
+// unless the build defines DISABLE_DYN_NOTCH_CUSTOM (e.g. EXTRA_FLAGS=-DDISABLE_DYN_NOTCH_CUSTOM).
+#if defined(USE_DYN_NOTCH_FILTER) && !defined(DISABLE_DYN_NOTCH_CUSTOM)
+#define USE_DYN_NOTCH_CUSTOM
+#else
+#undef USE_DYN_NOTCH_CUSTOM
+#endif
+
 #ifndef USE_CMS
 #undef USE_CMS_FAILSAFE_MENU
 #endif
