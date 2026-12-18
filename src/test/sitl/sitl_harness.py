@@ -671,7 +671,7 @@ def quat_rotate_inv(q, v):
     return (p[1], p[2], p[3])
 
 
-K_RZ_NEG90 = (math.sqrt(0.5), 0.0, 0.0, -math.sqrt(0.5))
+K_RZ_POS90 = (math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5))
 
 
 class SensorErrors:
@@ -717,10 +717,9 @@ class FdmFeed(threading.Thread):
     """50 Hz fdm_packet stream driven by the motion model.
 
     Emits in the Gazebo-bridge conventions the default SITL build expects:
-    quaternion pre-multiplied by Rz(-90deg) (the FC re-applies Rz(+90deg)),
-    gyro in the plugin sensor frame (pitch and yaw negated from the model's
-    nose-down/compass-CW conventions), and GPS lat/lon mirrored around the
-    first packet's origin (the FC un-mirrors).
+    quaternion pre-multiplied by Rz(+90deg) (the FC re-applies Rz(-90deg)),
+    gyro and specific force in the plugin's FRD sensor frame, and GPS lat/lon
+    mirrored around the first packet's origin (the FC un-mirrors).
     """
 
     def __init__(self, motors=None, initial_yaw_deg=0.0, status=None, model=None, pwm_raw=None, sensors=None):
@@ -736,9 +735,10 @@ class FdmFeed(threading.Thread):
         self.running = True
         self.gps_valid = True     # False emits out-of-range lat/lon: the FC's GPS goes dark
         self.altitude_bias_m = 0.0   # added to the altitude the FC reads, baro and GPS alike
-        self.history = []         # (t, east, north, up, ve, vn, vu, heading_deg) at ~10 Hz
+        self.history = []         # (t, east, north, up, ve, vn, vu, heading_deg, pitch_deg) at ~10 Hz, plus each ground-contact change
         self._hist_lock = threading.Lock()
         self._hist_decim = 0
+        self._was_grounded = self.model.on_ground()
         self.t0 = time.monotonic()
 
     def move_east(self, metres):
@@ -801,8 +801,11 @@ class FdmFeed(threading.Thread):
                 self.model.step(dt, m)
 
             self._hist_decim += 1
-            if self._hist_decim >= 5:  # ~10 Hz of the 50 Hz loop
+            grounded = self.model.on_ground()
+            # A contact sample is kept at once: scenarios poll on_ground() and then look for the touchdown here.
+            if self._hist_decim >= 5 or grounded != self._was_grounded:  # ~10 Hz of the 50 Hz loop
                 self._hist_decim = 0
+                self._was_grounded = grounded
                 with self._hist_lock:
                     self.history.append((now - self.t0,
                                          self.model.pos[0], self.model.pos[1], self.model.pos[2],
@@ -842,17 +845,17 @@ class FdmFeed(threading.Thread):
                 except OSError:
                     pass  # fire-and-forget; a visualiser must never affect a scenario
 
-            # The FC's bridge computes q = Rz(+90) * Rx(180) * q_packet * Rx(180),
-            # so emit the true NWU attitude pre-rotated by Rz(-90) and
+            # The FC's bridge computes q = Rz(-90) * Rx(180) * q_packet * Rx(180),
+            # so emit the true NWU attitude pre-rotated by Rz(+90) and
             # pre-conjugated: the FC recovers exactly q_nwu.
             q_nwu = quat_from_euler_bf(self.model.roll, self.model.pitch, self.model.yaw)
-            q = quat_conj_x180(quat_mul(K_RZ_NEG90, q_nwu))
+            q = quat_conj_x180(quat_mul(K_RZ_POS90, q_nwu))
 
             # Specific force in the FC's earth frame (NWU), rotated into the
             # body with the same attitude the FC reconstructs, so the
             # estimator's tilt-compensation inverts this rotation exactly at
-            # any heading. The packet carries the negated body vector - the
-            # SITL acc driver negates all three axes on read.
+            # any heading. The packet carries it in the FRD sensor frame (Y and
+            # Z negated from NWU body); the FC converts back on read.
             f_world_nwu = (
                 self.model.accel[1],                     # north
                 -self.model.accel[0],                    # west
@@ -877,11 +880,11 @@ class FdmFeed(threading.Thread):
             pkt = struct.pack(
                 "<18d",
                 now - self.t0,
-                # Gazebo-plugin gyro frame: roll right +, pitch nose-up +,
-                # yaw CCW +. The model keeps nose-down/CW positive (compass
-                # conventions), so pitch and yaw are negated on emit.
-                gyro[0], -gyro[1], -gyro[2],
-                -f_body[0], -f_body[1], -f_body[2],                              # negated NWU-body specific force
+                # FRD sensor frame: roll right +, pitch nose-up +, yaw CW +.
+                # The model keeps nose-down/CW positive (compass conventions),
+                # so only pitch is negated on emit.
+                gyro[0], -gyro[1], gyro[2],
+                f_body[0], -f_body[1], -f_body[2],                               # FRD specific force
                 q[0], q[1], q[2], q[3],
                 vel_gps[0], vel_gps[1], vel_gps[2],                              # ENU m/s
                 lon_pkt,                                                         # mirrored for the bridge
@@ -1161,6 +1164,8 @@ def base_config(extra):
         # virtual compass is never calibrated, so seed a negligible bias to mark
         # it calibrated, or the heading is never trusted and nav stands down
         "set mag_calibration = 1,1,1",
+        # SITL's default hover throttle suits the Gazebo model (1530); this model hovers at HOVER_THRUST
+        "set ap_hover_throttle = 1275",
         # Unified velocity-primitive controller: cruise tilt is carried by the
         # virtual-distance integral, so drag compensation is a small term kept
         # well below the D (velocity) gain rather than the cruise feedforward.
