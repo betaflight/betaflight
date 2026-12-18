@@ -417,6 +417,7 @@ void onGpsNewData(void);
 void GPS_reset_home_position(void);
 void GPS_calc_longitude_scaling(int32_t lat);
 void GPS_distance_cm_bearing(const gpsLocation_t *from, const gpsLocation_t *to, bool dist3d, uint32_t *dist, int32_t *bearing);
+void GPS_distance_cm_bearing_cosLat(const gpsLocation_t *from, const gpsLocation_t *to, float cosLat, bool dist3d, uint32_t *dist, int32_t *bearing);
 
 void GPS_distance2d(const gpsLocation_t *from, const gpsLocation_t *to, vector2_t *distance);
 
