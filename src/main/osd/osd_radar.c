@@ -225,9 +225,9 @@ static unsigned osdAddRadarHudPeer(osdRadarHudText_t *texts, unsigned count, uin
         detail->col = MAX(MIN(col - 1, geometry->cols - (int)strlen(detail->text)), 0);
         osdSetRadarHudRow(marker, detail, row);
 
-        // clashing markers stack downwards from above the centre, as in INAV
+        // clashing markers stack downwards from above the centre, as in INAV, but not from inside the top margin
         if (osdIsRadarHudSpaceTaken(texts, count, marker, detail)) {
-            row = MAX(geometry->rows / 2 - 3, 0);
+            row = MAX(geometry->rows / 2 - 3, geometry->marginV);
             osdSetRadarHudRow(marker, detail, row);
             for (unsigned i = 0; i < RADAR_MAX_PEERS && osdIsRadarHudSpaceTaken(texts, count, marker, detail); i++) {
                 row += 2;
