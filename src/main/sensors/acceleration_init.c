@@ -44,6 +44,7 @@
 #include "drivers/accgyro/accgyro_spi_bmi160.h"
 #include "drivers/accgyro/accgyro_spi_bmi270.h"
 #include "drivers/accgyro/accgyro_spi_bmi423.h"
+#include "drivers/accgyro/accgyro_spi_bmi088.h"
 
 #include "drivers/accgyro/accgyro_spi_icm20649.h"
 #include "drivers/accgyro/accgyro_spi_icm20689.h"
@@ -138,8 +139,6 @@ extern bool AccInflightCalibrationActive;
 static bool accDetect(accDev_t *dev, accelerationSensor_e accHardwareToUse)
 {
     accelerationSensor_e accHardware = ACC_NONE;
-
-retry:
 
     switch (accHardwareToUse) {
     case ACC_DEFAULT:
@@ -313,6 +312,18 @@ retry:
         FALLTHROUGH;
 #endif
 
+#if ENABLE_ACCGYRO_BMI088
+    case ACC_BMI088:
+        if (bmi088SpiAccDetect(dev)) {
+            accHardware = ACC_BMI088;
+            break;
+        }
+        if (accHardwareToUse == ACC_BMI088) {
+            break;
+        }
+        FALLTHROUGH;
+#endif
+
 #ifdef USE_ACCGYRO_LSM6DSO
     case ACC_LSM6DSO:
         if (lsm6dsoSpiAccDetect(dev)) {
@@ -370,13 +381,6 @@ retry:
         break;
     }
 
-    // Found anything? Check if error or ACC is really missing.
-    if (accHardware == ACC_NONE && accHardwareToUse != ACC_DEFAULT && accHardwareToUse != ACC_NONE) {
-        // Nothing was found and we have a forced sensor that isn't present.
-        accHardwareToUse = ACC_DEFAULT;
-        goto retry;
-    }
-
     if (accHardware == ACC_NONE) {
         return false;
     }
@@ -399,31 +403,44 @@ void accInitFilters(void)
     }
 }
 
+static bool accDetectOnGyro(gyroDev_t *gyroDev, int index, accelerationSensor_e hardware)
+{
+    if (!gyroDev || index < 0) {
+        return false;
+    }
+
+    memset(&acc.dev, 0, sizeof(acc.dev));
+    acc.dev.gyro = gyroDev;
+    acc.dev.mpuDetectionResult = gyroDev->mpuDetectionResult;
+    acc.dev.acc_high_fsr = accelerometerConfig()->acc_high_fsr;
+    acc.dev.accAlign = gyroDeviceConfig(index)->alignment;
+    buildRotationMatrixFromAngles(&acc.dev.rotationMatrix, &gyroDeviceConfig(index)->customAlignment);
+    return accDetect(&acc.dev, hardware);
+}
+
 bool accInit(uint16_t accSampleRateHz)
 {
     memset(&acc, 0, sizeof(acc));
-    // copy over the common gyro mpu settings
-    acc.dev.gyro = gyroActiveDev();
-    acc.dev.mpuDetectionResult = *gyroMpuDetectionResult();
-    acc.dev.acc_high_fsr = accelerometerConfig()->acc_high_fsr;
-
-    // Copy alignment from active gyro, as all production boards use acc-gyro-combi chip.
-    // Exception is STM32F411DISCOVERY, and (may be) handled in future enhancement.
-
-    sensor_align_e alignment = gyroDeviceConfig(firstEnabledGyro())->alignment;
-    const sensorAlignment_t* customAlignment = &gyroDeviceConfig(firstEnabledGyro())->customAlignment;
-
-    acc.dev.accAlign = alignment;
-    buildRotationMatrixFromAngles(&acc.dev.rotationMatrix, customAlignment);
-
-    if (!accDetect(&acc.dev, accelerometerConfig()->acc_hardware)) {
-        return false;
+    const accelerationSensor_e hardware = accelerometerConfig()->acc_hardware;
+    int index = firstEnabledGyro();
+    gyroDev_t *source = gyroActiveDev();
+#if ENABLE_ACCGYRO_BMI088
+    if (hardware == ACC_BMI088) {
+        source = gyroDevByHardware(GYRO_BMI088, &index);
+    }
+#endif
+    if (!accDetectOnGyro(source, index, hardware)) {
+        // A forced sensor failed. Retry on the active gyro, including its alignment.
+        if (hardware == ACC_NONE || hardware == ACC_DEFAULT
+            || !accDetectOnGyro(gyroActiveDev(), firstEnabledGyro(), ACC_DEFAULT)) {
+            return false;
+        }
     }
     acc.dev.acc_1G = 256; // set default
     acc.dev.initFn(&acc.dev); // driver initialisation
     acc.dev.acc_1G_rec = 1.0f / acc.dev.acc_1G;
 
-    acc.sampleRateHz = accSampleRateHz;
+    acc.sampleRateHz = acc.dev.gyro->accSampleRateHz ? acc.dev.gyro->accSampleRateHz : accSampleRateHz;
     accInitFilters();
 
     return true;

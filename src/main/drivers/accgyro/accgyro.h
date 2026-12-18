@@ -73,6 +73,7 @@ typedef enum {
     GYRO_BMI423,
     GYRO_VIRTUAL,
     GYRO_LSM6DSV32X,
+    GYRO_BMI088,
     GYRO_HARDWARE_COUNT
 } gyroHardware_e;
 
@@ -89,6 +90,7 @@ typedef enum {
 typedef enum {
     GYRO_RATE_1_kHz,
     GYRO_RATE_1100_Hz,
+    GYRO_RATE_2_kHz,
     GYRO_RATE_3200_Hz,
     GYRO_RATE_6400_Hz,
     GYRO_RATE_6664_Hz,
@@ -153,6 +155,9 @@ typedef struct gyroDev_s {
     uint8_t gyroDataReg;
     uint8_t tempDataReg;
     uint8_t dmaReadRegStart;
+#if ENABLE_ACCGYRO_BMI088
+    const struct gyroDeviceConfig_s *bmi088Config;
+#endif
 } gyroDev_t;
 
 typedef struct accDev_s {
@@ -168,6 +173,9 @@ typedef struct accDev_s {
     sensor_align_e accAlign;
     bool dataReady;
     gyroDev_t *gyro;
+#if ENABLE_ACCGYRO_BMI088
+    extDevice_t dev;
+#endif
     bool acc_high_fsr;
     char revisionCode;                                      // a revision code for the sensor, if known
     uint8_t filler[2];
