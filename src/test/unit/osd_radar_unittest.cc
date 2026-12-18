@@ -228,7 +228,7 @@ TEST_F(OsdRadarTest, MarkersFiveColumnsApartWithWideDetailLinesDoNotOverlap)
 {
     // Peer A is straight ahead, peer B 18 degrees to the right at the same distance and height.
     // Both markers are on the same row, five columns apart. The altitude detail is six cells
-    // wide ([arrow]1000M), so with a fixed five column check the two detail lines overlapped.
+    // wide ([arrow]1000M), so the overlap check must use the width of each string.
     radarConfigMutable()->hudAltTimeS = 3;
     radarConfigMutable()->hudDistTimeS = 3;
     fakeMillis -= fakeMillis % 6000;    // the first 3 s of the 6 s cycle show the altitude
@@ -265,6 +265,16 @@ TEST_F(OsdRadarTest, CanvasTooNarrowForTheMarginsDrawsNothing)
     // columns, and a marker parked on the left edge (column 5) would start outside the canvas.
     displayPort.cols = 5;
     addPeer(1, 100, 0, 0);
+
+    EXPECT_TRUE(drawHud().empty());
+}
+
+TEST_F(OsdRadarTest, PeerToTheRightOnACanvasTooNarrowForTheMarginsIsNotDrawn)
+{
+    // The same 5 column canvas. A peer to the right is parked on the right edge, which is
+    // column -1 with the default margins, so its marker would start left of the canvas.
+    displayPort.cols = 5;
+    addPeer(1, 0, 1000, 0);
 
     EXPECT_TRUE(drawHud().empty());
 }
@@ -343,9 +353,10 @@ TEST_F(OsdRadarTest, ReadoutMovesToTheNextPeerAfterThePeerTime)
     addPeer(1, 100, 0, 0);
     addPeer(2, 200, 0, 0);
 
-    const char first = peerReadoutLetter();
-    ASSERT_TRUE(first == 'A' || first == 'B');
-    const char second = (first == 'A') ? 'B' : 'A';
+    // SetUp() calls osdResetRadarHud(), so the readout starts at the first peer
+    const char first = 'A';
+    const char second = 'B';
+    EXPECT_EQ(first, peerReadoutLetter());
 
     fakeMillis += radarConfig()->peerDisplayTimeS * 1000 - 1;
     EXPECT_EQ(first, peerReadoutLetter());

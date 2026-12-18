@@ -139,8 +139,8 @@ TEST(GpsDistanceTest, OppositeLongitudeLimitsAreTheSameMeridian)
     EXPECT_EQ(0u, distanceCm);
 }
 
-// The 2D vector uses the same meridian wrap. Before the shared helper, the int32_t difference of
-// 359.8 degrees overflowed and gave a large West-East distance.
+// The 2D vector uses the same meridian wrap. A raw difference of 359.8 degrees must give
+// 0.2 degrees, not a large West-East distance.
 TEST(GpsDistanceTest, Distance2dTakesTheShortWayAcrossTheMeridian)
 {
     const gpsLocation_t west = { .lat = 0, .lon = 1799000000, .altCm = 0 };

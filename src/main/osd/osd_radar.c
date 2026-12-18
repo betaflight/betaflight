@@ -108,22 +108,24 @@ static void osdFormatRadarPeer(char *buff, uint8_t peerId, const radarPeer_t *pe
     osdFormatRadarAltitude(&buff[strlen(buff)], osdRadarAltitudeDiffCm(peer->llh.altCm));
 }
 
+// The peer that the readout shows, and the time it moved to that peer. File scope so that they can be reset.
+static uint8_t osdRadarReadoutPeerId;
+static timeMs_t osdRadarReadoutSwitchMs;
+
 void osdElementRadarPeer(osdElementParms_t *element)
 {
-    static uint8_t peerId;
-    static timeMs_t lastSwitchMs;
     const timeMs_t nowMs = millis();
     const timeDelta_t displayTimeMs = radarConfig()->peerDisplayTimeS * 1000;
 
-    if (!radarFindPeer(peerId, nowMs) || cmpTimeMs(nowMs, lastSwitchMs) >= displayTimeMs) {
-        peerId = radarGetNextPeerId(peerId, nowMs);
-        lastSwitchMs = nowMs;
+    if (!radarFindPeer(osdRadarReadoutPeerId, nowMs) || cmpTimeMs(nowMs, osdRadarReadoutSwitchMs) >= displayTimeMs) {
+        osdRadarReadoutPeerId = radarGetNextPeerId(osdRadarReadoutPeerId, nowMs);
+        osdRadarReadoutSwitchMs = nowMs;
     }
 
-    const radarPeer_t *peer = radarFindPeer(peerId, nowMs);
+    const radarPeer_t *peer = radarFindPeer(osdRadarReadoutPeerId, nowMs);
 
     if (peer && osdIsRadarUsable()) {
-        osdFormatRadarPeer(element->buff, peerId, peer);
+        osdFormatRadarPeer(element->buff, osdRadarReadoutPeerId, peer);
     } else {
         element->buff[0] = SYM_HYPHEN;
         element->buff[1] = '\0';
@@ -132,8 +134,8 @@ void osdElementRadarPeer(osdElementParms_t *element)
 
 /* One string of the HUD: a marker line or the detail line below it */
 typedef struct osdRadarHudText_s {
-    uint8_t col;
-    uint8_t row;
+    int col;
+    int row;
     char text[OSD_ELEMENT_BUFFER_LENGTH];
 } osdRadarHudText_t;
 
@@ -159,13 +161,14 @@ static bool osdIsRadarHudSpaceTaken(const osdRadarHudText_t *texts, unsigned cou
 
 /*
  * True when the marker and the detail line are inside the canvas and do not write over a string that is
- * already placed. A canvas that is too small for the margins, or a stack that is full, gives false. A row
- * above the canvas is stored as a large value in the uint8_t field, so the marker row check also finds it.
+ * already placed. A canvas that is too small for the margins, or a stack that is full, gives false.
  */
 static bool osdCanPlaceRadarHudPair(const osdRadarHudText_t *texts, unsigned count, const osdRadarHudText_t *marker,
                                     const osdRadarHudText_t *detail, const radarHudGeometry_t *geometry)
 {
-    return marker->col + (int)strlen(marker->text) <= geometry->cols
+    return marker->col >= 0
+        && marker->row >= 0
+        && marker->col + (int)strlen(marker->text) <= geometry->cols
         && detail->col + (int)strlen(detail->text) <= geometry->cols
         && marker->row < geometry->rows
         && detail->row < geometry->rows
@@ -309,11 +312,14 @@ void osdElementRadarHud(osdElementParms_t *element)
 /*
  * Called when the active element list is rebuilt, for example on an OSD profile change. A HUD
  * that was hidden part way through its strings then starts again from new data, instead of
- * drawing the rest of the strings from the frame that it did not finish.
+ * drawing the rest of the strings from the frame that it did not finish. The readout starts
+ * again at the first peer.
  */
 void osdResetRadarHud(void)
 {
     osdRadarHudIndex = 0;
+    osdRadarReadoutPeerId = 0;
+    osdRadarReadoutSwitchMs = 0;
 }
 
 #endif // ENABLE_RADAR
