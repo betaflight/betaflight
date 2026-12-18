@@ -2875,6 +2875,17 @@ static void printWaypoint(dumpFlags_t dumpMask, const flightPlanConfig_t *flight
     }
 }
 
+// The executor flies the stored mission straight from the waypoint table, so it
+// must not change under it (MAVLink mission uploads are refused the same way).
+static bool waypointMissionInFlight(const char *cmdName)
+{
+    if (flightPlanNavIsFlyingMission()) {
+        cliPrintErrorLinef(cmdName, "MISSION IS BEING FLOWN");
+        return true;
+    }
+    return false;
+}
+
 RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
 {
     flightPlanConfig_t *config = flightPlanConfigMutable();
@@ -2926,7 +2937,11 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             cliShowInvalidArgumentCountError(cmdName);
             return;
         }
+        if (waypointMissionInFlight(cmdName)) {
+            return;
+        }
         config->waypointCount = 0;
+        flightPlanNavMissionChanged();
         cliPrintLine("Waypoints cleared");
         return;
     }
@@ -3003,6 +3018,9 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             cliShowInvalidArgumentCountError(cmdName);
             return;
         }
+        if (waypointMissionInFlight(cmdName)) {
+            return;
+        }
 
         if (config->waypointCount == 0) {
             cliPrintErrorLinef(cmdName, "NO WAYPOINTS TO REMOVE");
@@ -3025,6 +3043,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             config->waypoints[i] = config->waypoints[i + 1];
         }
         config->waypointCount--;
+        flightPlanNavMissionChanged();
 
         cliPrintLinef("Waypoint %d removed, %d waypoints remaining", index, config->waypointCount);
         return;
@@ -3041,6 +3060,9 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
 
     if (argCount != argCountShort && argCount != argCountFull) {
         cliShowInvalidArgumentCountError(cmdName);
+        return;
+    }
+    if (waypointMissionInFlight(cmdName)) {
         return;
     }
 
@@ -3206,6 +3228,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
     wp->pattern = pattern;
     wp->vertRate = (uint16_t)tmpVertRate;
     wp->yawBehaviour = yawBehaviour;
+    flightPlanNavMissionChanged();
 
     char latBuffer[16];
     char lonBuffer[16];

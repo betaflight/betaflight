@@ -69,6 +69,7 @@ extern "C" {
     uint8_t flightPlanNavGetMissionIndex(void) { return 0; }
     bool flightPlanNavIsMissionPaused(void) { return false; }
     bool flightPlanNavIsFlyingMission(void) { return false; }
+    bool mavlinkMissionStartPending(void) { return false; }
     bool flightPlanNavIsMissionComplete(void) { return false; }
     flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_TARGETING; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn) {}
@@ -223,6 +224,7 @@ TEST_F(MavMissionTest, FenceUploadRejectsOverCapacity)
 // --- MISSION_SET_CURRENT ---
 TEST_F(MavMissionTest, SetCurrentValidEmitsMissionCurrent)
 {
+    flightPlanConfigMutable()->waypointCount = 10;
     navActive = true;
     navCurrentIndex = 3;
     navSetResult = true;
@@ -238,6 +240,7 @@ TEST_F(MavMissionTest, SetCurrentValidEmitsMissionCurrent)
 
 TEST_F(MavMissionTest, SetCurrentInvalidReportsError)
 {
+    flightPlanConfigMutable()->waypointCount = 10;
     navSetResult = false;
 
     mavlink_message_t m;
@@ -245,6 +248,18 @@ TEST_F(MavMissionTest, SetCurrentInvalidReportsError)
     feed(&m);
 
     EXPECT_EQ(navSetIndexArg, 9);
+    EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
+}
+
+TEST_F(MavMissionTest, SetCurrentPastTheMissionReportsError)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+
+    mavlink_message_t m;
+    mavlink_msg_mission_set_current_pack(GCS_SYS, GCS_COMP, &m, FC_SYS, FC_COMP, 10);
+    feed(&m);
+
+    EXPECT_EQ(navSetIndexArg, -1);
     EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
 }
 
