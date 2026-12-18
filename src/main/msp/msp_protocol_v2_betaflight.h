@@ -37,6 +37,10 @@
 #define MSP2_CLI_SETTING                    0x3010
 #define MSP2_CLI_SETTING_INFO               0x3011
 #define MSP2_CLI_COMMAND                    0x3012
+// 0x3013 is MSP2_SENSOR_HX711 in betaflight/betaflight#15868
+#define MSP2_GET_LED_STRIP_PROFILE_COUNT    0x3014  // returns LED_PROFILE_COUNT (uint8)
+#define MSP2_GET_LED_STRIP_PROFILE_CONFIG   0x3015  // request: profileIndex, section [, start]; reply: profileIndex, section, start, count, data
+#define MSP2_SET_LED_STRIP_PROFILE_CONFIG   0x3016  // request: profileIndex, section, start, data; VALUES may append active profile
 
 // MSP2_CLI_COMMAND response flags (byte following the u16 total-length header)
 #define MSP2_CLI_COMMAND_FLAG_TRUNCATED     (1 << 0) // output exceeded the pageable buffer
@@ -52,4 +56,5 @@
 #define MSP2TEXT_CUSTOM_MSG_0                    7  // CUSTOM_MSG_MAX_NUM  entries are allocated
 #define CUSTOM_MSG_MAX_NUM                       4
 #define MSP2TEXT_BATTERY_PROFILE_NAME        11
-// next new variable type must be >= MSP2TEXT_BATTERY_PROFILE_NAME + 1 (12)
+#define MSP2TEXT_LED_STRIP_PROFILE_NAME      12
+// next new variable type must be >= MSP2TEXT_LED_STRIP_PROFILE_NAME + 1 (13)

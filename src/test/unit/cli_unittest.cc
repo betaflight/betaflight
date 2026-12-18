@@ -97,6 +97,7 @@ extern "C" {
     PG_REGISTER(batteryConfig_t, batteryConfig, PG_BATTERY_CONFIG, 0);
     PG_REGISTER(ledStripConfig_t, ledStripConfig, PG_LED_STRIP_CONFIG, 0);
     PG_REGISTER(ledStripStatusModeConfig_t, ledStripStatusModeConfig, PG_LED_STRIP_STATUS_MODE_CONFIG, 0);
+    PG_REGISTER_ARRAY(ledStripStatusModeConfig_t, LED_STRIP_SIMPLE_PROFILE_COUNT, ledStripProfiles, PG_LED_STRIP_PROFILES, 0);
     PG_REGISTER(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 0);
     PG_REGISTER(pilotConfig_t, pilotConfig, PG_PILOT_CONFIG, 0);
     PG_REGISTER_ARRAY(adjustmentRange_t, MAX_ADJUSTMENT_RANGE_COUNT, adjustmentRanges, PG_ADJUSTMENT_RANGE_CONFIG, 0);
@@ -381,6 +382,58 @@ void dashboardShowFixedPage(pageId_e){}
 void dashboardUpdate(timeUs_t) {}
 
 bool parseLedStripConfig(int, const char *){return false; }
+
+const ledStripStatusModeConfig_t *ledStripProfileConfig(uint8_t profile)
+{
+    if (profile < LED_STRIP_SIMPLE_PROFILE_COUNT) {
+        return ledStripProfiles(profile);
+    }
+
+    return ledStripStatusModeConfig();
+}
+
+ledStripStatusModeConfig_t *ledStripProfileConfigMutable(uint8_t profile)
+{
+    if (profile < LED_STRIP_SIMPLE_PROFILE_COUNT) {
+        return ledStripProfilesMutable(profile);
+    }
+
+    return ledStripStatusModeConfigMutable();
+}
+
+const ledStripStatusModeConfig_t *ledStripProfileConfigCopy(uint8_t profile)
+{
+    if (profile < LED_STRIP_SIMPLE_PROFILE_COUNT) {
+        return &ledStripProfiles_CopyArray[profile];
+    }
+
+    return &ledStripStatusModeConfig_Copy;
+}
+
+const ledStripStatusModeConfig_t *ledStripActiveProfileConfig(void)
+{
+    return ledStripProfileConfig(ledStripConfig()->ledstrip_profile);
+}
+
+ledStripStatusModeConfig_t *ledStripActiveProfileConfigMutable(void)
+{
+    return ledStripProfileConfigMutable(ledStripConfig()->ledstrip_profile);
+}
+
+void syncActiveLedProfileConfig(void) {}
+
+void setLedProfile(uint8_t profile)
+{
+    if (profile < LED_PROFILE_COUNT) {
+        ledStripConfigMutable()->ledstrip_profile = (ledProfile_e)profile;
+    }
+}
+
+uint8_t getLedProfile(void)
+{
+    return ledStripConfig()->ledstrip_profile;
+}
+
 const char rcChannelLetters[] = "AERT12345678abcdefgh";
 
 void parseRcChannels(const char *, rxConfig_t *){}

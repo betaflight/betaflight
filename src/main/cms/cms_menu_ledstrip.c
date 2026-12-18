@@ -20,8 +20,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
-#include <ctype.h>
 
 #include "platform.h"
 
@@ -57,13 +55,21 @@ static uint8_t cmsx_ledBeaconArmedOnly;
 static uint8_t cmsx_ledVisualBeeper;
 static uint8_t cmsx_ledVisualBeeperColor;
 
-const char * const ledProfileNames[LED_PROFILE_COUNT] = {
-    "RACE",
-    "BEACON",
 #ifdef USE_LED_STRIP_STATUS_MODE
-    "STATUS"
+static const char *cmsx_ledProfileNames[LED_PROFILE_COUNT];
+#else
+static const char * const *cmsx_ledProfileNames = lookupTables[TABLE_LED_PROFILE].values;
 #endif
-};
+
+static const void *cmsx_ledProfileOnChange(displayPort_t *pDisp, const void *ptr)
+{
+    UNUSED(pDisp);
+    UNUSED(ptr);
+
+    setLedProfile(cmsx_ledProfile);
+
+    return NULL;
+}
 
 static const void *cmsx_Ledstrip_OnEnter(displayPort_t *pDisp)
 {
@@ -71,6 +77,11 @@ static const void *cmsx_Ledstrip_OnEnter(displayPort_t *pDisp)
 
     cmsx_FeatureLedstrip = featureIsEnabled(FEATURE_LED_STRIP) ? 1 : 0;
     cmsx_ledProfile = getLedProfile();
+#ifdef USE_LED_STRIP_STATUS_MODE
+    for (int i = 0; i < LED_PROFILE_COUNT; i++) {
+        cmsx_ledProfileNames[i] = ledStripProfileName(i);
+    }
+#endif
     cmsx_ledRaceColor = ledStripConfig()->ledstrip_race_color;
     cmsx_ledBeaconColor = ledStripConfig()->ledstrip_beacon_color;
     cmsx_ledBeaconPeriod = ledStripConfig()->ledstrip_beacon_period_ms;
@@ -111,7 +122,7 @@ static const OSD_Entry cmsx_menuLedstripEntries[] =
 {
     { "-- LED STRIP --",  OME_Label, NULL, NULL },
     { "ENABLED",          OME_Bool,  NULL, &cmsx_FeatureLedstrip },
-    { "PROFILE",          OME_TAB,   NULL, &(OSD_TAB_t){ &cmsx_ledProfile, LED_PROFILE_COUNT - 1, ledProfileNames } },
+    { "PROFILE",          OME_TAB,   cmsx_ledProfileOnChange, &(OSD_TAB_t){ &cmsx_ledProfile, LED_PROFILE_COUNT - 1, cmsx_ledProfileNames } },
     { "RACE COLOR",       OME_TAB,   NULL, &(OSD_TAB_t){ &cmsx_ledRaceColor, COLOR_COUNT - 1, lookupTableLedstripColors } },
     { "BEACON COLOR",     OME_TAB,   NULL, &(OSD_TAB_t){ &cmsx_ledBeaconColor, COLOR_COUNT -1, lookupTableLedstripColors } },
     { "BEACON PERIOD",    OME_UINT16,NULL, &(OSD_UINT16_t){ &cmsx_ledBeaconPeriod, 50, 10000, 10 } },
