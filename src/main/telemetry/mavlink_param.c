@@ -137,7 +137,7 @@ static uint8_t paramType(const clivalue_t *var)
 static void copyParamId(char *id, const char *name)
 {
     memset(id, 0, PARAM_ID_LEN);
-    strncpy(id, name, PARAM_ID_LEN);
+    memcpy(id, name, strnlen(name, PARAM_ID_LEN));
 }
 
 static int findParam(const char *id)
