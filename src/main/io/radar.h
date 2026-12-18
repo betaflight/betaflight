@@ -88,8 +88,9 @@ char radarGetPeerLetter(uint8_t id);
  * Places a peer on the HUD the way INAV's osdHudDrawPoi does. relBearingDeg is the
  * direction to the peer relative to the nose (-180..180, positive = right), altDiffM
  * is the peer's altitude above ours and pitchDeg is positive nose down. Returns true
- * when the peer is inside both the camera view and the HUD area; otherwise the peer
- * is parked on the left or right HUD edge, one row above the centre.
+ * when the peer is inside the horizontal camera view and the HUD columns. Its row is then
+ * clamped to the HUD rows, also when the peer is above or below the vertical camera view.
+ * Otherwise the peer is parked on the left or right HUD edge, one row above the centre.
  */
 bool radarHudProject(int *col, int *row, const radarHudGeometry_t *geometry,
                      int relBearingDeg, uint32_t distanceM, int32_t altDiffM, int pitchDeg);

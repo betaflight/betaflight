@@ -160,18 +160,19 @@ static bool osdIsRadarHudSpaceTaken(const osdRadarHudText_t *texts, unsigned cou
 }
 
 /*
- * True when the marker and the detail line are inside the canvas and do not write over a string that is
- * already placed. A canvas that is too small for the margins, or a stack that is full, gives false.
+ * True when the marker and the detail line are inside the canvas, outside the rows that
+ * radar_hud_margin_v keeps clear at the top and bottom, and do not write over a string that is
+ * already placed. A canvas that is too small for the margins, or a stack that is full or reaches
+ * the bottom margin, gives false.
  */
 static bool osdCanPlaceRadarHudPair(const osdRadarHudText_t *texts, unsigned count, const osdRadarHudText_t *marker,
                                     const osdRadarHudText_t *detail, const radarHudGeometry_t *geometry)
 {
     return marker->col >= 0
-        && marker->row >= 0
+        && marker->row >= geometry->marginV
         && marker->col + (int)strlen(marker->text) <= geometry->cols
         && detail->col + (int)strlen(detail->text) <= geometry->cols
-        && marker->row < geometry->rows
-        && detail->row < geometry->rows
+        && detail->row < geometry->rows - geometry->marginV
         && !osdIsRadarHudSpaceTaken(texts, count, marker, detail);
 }
 

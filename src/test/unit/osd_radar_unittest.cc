@@ -224,6 +224,42 @@ TEST_F(OsdRadarTest, ClashingPeerMovesDown)
     expectNoOverlap(texts);
 }
 
+TEST_F(OsdRadarTest, StackedPeersStayOutOfTheVerticalMargins)
+{
+    // Four peers straight ahead at the same height all project to the same place. The second and
+    // third stack to rows 5 and 11. The fourth would stack to row 13, with its detail line on row 14,
+    // which is inside the 3 rows that radar_hud_margin_v keeps clear at the bottom, so it is not drawn.
+    addPeer(1, 100, 0, 0);
+    addPeer(2, 200, 0, 0);
+    addPeer(3, 300, 0, 0);
+    addPeer(4, 400, 0, 0);
+
+    const std::vector<HudText> texts = drawHud();
+
+    EXPECT_EQ(6u, texts.size());
+    for (const HudText &text : texts) {
+        EXPECT_GE(text.row, 3) << "'" << text.text << "'";
+        EXPECT_LT(text.row, SCREEN_ROWS - 3) << "'" << text.text << "'";
+    }
+    expectNoOverlap(texts);
+}
+
+TEST_F(OsdRadarTest, ClashingPeerDoesNotStackIntoTheTopMargin)
+{
+    // On a 10 row canvas the first peer straight ahead is on row 4. A clashing peer starts to stack
+    // from 3 rows above the centre, which is row 2. Row 2 is free, but it is inside the 3 rows that
+    // radar_hud_margin_v keeps clear at the top, so only the first peer is drawn.
+    displayPort.rows = 10;
+    addPeer(1, 100, 0, 0);
+    addPeer(2, 200, 0, 0);
+
+    const std::vector<HudText> texts = drawHud();
+
+    ASSERT_EQ(2u, texts.size());
+    EXPECT_EQ('A', texts[0].text[0]);
+    EXPECT_EQ(4, texts[0].row);
+}
+
 TEST_F(OsdRadarTest, MarkersFiveColumnsApartWithWideDetailLinesDoNotOverlap)
 {
     // Peer A is straight ahead, peer B 18 degrees to the right at the same distance and height.
