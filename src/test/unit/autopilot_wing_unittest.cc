@@ -68,6 +68,7 @@ extern "C" {
 
     timeUs_t testMicros = 0;
     float testAltitudeCm = 0.0f;
+    float testAltitudeControlOffsetCm = 0.0f;
     float testClimbRateCmS = 0.0f;
     float testMixerThrottle = 0.5f;
     bool testLaunchThrottleValid = false;
@@ -86,6 +87,7 @@ extern "C" {
 
     timeUs_t micros(void) { return testMicros; }
     float getAltitudeCmControl(void) { return testAltitudeCm; }
+    float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm) { return estimatorAltitudeCm - testAltitudeControlOffsetCm; }
     float getAltitudeDerivativeControl(void) { return testClimbRateCmS; }
     float mixerGetThrottle(void) { return testMixerThrottle; }
     bool launchWingThrottleValid(void) { return testLaunchThrottleValid; }
@@ -144,6 +146,7 @@ static void resetForTest(void)
     attitude.values.yaw = 0;
     testMicros = 1000000;
     testAltitudeCm = 10000.0f;
+    testAltitudeControlOffsetCm = 0.0f;
     testClimbRateCmS = 0.0f;
     testMixerThrottle = 0.5f;
     testTpaSpeedMs = 0.0f;
@@ -651,6 +654,23 @@ TEST(AutopilotWingTest, AltHoldYieldsTheVerticalToANavLeg)
     testNavActive = false;
     runAltHold(1);
     EXPECT_NEAR(testNavAltitudeCm, holdTargetCm(), 1.0f);
+}
+
+TEST(AutopilotWingTest, NavAltitudeUsesControlFrameAndIsRetainedAfterTheLegEnds)
+{
+    resetForTest();
+    testAltitudeCm = 0.0f;
+    engageAltHold();
+    testAltitudeControlOffsetCm = 300.0f;
+    testNavActive = true;
+    testNavCommand.includeAltitude = true;
+    testNavAltitudeCm = 300.0f;
+    runAltHold(1);
+    EXPECT_NEAR(0.0f, holdTargetCm(), 1.0f);
+
+    testNavActive = false;
+    runAltHold(1);
+    EXPECT_NEAR(0.0f, holdTargetCm(), 1.0f);
 }
 
 TEST(AutopilotWingTest, AltHoldExitReleasesTheThrottle)

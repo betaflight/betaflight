@@ -78,6 +78,7 @@ extern "C" {
     extern throttleStatus_e testThrottleStatus;
     extern bool testEstimatorUpdatePending;
     extern timeDelta_t testTaskDeltaTimeUs;
+    extern float testAltitudeControlOffsetCm;
     extern bool testNavActive;
     extern bool testNavReached;
     extern positionNavCommand_t testNavCommand;
@@ -106,6 +107,7 @@ protected:
         testAltitudeCm = 0.0f;
         testAltitudeDerivativeCmS = 0.0f;
         testAltitudeAccelerationCmS = 0.0f;
+        testAltitudeControlOffsetCm = 0.0f;
         testCosTiltAngle = 1.0f;
         testThrottleStatus = THROTTLE_LOW;
         testEstimatorUpdatePending = false;
@@ -391,6 +393,25 @@ TEST_F(AltholdControlUnittest, NavLegAltitudeIsIgnoredWhileThePositionController
     EXPECT_EQ(debug[7], 120);
 }
 
+TEST_F(AltholdControlUnittest, NavAltitudeIsConvertedAndRetainedAfterTheLegEnds)
+{
+    autopilotConfigMutable()->altitudeF = 30;
+    autopilotInit();
+    enterAltHoldAt(0.0f);
+    testNavActive = true;
+    testNavCommand.includeAltitude = true;
+    testNavTargetAltCm = 300.0f;
+    testAltitudeControlOffsetCm = 300.0f;
+    debugMode = DEBUG_AUTOPILOT_ALTITUDE;
+
+    runAltHoldSeconds(0.1f);
+    EXPECT_EQ(debug[1], 0);
+
+    testNavActive = false;
+    runAltHoldSeconds(0.1f);
+    EXPECT_EQ(debug[1], 0);
+}
+
 TEST_F(AltholdControlUnittest, FailsafeLandingTouchesDownAtTheLandingRate)
 {
     enterAltHoldAt(800.0f);
@@ -549,12 +570,14 @@ extern "C" {
     float testAltitudeCm = 0.0f;
     float testAltitudeDerivativeCmS = 0.0f;
     float testAltitudeAccelerationCmS = 0.0f;
+    float testAltitudeControlOffsetCm = 0.0f;
     float testCosTiltAngle = 1.0f;
     throttleStatus_e testThrottleStatus = THROTTLE_LOW;
 
     float getAltitudeCm(void) { return testAltitudeCm; }
     float getAltitudeDerivative(void) { return testAltitudeDerivativeCmS; }
     float getAltitudeCmControl(void) { return testAltitudeCm; }
+    float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm) { return estimatorAltitudeCm - testAltitudeControlOffsetCm; }
     float getAltitudeAccelerationControl(void) { return testAltitudeAccelerationCmS; }
     float getAltitudeDerivativeControl(void) { return testAltitudeDerivativeCmS; }
     float getCosTiltAngle(void) { return testCosTiltAngle; }

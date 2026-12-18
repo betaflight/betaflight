@@ -387,7 +387,8 @@ flight_imu_unittest_SRC := \
 		$(USER_DIR)/pg/autopilot_wing.c
 
 flight_imu_unittest_DEFINES := \
-		USE_WING=
+		USE_WING= \
+		USE_BARO=
 
 
 flight_mixer_unittest :=  \
