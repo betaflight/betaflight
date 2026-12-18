@@ -29,6 +29,7 @@ extern "C" {
     #include "io/gps.h"
     #include "cli/cli.h"
     #include "cli/settings.h"
+    #include "cli/settings_value.h"
     #include "common/printf.h"
     #include "common/maths.h"
     #include "common/gps_conversion.h"
@@ -80,6 +81,8 @@ extern "C" {
         { .name = "i32_unit_test",     .type = VAR_INT32  | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = 1000000 },                        .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, i32) },
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
+    // settingNameHash("absent_unit_test"), as src/utils/gen-settings-absent.py writes it
+    const uint16_t absentSettingHashes[] = { 0x59c2, 0 };
     const lookupTableEntry_t lookupTables[] = {};
     static const char *stubIdentifierName(int) { return "NONE"; }
     static bool stubIdentifierValue(const char *, int *value) { *value = SERIAL_PORT_NONE; return true; }
@@ -976,4 +979,34 @@ TEST(CLIUnittest, TestCliHelpNullDescription)
 
     // If we reach here without a crash/SIGSEGV the null guard is working.
     SUCCEED();
+}
+
+// The firmware and src/utils/gen-settings-absent.py must calculate the same hash,
+// else absentSettingHashes[] does not find the names. The values come from the script.
+TEST(CLIUnittest, TestSettingNameHashMatchesGenerator)
+{
+    EXPECT_EQ(0x527e, settingNameHash("osd_use_quick_menu", strlen("osd_use_quick_menu")));
+    EXPECT_EQ(0x527e, settingNameHash("OSD_USE_QUICK_MENU", strlen("OSD_USE_QUICK_MENU")));
+    EXPECT_EQ(0x59c2, settingNameHash("absent_unit_test = 1", strlen("absent_unit_test")));
+}
+
+// A setting that this build leaves out gives a note, not an error
+TEST(CLIUnittest, TestCliSetAbsentSettingIsSkipped)
+{
+    char buf[64];
+
+    cliOutputReset();
+    cliExecuteCommand("set absent_unit_test = 1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "# SKIPPED IN set: NOT IN THIS BUILD: absent_unit_test = 1"));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "###ERROR"));
+}
+
+// A name that is not a setting of any build is still an error
+TEST(CLIUnittest, TestCliSetUnknownSettingIsError)
+{
+    char buf[64];
+
+    cliOutputReset();
+    cliExecuteCommand("set unknown_unit_test = 1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "###ERROR IN set: INVALID NAME: unknown_unit_test = 1###"));
 }

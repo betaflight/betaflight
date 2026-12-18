@@ -886,6 +886,11 @@ unbrick_$(TARGET): $(TARGET_HEX)
 .PHONY: unbrick
 unbrick: unbrick_$(TARGET)
 
+## settings-absent   : regenerate src/main/cli/settings_absent.inc after a change to valueTable
+.PHONY: settings-absent
+settings-absent:
+	$(V1) $(PYTHON) src/utils/gen-settings-absent.py
+
 ## cppcheck          : run static analysis on C source code
 cppcheck: $(CSOURCES)
 	$(V0) $(CPPCHECK)
