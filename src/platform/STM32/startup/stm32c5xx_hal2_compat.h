@@ -717,10 +717,14 @@ static inline void LL_SPI_DeInit(SPI_TypeDef *SPIx)
 /* USB AF: C5 uses AF13 for USB (not AF10 like H5) */
 #define GPIO_AF10_USB    HAL_GPIO_AF13_USB
 
+#define GPIO_AF4_SPI3    HAL_GPIO_AF4_SPI3
 #define GPIO_AF5_SPI1    HAL_GPIO_AF5_SPI1
 #define GPIO_AF5_SPI2    HAL_GPIO_AF5_SPI2
 #define GPIO_AF5_SPI3    HAL_GPIO_AF5_SPI3
+#define GPIO_AF6_SPI1    HAL_GPIO_AF6_SPI1
+#define GPIO_AF6_SPI2    HAL_GPIO_AF6_SPI2
 #define GPIO_AF6_SPI3    HAL_GPIO_AF6_SPI3
+#define GPIO_AF7_SPI2    HAL_GPIO_AF7_SPI2
 #define GPIO_AF7_SPI3    HAL_GPIO_AF7_SPI3
 
 /* --------------------------------------------------------------------------
