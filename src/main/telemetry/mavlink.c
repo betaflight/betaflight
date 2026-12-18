@@ -192,6 +192,7 @@ static const bfMavModeDescriptor_t bfMavModeDescriptors[BF_MAV_MODE_COUNT] = {
     // Takeoff needs a target altitude, so only MAV_CMD_NAV_TAKEOFF enters it
     [BF_MAV_MODE_TAKEOFF]   = { "Takeoff",   MAV_STANDARD_MODE_TAKEOFF,       MAV_MODE_PROPERTY_NOT_USER_SELECTABLE },
     [BF_MAV_MODE_LAND]      = { "Land",      MAV_STANDARD_MODE_LAND,          BF_MAV_LAND_PROPERTIES },
+    // common.xml has no standard mode for an automatic hold. POSITION_HOLD is the manual position mode.
     [BF_MAV_MODE_HOLD]      = { "Hold",      MAV_STANDARD_MODE_NON_STANDARD,  BF_MAV_GUIDED_PROPERTIES },
 };
 
