@@ -244,20 +244,32 @@ TEST_F(OsdRadarTest, StackedPeersStayOutOfTheVerticalMargins)
     expectNoOverlap(texts);
 }
 
-TEST_F(OsdRadarTest, ClashingPeerDoesNotStackIntoTheTopMargin)
+TEST_F(OsdRadarTest, ClashingPeerStacksBelowTheTopMargin)
 {
-    // On a 10 row canvas the first peer straight ahead is on row 4. A clashing peer starts to stack
-    // from 3 rows above the centre, which is row 2. Row 2 is free, but it is inside the 3 rows that
-    // radar_hud_margin_v keeps clear at the top, so only the first peer is drawn.
-    displayPort.rows = 10;
+    // On an 11 row canvas the first peer straight ahead is on row 5. 3 rows above the centre is
+    // row 2, inside the 3 rows that radar_hud_margin_v keeps clear at the top, so a clashing peer
+    // starts to stack from row 3 and is drawn there.
+    displayPort.rows = 11;
     addPeer(1, 100, 0, 0);
     addPeer(2, 200, 0, 0);
 
     const std::vector<HudText> texts = drawHud();
 
-    ASSERT_EQ(2u, texts.size());
-    EXPECT_EQ('A', texts[0].text[0]);
-    EXPECT_EQ(4, texts[0].row);
+    ASSERT_EQ(4u, texts.size());
+    EXPECT_EQ(5, texts[0].row);
+    EXPECT_EQ('B', texts[2].text[0]);
+    EXPECT_EQ(3, texts[2].row);
+    expectNoOverlap(texts);
+}
+
+TEST_F(OsdRadarTest, ParkedPeerInTheTopMarginIsNotDrawn)
+{
+    // A peer behind is parked one row above the centre. On a 7 row canvas that is row 2, inside the
+    // 3 rows that radar_hud_margin_v keeps clear at the top, so it is not drawn.
+    displayPort.rows = 7;
+    addPeer(1, -100, 0, 0);
+
+    EXPECT_TRUE(drawHud().empty());
 }
 
 TEST_F(OsdRadarTest, MarkersFiveColumnsApartWithWideDetailLinesDoNotOverlap)
