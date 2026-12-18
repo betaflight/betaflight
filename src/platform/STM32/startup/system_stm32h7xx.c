@@ -254,7 +254,10 @@ pllConfig_t pll1ConfigRevY = {
     .vciRange = RCC_PLL1VCIRANGE_2,
 };
 
-// 480MHz for Rev.V
+// ES0392 Rev 16 and ES0445 Rev 7, Table 2: devices marked 6, T, 4 or 5 have REV_ID 0x2007.
+#define REV_ID_6 ((uint32_t)0x2007)
+
+// 480MHz for Rev.V and REV_ID_6
 pllConfig_t pll1ConfigRevV = {
     .clockMhz = 480,
     .m = 4,
@@ -380,7 +383,8 @@ static void SystemClockHSE_Config(void)
 #if defined(STM32H757xx) && defined(CORE_CM4)
     pll1Config = &pll1ConfigH757M4;
 #elif defined(STM32H743xx) || defined(STM32H750xx) || defined(STM32H753xx) || defined(STM32H757xx)
-    pll1Config = (HAL_GetREVID() == REV_ID_V) ? &pll1ConfigRevV : &pll1ConfigRevY;
+    const uint32_t revId = HAL_GetREVID();
+    pll1Config = (revId == REV_ID_V || revId == REV_ID_6) ? &pll1ConfigRevV : &pll1ConfigRevY;
 #elif defined(STM32H7A3xx) || defined(STM32H7A3xxQ)
     pll1Config = &pll1Config7A3;
 #elif defined(STM32H723xx) || defined(STM32H725xx) || defined(STM32H730xx) || defined(STM32H735xx)
