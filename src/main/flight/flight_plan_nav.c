@@ -39,6 +39,7 @@
 #include "drivers/time.h"
 
 #include "fc/core.h"
+#include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 
 #include "flight/alt_hold.h"
@@ -1684,6 +1685,11 @@ static void updateLanding(timeUs_t currentTimeUs)
             fp.touchdownQuietStartUs = currentTimeUs;
         } else if (cmpTimeUs(currentTimeUs, fp.touchdownQuietStartUs) >= (timeDelta_t)((uint32_t)autopilotConfig()->landingDetectionTime * 100000u)) {
             completePlan();
+            // If the arm switch is on, the pilot must move it off and on again.
+            // If not, the next RC frame arms again.
+            if (IS_RC_MODE_ACTIVE(BOXARM)) {
+                setArmingDisabled(ARMING_DISABLED_ARM_SWITCH);
+            }
             disarm(DISARM_REASON_LANDING);
         }
     } else {
