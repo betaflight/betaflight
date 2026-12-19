@@ -33,6 +33,7 @@ extern "C" {
     #include "flight/pid.h"
     #include "flight/psas.h"
     #include "flight/psas_trimming.h"
+    #include "flight/servos.h"
     #include "build/debug.h"
     #include "sensors/gyro.h"
     #include "sensors/acceleration.h"
@@ -192,6 +193,15 @@ protected:
         }
     }
 };
+
+// Mirrors the conversion in psasHandleMode(): pidData.Sum is in PID units,
+// psasData.*.Sum is in PSAS percent (±100). Both reach servoMixer() in ±500,
+// so matching them gives psasPercent = pidSum * 0.7 / 5.
+static float pidSumToPsasPercent(float pidSum)
+{
+    return pidSum * PID_SERVO_MIXER_SCALING
+                  * PSAS_OUTPUT_RANGE / SERVO_MIXER_INPUT_RANGE;
+}
 
 // After fixed-wing activation, switching off reports PSAS_FINISHED once before PSAS_OFF.
 TEST_F(PsasTest, ModeRequiresFixedWingAndPsasSwitch)
@@ -1438,4 +1448,325 @@ TEST(PsasTrimming, AdjustmentFastToggleThroughFixCycles)
     setPsasTrimmingState(TRIMMING_ADJUSTMENT);
 
     EXPECT_EQ(getPsasTrimmingActiveChannel(), FD_PITCH);
+}
+
+// Apply captured offsets as initial trimmer output on all enabled axes.
+TEST(PsasTrimming, ApplyEntryOffsetSetsOutput)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    const float offsets[XYZ_AXIS_COUNT] = { 20.0f, -15.0f, 10.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),  20.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), -15.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f);
+}
+
+// Offsets are clamped to ±psas_trim_limit.
+TEST(PsasTrimming, ApplyEntryOffsetClampsToLimit)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    const float offsets[XYZ_AXIS_COUNT] = { 120.0f, -120.0f, 30.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),  50.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), -50.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   30.0f);
+}
+
+// Trimming fully disabled (mask == 0): nothing is applied.
+TEST(PsasTrimming, ApplyEntryOffsetSkippedWhenMaskZero)
+{
+    setupTrimming(0, 1, 100, 50, 100);
+    psasTrimmingData.output[FD_ROLL] = 7.0f;
+    const float offsets[XYZ_AXIS_COUNT] = { 20.0f, -15.0f, 10.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), 7.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 0.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   0.0f);
+}
+
+// Only axes with trimming enabled get the offset.
+TEST(PsasTrimming, ApplyEntryOffsetSkipsDisabledAxes)
+{
+    setupTrimming((1 << FD_ROLL) | (1 << FD_YAW), 1, 100, 50, 100);
+    psasTrimmingData.output[FD_PITCH] = 7.0f;
+    const float offsets[XYZ_AXIS_COUNT] = { 20.0f, -15.0f, 10.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),  20.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 7.0f);   // untouched
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f);
+}
+
+// Stick deflected on an axis: that axis is skipped, others still applied.
+TEST(PsasTrimming, ApplyEntryOffsetSkipsDeflectedStickAxis)
+{
+    setupTrimming(0x07, 1, 100, 50, 100);
+    psasTrimmingData.output[FD_PITCH] = 7.0f;
+    testRcDeflection[FD_PITCH] = 0.5f;    // 50% >> deadband 0.1%
+    const float offsets[XYZ_AXIS_COUNT] = { 20.0f, -15.0f, 10.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL),  20.0f);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 7.0f);   // skipped
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_YAW),   10.0f);
+}
+
+// Zero offset does not overwrite an existing value (e.g. profile neutral).
+TEST(PsasTrimming, ApplyEntryOffsetZeroLeavesOutputUnchanged)
+{
+    setupTrimming(1 << FD_ROLL, 1, 100, 50, 100);
+    psasTrimmingData.output[FD_ROLL] = 12.0f;
+    const float offsets[XYZ_AXIS_COUNT] = { 0.0f, 0.0f, 0.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), 12.0f);
+}
+
+// Stick just inside the deadband is treated as centered, so the offset applies.
+TEST(PsasTrimming, ApplyEntryOffsetAppliesWhenStickWithinDeadband)
+{
+    setupTrimming(0x07, 25, 100, 50, 100);  // deadband = 25 * 0.1 = 2.5%
+    testRcDeflection[FD_PITCH] = 0.02f;      // 2% < 2.5%
+    const float offsets[XYZ_AXIS_COUNT] = { 20.0f, -15.0f, 10.0f };
+
+    psasTrimmingApplyEntryOffset(offsets);
+
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), -15.0f);
+}
+
+// Entry offset converts the last PID sum to PSAS percent and applies it as
+// trimmer output. Stick centered, trimming enabled on pitch, limit allows
+// the full range.
+TEST_F(PsasTest, EntryOffsetBumplessWithCenteredStick)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    pidData[FD_PITCH].Sum = 350.0f;   // pidSumToPsasPercent(350) = 49
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);  // freeze trimmer before first update
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.pitch.pilot, 0.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, pidSumToPsasPercent(350.0f));
+}
+
+// Full-scale PID sum 500 (default pidSumLimit) maps to 70 PSAS percent,
+// which is within psas_trim_limit = 100 and not clamped.
+TEST_F(PsasTest, EntryOffsetConvertsPidUnitsToPsasPercent)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    pidData[FD_PITCH].Sum = 500.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, 70.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 70.0f);
+}
+
+// Entry offset is clamped to ±psas_trim_limit after conversion.
+TEST_F(PsasTest, EntryOffsetClampedToTrimLimit)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 20;
+    pidData[FD_PITCH].Sum = 500.0f;   // 70 PSAS percent, clamped to 20
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, 20.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 20.0f);
+}
+
+// Entry offset applies only to axes with trimming enabled.
+TEST_F(PsasTest, EntryOffsetAppliedToEnabledAxesOnly)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    pidData[FD_ROLL].Sum = 350.0f;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.roll.trimming, 0.0f);   // disabled -> no offset
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+}
+
+// Entry offset is skipped when the stick is deflected on that axis.
+// (Already passes without FIX because trimming stays 0 either way.)
+TEST_F(PsasTest, EntryOffsetSkippedWhenStickDeflected)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_deadband = 25;  // 2.5%
+    testRcDeflection[FD_PITCH] = 0.5f;
+    testStickWithCurves[FD_PITCH] = 0.5f;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.pitch.pilot, 50.0f);
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, 0.0f);   // skipped
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum, 50.0f);
+}
+
+// Entry offset applies when the stick is within the deadband.
+TEST_F(PsasTest, EntryOffsetAppliedWhenStickWithinDeadband)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_deadband = 25;  // 2.5%
+    testRcDeflection[FD_PITCH] = 0.02f;  // 2% < 2.5%
+    testStickWithCurves[FD_PITCH] = 0.02f;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+}
+
+// Per-axis stick check: roll centered (offset applied), pitch deflected
+// (offset skipped).
+TEST_F(PsasTest, EntryOffsetPerAxisStickCheck)
+{
+    profile.psas_trim_enabled_mask = (1 << FD_ROLL) | (1 << FD_PITCH);
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_deadband = 25;
+    testRcDeflection[FD_PITCH] = 0.5f;
+    testStickWithCurves[FD_PITCH] = 0.5f;
+    pidData[FD_ROLL].Sum = 350.0f;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.roll.trimming, pidSumToPsasPercent(350.0f));
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, 0.0f);
+}
+
+// Entry offset is applied once per entry, not re-applied on later cycles.
+TEST_F(PsasTest, EntryOffsetAppliedOncePerEntry)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+
+    // Change PID sum and stick; the entry offset must not re-run.
+    pidData[FD_PITCH].Sum = 500.0f;
+    testStickWithCurves[FD_PITCH] = 0.5f;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+    EXPECT_FLOAT_EQ(psasData.pitch.Sum,
+                    pidSumToPsasPercent(350.0f) + 50.0f);
+}
+
+// Re-entry recomputes the offset from the new PID sum.
+TEST_F(PsasTest, EntryOffsetRecomputedOnReentry)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+
+    flightModeFlags = 0;
+    ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
+
+    pidData[FD_PITCH].Sum = 500.0f;
+    flightModeFlags = PSAS_MODE;
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(500.0f));
+}
+
+// Zero PID sum does not overwrite a configured profile neutral.
+// (Already passes; FIX added for determinism.)
+TEST_F(PsasTest, EntryOffsetZeroKeepsProfileNeutral)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_neutral[FD_PITCH] = 15.0f;
+    pidData[FD_PITCH].Sum = 0.0f;
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, 15.0f);
+}
+
+// In OFF state the entry offset is applied on entry and then decays toward
+// neutral over psas_trim_tau_reset. Unlike the FIX tests above, this exercises
+// the OFF-state decay path of psasTrimmingUpdate().
+TEST_F(PsasTest, EntryOffsetDecaysToNeutralInOffState)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_tau_reset = 100;   // 100 ms
+    pidData[FD_PITCH].Sum = 500.0f;      // 70 PSAS percent
+
+    startPsas();
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    // First tick: 70 - 70 * 0.001 / 0.1 = 69.3
+    EXPECT_NEAR(psasData.pitch.trimming, 69.3f, 1e-4f);
+
+    // After 1 s (10 tau), decays to ~0.
+    for (int i = 0; i < 1000; i++) {
+        psasHandleMode();
+    }
+    EXPECT_NEAR(psasData.pitch.trimming, 0.0f, 0.01f);
+}
+
+// Entry offset is the starting point of the ADJUSTMENT integrator: with the
+// stick centered the integrator adds nothing, so the trimmer holds the entry
+// value (unlike OFF, where it would decay).
+TEST_F(PsasTest, EntryOffsetIsStartingPointInAdjustment)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_deadband = 25;     // 2.5%
+    pidData[FD_PITCH].Sum = 350.0f;      // 49 PSAS percent
+
+    startPsas();
+    setPsasTrimmingState(TRIMMING_ADJUSTMENT);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    // Entry offset applied as the initial value; stick centered, so the
+    // integrator does not move it.
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
+
+    // A few ticks with the stick within the deadband: value holds.
+    for (int i = 0; i < 10; i++) {
+        psasHandleMode();
+    }
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
 }
