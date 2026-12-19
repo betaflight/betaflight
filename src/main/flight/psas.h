@@ -199,7 +199,9 @@ typedef struct psasRuntime_s {
     float roll_yaw_clift_stop;
     float roll_to_yaw_link;
     psas_speed_gains_t speed_gains;
+    float pidPassDeflection[XYZ_AXIS_COUNT]; // |stick| * 100 used for the last PID pass
 } psasRuntime_t;
+extern psasRuntime_t psasRuntime;
 
 void psasInit(const psasProfile_t *psasProfile);
 uint8_t psasHandleMode(void);

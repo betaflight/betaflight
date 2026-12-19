@@ -1659,6 +1659,14 @@ void FAST_CODE pidController(const pidProfile_t *pidProfile, timeUs_t currentTim
 
         // calculating the PID sum
         pidData[axis].Sum = pidData[axis].P + pidData[axis].I + pidData[axis].D + pidData[axis].F + pidData[axis].S;
+
+#if ENABLE_PSAS
+        // Remember the stick deflection that produced this PID sum, so that
+        // psasTrimmingApplyEntryOffset() can gate on it rather than on the
+        // current stick (which may have moved between this PID pass and PSAS
+        // entry when RC smoothing is disabled).
+        psasRuntime.pidPassDeflection[axis] = fabsf(getRcDeflection(axis) * 100.0f);
+#endif
     }
 
 #if ENABLE_PSAS

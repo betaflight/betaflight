@@ -54,4 +54,4 @@ bool isPsasTrimmingChannelEnabled(uint8_t axis);
 uint8_t getPsasTrimmingActiveChannel(void);
 void psasTrimmingClearOutputIfOff(void);
 void psasTrimmingResetStickFilters(void);
-void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT]);
+void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT], const float pidPassDeflection[XYZ_AXIS_COUNT]);
