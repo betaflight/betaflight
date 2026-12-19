@@ -1237,7 +1237,9 @@ TEST_F(PsasTest, FixSelectedOutsidePsasKeepsHeldTrimOnReentry)
     flightModeFlags = 0;
     ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
 
-    // State is still FIX; re-entry must not clear the held output.
+    // Nonzero PID sum on re-entry: held trim must win.
+    pidData[FD_ROLL].Sum = 500.0f;
+    psasRuntime.pidPassDeflection[FD_ROLL] = 0.0f;
     flightModeFlags = PSAS_MODE;
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasTrimmingData.output[FD_ROLL], 20.0f);
@@ -1598,8 +1600,8 @@ TEST_F(PsasTest, EntryOffsetAppliedOncePerEntry)
                     pidSumToPsasPercent(350.0f) + 50.0f);
 }
 
-// Re-entry recomputes the offset from the new PID sum.
-TEST_F(PsasTest, EntryOffsetRecomputedOnReentry)
+// Re-entry preserves the held FIX trim; the new PID sum does not overwrite it.
+TEST_F(PsasTest, EntryOffsetNotRecomputedOnReentry)
 {
     profile.psas_trim_enabled_mask = 1 << FD_PITCH;
     profile.psas_trim_limit = 100;
@@ -1614,11 +1616,13 @@ TEST_F(PsasTest, EntryOffsetRecomputedOnReentry)
     flightModeFlags = 0;
     ASSERT_EQ(psasHandleMode(), PSAS_FINISHED);
 
+    // New PID sum 500 -> 70 PSAS percent. Held 49 must be preserved.
     pidData[FD_PITCH].Sum = 500.0f;
     psasRuntime.pidPassDeflection[FD_PITCH] = 0.0f;
     flightModeFlags = PSAS_MODE;
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
-    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(500.0f));
+
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
 }
 
 // Zero PID sum does not overwrite a configured profile neutral.
