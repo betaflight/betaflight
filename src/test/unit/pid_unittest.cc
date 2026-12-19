@@ -102,6 +102,11 @@ extern "C" {
     uint8_t getCurrentPsasProfileIndex(void) { return 0; }
     bool IS_RC_MODE_ACTIVE(boxId_e) { return false; }
     float getStickDeflectionWithCurves(int axis) { return simulatedRcDeflection[axis]; }
+    static timeUs_t mockMicros = 0;
+    timeUs_t micros(void)
+    {
+        return mockMicros;
+    }
 #endif // ENABLE_PSAS
 
     acc_t acc;

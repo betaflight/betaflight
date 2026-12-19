@@ -41,6 +41,7 @@
 #include "build/debug.h"
 
 #include "flight/mixer.h"
+#include "flight/servos.h"
 #include "flight/pid.h"
 #include "flight/psas.h"
 #include "flight/psas_trimming.h"
@@ -643,7 +644,16 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
                   !FLIGHT_MODE(FAILSAFE_MODE);
     if (isPSAS) {
         if (!isActivePSAS) {
+            // Convert the last PID sums to PSAS percent. The servo mixer
+            // consumes Acro as pidData.Sum * PID_SERVO_MIXER_SCALING (0.7)
+            // and PSAS as psasData.Sum * (SERVO_MIXER_INPUT_RANGE /
+            // PSAS_OUTPUT_RANGE) (5), both in ±500. Matching them at the
+            // mixer input gives psasPercent = pidSum * 0.7 / 5 = pidSum * 0.14.
+            const float pidToPsasPercent = PID_SERVO_MIXER_SCALING
+                                         * PSAS_OUTPUT_RANGE / SERVO_MIXER_INPUT_RANGE;
+            float lastPidSum[XYZ_AXIS_COUNT];
             for (int axis = FD_ROLL; axis <= FD_YAW; ++axis) {
+                lastPidSum[axis] = pidData[axis].Sum * pidToPsasPercent;
                 pidData[axis].P = 0;
                 pidData[axis].I = 0;
                 pidData[axis].D = 0;
@@ -655,6 +665,7 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
             // trim before the first update so it is not re-applied and decayed.
             // TRIMMING_FIX and TRIMMING_ADJUSTMENT keep their output.
             psasTrimmingClearOutputIfOff();
+            psasTrimmingApplyEntryOffset(lastPidSum);
             isActivePSAS = true;
         }
 

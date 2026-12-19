@@ -203,4 +203,34 @@ void psasTrimmingResetStickFilters(void)
     }
 }
 
+// Apply the captured PID sums as initial trimmer offsets on PSAS entry,
+// to make the transition from Acro bumpless. Skipped when:
+//  - trimming is globally disabled (enabledMask == 0);
+//  - trimming on this axis is disabled;
+//  - the PID sum on this axis is zero (nothing to compensate, keep any
+//    configured profile neutral);
+//  - the stick is deflected on this axis (pilot is maneuvering, not
+//    trimming). With stick centered, PSAS base output is near zero, so
+//    trim = PID sum matches the PID output that was driving the servo
+//    before the switch.
+void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT])
+{
+    if (psasTrimmingData.enabledMask == 0) {
+        return;
+    }
+    for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        if (!isPsasTrimmingChannelEnabled(axis)) {
+            continue;
+        }
+        if (offsets[axis] == 0.0f) {
+            continue;
+        }
+        if (fabsf(getRcDeflection(axis) * 100.0f) >= psasTrimmingData.deadband) {
+            continue;
+        }
+        psasTrimmingData.output[axis] = constrainf(offsets[axis],
+            -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
+    }
+}
+
 #endif // ENABLE_PSAS
