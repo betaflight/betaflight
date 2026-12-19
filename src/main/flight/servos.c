@@ -441,8 +441,6 @@ void writeServos(void)
     }
 }
 
-#define SERVO_MIXER_INPUT_RANGE 500
-
 static int16_t servoRcInput(rc_alias_e channel)
 {
     return lrintf((rcGetChannel(channel) - rcUsToNorm(rxConfig()->midrc)) * SERVO_MIXER_INPUT_RANGE);
