@@ -213,7 +213,8 @@ void psasTrimmingResetStickFilters(void)
 //    trimming). With stick centered, PSAS base output is near zero, so
 //    trim = PID sum matches the PID output that was driving the servo
 //    before the switch.
-void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT])
+void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT],
+                                  const float pidPassDeflection[XYZ_AXIS_COUNT])
 {
     if (psasTrimmingData.enabledMask == 0) {
         return;
@@ -225,7 +226,10 @@ void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT])
         if (offsets[axis] == 0.0f) {
             continue;
         }
-        if (fabsf(getRcDeflection(axis) * 100.0f) >= psasTrimmingData.deadband) {
+        // Gate on the deflection that produced the captured PID sum, not the
+        // current stick: an RC update between the PID pass and PSAS entry can
+        // release the stick and let a maneuver through if we read it now.
+        if (pidPassDeflection[axis] >= psasTrimmingData.deadband) {
             continue;
         }
         psasTrimmingData.output[axis] = constrainf(offsets[axis],

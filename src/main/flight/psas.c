@@ -665,7 +665,7 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
             // trim before the first update so it is not re-applied and decayed.
             // TRIMMING_FIX and TRIMMING_ADJUSTMENT keep their output.
             psasTrimmingClearOutputIfOff();
-            psasTrimmingApplyEntryOffset(lastPidSum);
+            psasTrimmingApplyEntryOffset(lastPidSum, psasRuntime.pidPassDeflection);
             isActivePSAS = true;
         }
 
