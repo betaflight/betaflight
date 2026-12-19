@@ -50,6 +50,7 @@
 #include "config/config_eeprom.h"
 #include "config/feature.h"
 #include "config/simplified_tuning.h"
+#include "config/config_psas.h"
 
 #include "drivers/accgyro/accgyro.h"
 #include "drivers/bus_i2c.h"
@@ -93,6 +94,7 @@
 #include "flight/position.h"
 #include "flight/rpm_filter.h"
 #include "flight/servos.h"
+#include "flight/psas.h"
 
 #include "io/asyncfatfs/asyncfatfs.h"
 #include "io/beeper.h"
@@ -213,6 +215,7 @@ typedef enum {
 
 #define RATEPROFILE_MASK (1 << 7)
 #define BATTERYPROFILE_MASK (1 << 6)
+#define PSASPROFILE_MASK (1 << 5)
 
 #define RTC_NOT_SUPPORTED 0xff
 
@@ -1244,6 +1247,12 @@ RAM_CODE static bool mspProcessOutCommand(mspDescriptor_t srcDesc, int16_t cmdMS
         // Added in API version 1.48
         sbufWriteU8(dst, BATTERY_PROFILE_COUNT);
         sbufWriteU8(dst, getCurrentBatteryProfileIndex());
+
+        // PSAS
+#if ENABLE_PSAS
+        sbufWriteU8(dst, PSAS_PROFILE_COUNT);
+        sbufWriteU8(dst, getCurrentPsasProfileIndex());
+#endif
         break;
     }
 
@@ -1445,7 +1454,55 @@ case MSP_NAME:
         sbufWriteU16(dst, *(uint16_t*)&z);
         break;
     }
-
+#if ENABLE_PSAS
+    case MSP_PSAS_CONFIG:
+        sbufWriteU8(dst, currentPsasProfile->psas_stick_gain[0]);
+        sbufWriteU8(dst, currentPsasProfile->psas_stick_gain[1]);
+        sbufWriteU8(dst, currentPsasProfile->psas_stick_gain[2]);
+        sbufWriteU16(dst, currentPsasProfile->psas_damping_gain[0]);
+        sbufWriteU16(dst, currentPsasProfile->psas_damping_gain[1]);
+        sbufWriteU16(dst, currentPsasProfile->psas_damping_gain[2]);
+        sbufWriteU16(dst, currentPsasProfile->psas_pitch_damping_filter_freq);
+        sbufWriteU8(dst, currentPsasProfile->psas_accel_z_filter_freq);
+        sbufWriteU16(dst, currentPsasProfile->psas_pitch_stability_gain);
+        sbufWriteU16(dst, currentPsasProfile->psas_pitch_accel_p_gain);
+        sbufWriteU8(dst, currentPsasProfile->psas_pitch_accel_i_gain);
+        sbufWriteU8(dst, currentPsasProfile->psas_pitch_accel_max);
+        sbufWriteU8(dst, currentPsasProfile->psas_pitch_accel_min);
+        sbufWriteU16(dst, currentPsasProfile->psas_yaw_damping_filter_freq);
+        sbufWriteU8(dst, currentPsasProfile->psas_accel_y_filter_freq);
+        sbufWriteU16(dst, currentPsasProfile->psas_yaw_stability_gain);
+        sbufWriteU16(dst, currentPsasProfile->psas_wing_load);
+        sbufWriteU16(dst, currentPsasProfile->psas_air_density);
+        sbufWriteU8(dst, currentPsasProfile->psas_lift_c_limit);
+        sbufWriteU8(dst, currentPsasProfile->psas_aoa_limiter_gain);
+        sbufWriteU8(dst, currentPsasProfile->psas_lift_coef_filter_freq);
+        sbufWriteU8(dst, currentPsasProfile->psas_aoa_limiter_forecast_time);
+        sbufWriteU8(dst, currentPsasProfile->psas_aoa_limiter_tau_return);
+        sbufWriteU16(dst, currentPsasProfile->psas_servo_time);
+        sbufWriteU8(dst, currentPsasProfile->psas_roll_yaw_clift_start);
+        sbufWriteU8(dst, currentPsasProfile->psas_roll_yaw_clift_stop);
+        sbufWriteU8(dst, currentPsasProfile->psas_roll_to_yaw_link);
+        sbufWriteU8(dst, currentPsasProfile->psas_speed_curve_enabled_mask);
+        sbufWriteU8(dst, currentPsasProfile->psas_speed_optimum_vref);
+        sbufWriteU8(dst, currentPsasProfile->psas_speed_main_curve_power);
+        sbufWriteU8(dst, currentPsasProfile->psas_speed_roll_stick_curve_power);
+        sbufWriteU16(dst, currentPsasProfile->psas_speed_main_curve_min);
+        sbufWriteU16(dst, currentPsasProfile->psas_speed_main_curve_max);
+        sbufWriteU16(dst, currentPsasProfile->psas_speed_stick_curve_min);
+        sbufWriteU16(dst, currentPsasProfile->psas_speed_stick_curve_max);
+        sbufWriteU8(dst, currentPsasProfile->psas_speed_curve_mode);
+        sbufWriteU8(dst, currentPsasProfile->psas_trim_enabled_mask);
+        sbufWriteU8(dst, currentPsasProfile->psas_trim_deadband);
+        sbufWriteU16(dst, currentPsasProfile->psas_trim_lowpass_time);
+        sbufWriteU8(dst, currentPsasProfile->psas_trim_rate);
+        sbufWriteU8(dst, currentPsasProfile->psas_trim_limit);
+        sbufWriteU16(dst, currentPsasProfile->psas_trim_tau_reset);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[0]);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[1]);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[2]);
+        break;
+#endif
     case MSP_ALTITUDE:
         sbufWriteU32(dst, getEstimatedAltitudeCm());
 #ifdef USE_VARIO
@@ -2802,6 +2859,11 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
                 case MSP2TEXT_BATTERY_PROFILE_NAME:
                     textVar = currentBatteryProfile->profileName;
                     break;
+#if ENABLE_PSAS
+                case MSP2TEXT_PSAS_PROFILE_NAME:
+                    textVar = currentPsasProfile->profileName;
+                    break;
+#endif
 
                 default:
                     return MSP_RESULT_ERROR;
@@ -3068,24 +3130,38 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                 value = 0;
             }
             changeBatteryProfile(value);
-        } else if ((value & RATEPROFILE_MASK) == 0) {
-            if (!ARMING_FLAG(ARMED)) {
-                if (value >= PID_PROFILE_COUNT) {
-                    value = 0;
-                }
-                changePidProfile(value);
-            }
-        } else {
+        } else if (value & RATEPROFILE_MASK) {
             value = value & ~RATEPROFILE_MASK;
 
             if (value >= CONTROL_RATE_PROFILE_COUNT) {
                 value = 0;
             }
             changeControlRateProfile(value);
+        } else if (value & PSASPROFILE_MASK) {
+#if ENABLE_PSAS
+            value = value & ~PSASPROFILE_MASK;
+
+            if (!ARMING_FLAG(ARMED)) {
+                if (value >= PSAS_PROFILE_COUNT) {
+                    value = 0;
+                }
+                changePsasProfile(value);
+            }
+#endif
+        } else {
+            if (!ARMING_FLAG(ARMED)) {
+                if (value >= PID_PROFILE_COUNT) {
+                    value = 0;
+                }
+                changePidProfile(value);
+            }
         }
         break;
 
     case MSP_COPY_PROFILE:
+        if (sbufBytesRemaining(src) < 3) {
+            return MSP_RESULT_ERROR;
+        }
         value = sbufReadU8(src);        // 0 = pid profile, 1 = control rate profile
         uint8_t dstProfileIndex = sbufReadU8(src);
         uint8_t srcProfileIndex = sbufReadU8(src);
@@ -3095,6 +3171,14 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         else if (value == 1) {
             copyControlRateProfile(dstProfileIndex, srcProfileIndex);
         }
+#if ENABLE_PSAS
+        else if (value == 2) {
+            if (ARMING_FLAG(ARMED)) {
+                return MSP_RESULT_ERROR;
+            }
+            psasCopyProfile(dstProfileIndex, srcProfileIndex);
+        }
+#endif
         break;
 
     case MSP_SET_RAW_RC:
@@ -4599,7 +4683,12 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                     textVar = batteryProfilesMutable(systemConfig()->activeBatteryProfile)->profileName;
                     textSpace = MAX_BATTERY_PROFILE_NAME_LENGTH;
                     break;
-
+#if ENABLE_PSAS
+                case MSP2TEXT_PSAS_PROFILE_NAME:
+                    textVar = currentPsasProfile->profileName;
+                    textSpace = sizeof(currentPsasProfile->profileName) - 1;
+                    break;
+#endif
                 case MSP2TEXT_CUSTOM_MSG_0:
                 case MSP2TEXT_CUSTOM_MSG_0 + 1:
                 case MSP2TEXT_CUSTOM_MSG_0 + 2:
@@ -4618,6 +4707,9 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             }
 
             const unsigned textLength = MIN(textSpace, sbufReadU8(src));
+            if (sbufBytesRemaining(src) < (int)textLength) {
+                return MSP_RESULT_ERROR;
+            }
             textVar[textLength] = '\0';
             sbufReadData(src, textVar, textLength);
 
@@ -4673,6 +4765,90 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         profile->consumptionWarningPercentage = consumptionWarnPct;
         break;
     }
+
+#if ENABLE_PSAS
+    case MSP_SET_PSAS_CONFIG: {
+        if (ARMING_FLAG(ARMED)) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint32_t expectedSize = 62;
+        if (dataSize < expectedSize) {
+            return MSP_RESULT_ERROR;
+        }
+        // Parse into a temporary copy so a rejected request leaves the live
+        // profile untouched.
+        psasProfile_t tempProfile = *currentPsasProfile;
+
+        tempProfile.psas_stick_gain[0] = sbufReadU8Constrained(src, PSAS_STICK_GAIN_MIN, PSAS_STICK_GAIN_MAX);
+        tempProfile.psas_stick_gain[1] = sbufReadU8Constrained(src, PSAS_STICK_GAIN_MIN, PSAS_STICK_GAIN_MAX);
+        tempProfile.psas_stick_gain[2] = MIN(sbufReadU8(src), PSAS_STICK_GAIN_MAX);
+        tempProfile.psas_damping_gain[0] = MIN(sbufReadU16(src), PSAS_DAMPING_GAIN_MAX);
+        tempProfile.psas_damping_gain[1] = MIN(sbufReadU16(src), PSAS_DAMPING_GAIN_MAX);
+        tempProfile.psas_damping_gain[2] = MIN(sbufReadU16(src), PSAS_DAMPING_GAIN_MAX);
+        tempProfile.psas_pitch_damping_filter_freq = MIN(sbufReadU16(src), PSAS_DAMPING_FILTER_FREQ_MAX);
+        tempProfile.psas_accel_z_filter_freq = MIN(sbufReadU8(src), PSAS_ACCEL_FILTER_FREQ_MAX);
+        tempProfile.psas_pitch_stability_gain = MIN(sbufReadU16(src), PSAS_STABILITY_GAIN_MAX);
+        tempProfile.psas_pitch_accel_p_gain = MIN(sbufReadU16(src), PSAS_PITCH_ACCEL_P_GAIN_MAX);
+        tempProfile.psas_pitch_accel_i_gain = MIN(sbufReadU8(src), PSAS_PITCH_ACCEL_I_GAIN_MAX);
+        tempProfile.psas_pitch_accel_max = sbufReadU8Constrained(src, PSAS_PITCH_POSITIVE_ACCEL_MIN, PSAS_PITCH_POSITIVE_ACCEL_MAX);
+        tempProfile.psas_pitch_accel_min = sbufReadU8Constrained(src, PSAS_PITCH_NEGATIVE_ACCEL_MIN, PSAS_PITCH_NEGATIVE_ACCEL_MAX);
+        tempProfile.psas_yaw_damping_filter_freq = MIN(sbufReadU16(src), PSAS_DAMPING_FILTER_FREQ_MAX);
+        tempProfile.psas_accel_y_filter_freq = MIN(sbufReadU8(src), PSAS_ACCEL_FILTER_FREQ_MAX);
+        tempProfile.psas_yaw_stability_gain = MIN(sbufReadU16(src), PSAS_STABILITY_GAIN_MAX);
+        tempProfile.psas_wing_load = MIN(sbufReadU16(src), PSAS_WING_LOAD_MAX);
+        tempProfile.psas_air_density = sbufReadU16Constrained(src, PSAS_AIR_DENSITY_MIN, PSAS_AIR_DENSITY_MAX);
+        tempProfile.psas_lift_c_limit = sbufReadU8Constrained(src, PSAS_LIFT_C_LIMIT_MIN, PSAS_LIFT_C_LIMIT_MAX);
+        tempProfile.psas_aoa_limiter_gain = MIN(sbufReadU8(src), PSAS_AOA_LIMITER_GAIN_MAX);
+        tempProfile.psas_lift_coef_filter_freq = sbufReadU8Constrained(src, PSAS_LIFT_COEF_FILTER_FREQ_MIN, PSAS_LIFT_COEF_FILTER_FREQ_MAX);
+        tempProfile.psas_aoa_limiter_forecast_time = MIN(sbufReadU8(src), PSAS_AOA_LIMITER_FORECAST_TIME_MAX);
+        tempProfile.psas_aoa_limiter_tau_return = sbufReadU8Constrained(src, PSAS_AOA_LIMITER_TAU_RETURN_MIN, PSAS_AOA_LIMITER_TAU_RETURN_MAX);
+        tempProfile.psas_servo_time = sbufReadU16Constrained(src, PSAS_SERVO_TIME_MIN, PSAS_SERVO_TIME_MAX);
+        tempProfile.psas_roll_yaw_clift_start = MIN(sbufReadU8(src), PSAS_LIFT_C_LIMIT_MAX);
+        tempProfile.psas_roll_yaw_clift_stop = MIN(sbufReadU8(src), PSAS_LIFT_C_LIMIT_MAX);
+        tempProfile.psas_roll_to_yaw_link = MIN(sbufReadU8(src), PSAS_ROLL_TO_YAW_LINK_MAX);
+        tempProfile.psas_speed_curve_enabled_mask = sbufReadU8(src) & PSAS_SPEED_CURVE_ENABLED_MASK_MAX;
+        tempProfile.psas_speed_optimum_vref = sbufReadU8Constrained(src, PSAS_SPEED_OPTIMUM_VREF_MIN, PSAS_SPEED_OPTIMUM_VREF_MAX);
+        tempProfile.psas_speed_main_curve_power =  sbufReadU8Constrained(src, PSAS_SPEED_CURVE_POWER_MIN, PSAS_SPEED_CURVE_POWER_MAX);
+        tempProfile.psas_speed_roll_stick_curve_power = sbufReadU8Constrained(src, PSAS_SPEED_CURVE_POWER_MIN, PSAS_SPEED_CURVE_POWER_MAX);
+        tempProfile.psas_speed_main_curve_min = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MINIMUM_MIN, PSAS_SPEED_CURVE_MINIMUM_MAX);
+        tempProfile.psas_speed_main_curve_max = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MAXIMUM_MIN, PSAS_SPEED_CURVE_MAXIMUM_MAX);
+        tempProfile.psas_speed_stick_curve_min = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MINIMUM_MIN, PSAS_SPEED_CURVE_MINIMUM_MAX);
+        tempProfile.psas_speed_stick_curve_max = sbufReadU16Constrained(src, PSAS_SPEED_CURVE_MAXIMUM_MIN, PSAS_SPEED_CURVE_MAXIMUM_MAX);
+        tempProfile.psas_speed_curve_mode = sbufReadLookupIndex(src, TABLE_PSAS_SPEED_CURVE_MODE);
+#ifndef USE_GPS
+        if (tempProfile.psas_speed_curve_mode == SPEED_CURVE_MODE_SPEED_GPS) {
+            return MSP_RESULT_ERROR;
+        }
+#endif
+#ifndef USE_PITOT
+        if (tempProfile.psas_speed_curve_mode == SPEED_CURVE_MODE_AIRSPEED_PITOT) {
+            return MSP_RESULT_ERROR;
+        }
+#endif
+        tempProfile.psas_trim_enabled_mask = sbufReadU8(src) & PSAS_TRIMMING_ENABLED_MASK_MAX;
+        tempProfile.psas_trim_deadband = sbufReadU8Constrained(src, PSAS_TRIM_DEADBAND_MIN, PSAS_TRIM_DEADBAND_MAX);
+        tempProfile.psas_trim_lowpass_time = sbufReadU16Constrained(src, PSAS_TRIM_LOWPASS_TIME_MIN, PSAS_TRIM_LOWPASS_TIME_MAX);
+        tempProfile.psas_trim_rate = sbufReadU8Constrained(src, PSAS_TRIM_RATE_MIN, PSAS_TRIM_RATE_MAX);
+        tempProfile.psas_trim_limit = sbufReadU8Constrained(src, PSAS_TRIMMING_OUTPUT_RANGE_MIN, PSAS_TRIMMING_OUTPUT_RANGE);
+        tempProfile.psas_trim_tau_reset = sbufReadU16Constrained(src, PSAS_TRIM_TAU_RESET_MIN, PSAS_TRIM_TAU_RESET_MAX);
+        tempProfile.psas_trim_neutral[0] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
+        tempProfile.psas_trim_neutral[1] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
+        tempProfile.psas_trim_neutral[2] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
+
+        // Commit only after validation succeeded.
+        *currentPsasProfile = tempProfile;
+        psasInit(currentPsasProfile);
+        break;
+    }
+
+    case MSP_SET_RESET_CURR_PSAS:
+        if (ARMING_FLAG(ARMED)) {
+            return MSP_RESULT_ERROR;
+        }
+        resetPsasProfile(currentPsasProfile);
+        psasInit(currentPsasProfile);
+        break;
+#endif
 
     case MSP_SET_WING: {
         const unsigned expectedSize =
