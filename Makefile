@@ -541,9 +541,12 @@ else
 	$(V1) $(OBJCOPY) -O binary $< $@
 endif
 
+ifneq ($(TARGET_PLATFORM),X32)
+HEX_START_FLAGS := --set-start 0x8000000
+endif
 $(TARGET_HEX): $(TARGET_ELF)
 	@echo "Creating HEX $(TARGET_HEX)" "$(STDOUT)"
-	$(V1) $(OBJCOPY) -O ihex --set-start 0x8000000 $< $@
+	$(V1) $(OBJCOPY) -O ihex $(HEX_START_FLAGS) $< $@
 
 $(TARGET_DFU): $(TARGET_HEX)
 	@echo "Creating DFU $(TARGET_DFU)" "$(STDOUT)"
