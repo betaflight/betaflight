@@ -59,6 +59,7 @@ static float validLiftCoefTime = 0.0f;
 static bool isEnabledAccelZController = false;
 static bool isEnabledLiftCoefEstimation = false;
 static bool isEnabledAoALimiter = false;
+static bool hasEnteredPsasOnce = false;
 
 static pt1Filter_t psasPitchDampingLowpass;
 static pt1Filter_t psasYawDampingLowpass;
@@ -200,6 +201,7 @@ void psasInit(const psasProfile_t *psasProfile)
     validLiftCoefTime = 0.0f;
 
     psasTrimmingInit(psasProfile);
+    hasEnteredPsasOnce = false;
 }
 
 void psasCopyProfile(uint8_t dstPsasProfileIndex, uint8_t srcPsasProfileIndex)
@@ -665,7 +667,10 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
             // trim before the first update so it is not re-applied and decayed.
             // TRIMMING_FIX and TRIMMING_ADJUSTMENT keep their output.
             psasTrimmingClearOutputIfOff();
-            psasTrimmingApplyEntryOffset(lastPidSum, psasRuntime.pidPassDeflection);
+            if (!hasEnteredPsasOnce) {
+                psasTrimmingApplyEntryOffset(lastPidSum, psasRuntime.pidPassDeflection);
+                hasEnteredPsasOnce = true;
+            }
             isActivePSAS = true;
         }
 
