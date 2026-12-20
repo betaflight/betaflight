@@ -1462,9 +1462,9 @@ TEST_F(PsasTest, EntryOffsetBumplessWithCenteredStick)
     profile.psas_trim_enabled_mask = 1 << FD_PITCH;
     profile.psas_trim_limit = 100;
     pidData[FD_PITCH].Sum = 350.0f;   // pidSumToPsasPercent(350) = 49
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);  // PID pass saw centered stick
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);  // PID pass saw centered stick
     setPsasTrimmingState(TRIMMING_FIX);  // freeze trimmer before first update
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1480,9 +1480,9 @@ TEST_F(PsasTest, EntryOffsetConvertsPidUnitsToPsasPercent)
     profile.psas_trim_enabled_mask = 1 << FD_PITCH;
     profile.psas_trim_limit = 100;
     pidData[FD_PITCH].Sum = 500.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);  // PID pass saw centered stick
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);  // PID pass saw centered stick
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1496,9 +1496,9 @@ TEST_F(PsasTest, EntryOffsetClampedToTrimLimit)
     profile.psas_trim_enabled_mask = 1 << FD_PITCH;
     profile.psas_trim_limit = 20;
     pidData[FD_PITCH].Sum = 500.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1513,10 +1513,10 @@ TEST_F(PsasTest, EntryOffsetAppliedToEnabledAxesOnly)
     profile.psas_trim_limit = 100;
     pidData[FD_ROLL].Sum = 350.0f;
     pidData[FD_PITCH].Sum = 350.0f;
-    psasNotifyPidPassStick(FD_ROLL, 0.0f, mockMicros);
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_ROLL, 0.0f, mockMicros);
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1551,9 +1551,9 @@ TEST_F(PsasTest, EntryOffsetAppliedWhenStickWithinDeadband)
     profile.psas_trim_deadband = 25;  // 2.5%
     testStickWithCurves[FD_PITCH] = 0.02f;
     pidData[FD_PITCH].Sum = 350.0f;
-    psasNotifyPidPassStick(FD_PITCH, 2.0f, mockMicros);   // 2% < 2.5%
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 2.0f, mockMicros);   // 2% < 2.5%
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1586,9 +1586,9 @@ TEST_F(PsasTest, EntryOffsetAppliedOncePerEntry)
     profile.psas_trim_enabled_mask = 1 << FD_PITCH;
     profile.psas_trim_limit = 100;
     pidData[FD_PITCH].Sum = 350.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
@@ -1607,9 +1607,9 @@ TEST_F(PsasTest, EntryOffsetNotRecomputedOnReentry)
     profile.psas_trim_enabled_mask = 1 << FD_PITCH;
     profile.psas_trim_limit = 100;
     pidData[FD_PITCH].Sum = 350.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
     EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));
@@ -1634,9 +1634,9 @@ TEST_F(PsasTest, EntryOffsetZeroKeepsProfileNeutral)
     profile.psas_trim_limit = 100;
     profile.psas_trim_neutral[FD_PITCH] = 15.0f;
     pidData[FD_PITCH].Sum = 0.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     setPsasTrimmingState(TRIMMING_FIX);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1652,9 +1652,9 @@ TEST_F(PsasTest, EntryOffsetDecaysToNeutralInOffState)
     profile.psas_trim_limit = 100;
     profile.psas_trim_tau_reset = 100;
     pidData[FD_PITCH].Sum = 500.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
     EXPECT_NEAR(psasData.pitch.trimming, 69.3f, 1e-4f);
@@ -1674,9 +1674,9 @@ TEST_F(PsasTest, EntryOffsetIsStartingPointInAdjustment)
     profile.psas_trim_limit = 100;
     profile.psas_trim_deadband = 25;
     pidData[FD_PITCH].Sum = 350.0f;
-    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
 
     startPsas();
+    psasNotifyPidPassStick(FD_PITCH, 0.0f, mockMicros);
     setPsasTrimmingState(TRIMMING_ADJUSTMENT);
     ASSERT_EQ(psasHandleMode(), PSAS_WORK);
 
@@ -1697,7 +1697,6 @@ TEST_F(PsasTest, EntryOffsetRejectedWhenPidPassStickWasDeflected)
     profile.psas_trim_limit = 100;
     profile.psas_trim_deadband = 25;
     pidData[FD_PITCH].Sum = 350.0f;
-    testRcDeflection[FD_PITCH] = 0.0f;                // stick released now
 
     startPsas();
     psasNotifyPidPassStick(FD_PITCH, 50.0f, mockMicros);  // PID pass saw stick deflected
