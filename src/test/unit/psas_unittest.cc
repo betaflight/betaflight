@@ -1743,3 +1743,26 @@ TEST_F(PsasTest, EntryOffsetAcceptedAfterStickTimeout)
 
     EXPECT_FLOAT_EQ(psasData.pitch.trimming, pidSumToPsasPercent(350.0f));  // accepted
 }
+
+// A retained pidData.Sum from a deflected PID pass must not become trim if
+// psasInit() runs before the first PSAS pass (e.g. a disarmed MSP refresh).
+// psasInit() invalidates the eligibility, so the entry offset is rejected
+// until a new PID pass records the stick state.
+TEST_F(PsasTest, RetainedPidSumRejectedAfterPsasInitWithoutNewPidPass)
+{
+    profile.psas_trim_enabled_mask = 1 << FD_PITCH;
+    profile.psas_trim_limit = 100;
+    profile.psas_trim_deadband = 25;
+    pidData[FD_PITCH].Sum = 350.0f;
+
+    // Deflected PID pass recorded rejecting eligibility.
+    psasNotifyPidPassStick(FD_PITCH, 50.0f, mockMicros);
+    // Disarmed MSP refresh calls psasInit() before the first PSAS pass.
+    psasInit(currentPsasProfile);
+    flightModeFlags = PSAS_MODE;
+    setPsasTrimmingState(TRIMMING_FIX);
+    ASSERT_EQ(psasHandleMode(), PSAS_WORK);
+
+    // Eligibility was invalidated by psasInit(); the retained sum is not used.
+    EXPECT_FLOAT_EQ(psasData.pitch.trimming, 0.0f);
+}
