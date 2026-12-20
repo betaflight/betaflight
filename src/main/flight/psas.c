@@ -59,13 +59,22 @@ static float validLiftCoefTime = 0.0f;
 static bool isEnabledAccelZController = false;
 static bool isEnabledLiftCoefEstimation = false;
 static bool isEnabledAoALimiter = false;
-static bool hasEnteredPsasOnce = false;
 
 static pt1Filter_t psasPitchDampingLowpass;
 static pt1Filter_t psasYawDampingLowpass;
 static pt1Filter_t psasLiftCoefLowpass;
 static pt1Filter_t psasAccelZLowpass;
 static pt1Filter_t psasAccelYLowpass;
+
+static bool hasEnteredPsasOnce = false;
+
+// Entry-gate eligibility per axis, updated from pid.c via
+// psasNotifyPidPassStick(). 100.0f means "not centered" (stick was above
+// deadband within PSAS_STICK_TIMEOUT_US), 0.0f means "centered".
+static float pidPassDeflection[XYZ_AXIS_COUNT];
+static uint32_t lastStickDeflectedTimeUs[XYZ_AXIS_COUNT];
+static bool stickDeflected[XYZ_AXIS_COUNT];
+static float trimDeadband;
 
 // Quantized speedRelation (x1000) used to compute the speed-curve gains.
 // Quantization lets the cache hit for float speed sources (pitot, TPA) whose
@@ -202,6 +211,12 @@ void psasInit(const psasProfile_t *psasProfile)
 
     psasTrimmingInit(psasProfile);
     hasEnteredPsasOnce = false;
+    trimDeadband = psasProfile->psas_trim_deadband * 0.1f;
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        pidPassDeflection[axis] = 0.0f;
+        lastStickDeflectedTimeUs[axis] = 0;
+        stickDeflected[axis] = false;
+    }
 }
 
 void psasCopyProfile(uint8_t dstPsasProfileIndex, uint8_t srcPsasProfileIndex)
@@ -224,6 +239,18 @@ static inline int16_t saturateToInt16(float value)
         return -32768;
     }
     return lrintf(value);
+}
+
+void psasNotifyPidPassStick(int axis, float stickPercent, timeUs_t now)
+{
+    if (stickPercent >= trimDeadband) {
+        lastStickDeflectedTimeUs[axis] = now;
+        stickDeflected[axis] = true;
+    }
+    const bool stickRecentlyDeflected =
+        stickDeflected[axis]
+        && (uint32_t)(now - lastStickDeflectedTimeUs[axis]) < PSAS_STICK_TIMEOUT_US;
+    pidPassDeflection[axis] = stickRecentlyDeflected ? 100.0f : 0.0f;
 }
 
 static void FAST_CODE_NOINLINE computeLiftCoefficient(float accelZ, float *liftCoef, float *liftCoefVelocity)
@@ -668,7 +695,7 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
             // TRIMMING_FIX and TRIMMING_ADJUSTMENT keep their output.
             psasTrimmingClearOutputIfOff();
             if (!hasEnteredPsasOnce) {
-                psasTrimmingApplyEntryOffset(lastPidSum, psasRuntime.pidPassDeflection);
+                psasTrimmingApplyEntryOffset(lastPidSum, pidPassDeflection);
                 hasEnteredPsasOnce = true;
             }
             isActivePSAS = true;
