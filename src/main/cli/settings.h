@@ -138,6 +138,10 @@ typedef enum {
     TABLE_SPA_MODE,
 #ifdef USE_LED_STRIP
     TABLE_LED_PROFILE,
+#ifdef USE_LED_STRIP_STATUS_MODE
+    TABLE_LED_PROFILE_RENDERER,
+#endif
+    TABLE_LED_BLINK_PATTERN,
     TABLE_LEDSTRIP_COLOR,
 #endif
     TABLE_GYRO_FILTER_DEBUG,
@@ -208,6 +212,9 @@ typedef enum {
     PROFILE_RATE_VALUE = (2 << VALUE_SECTION_OFFSET),
     HARDWARE_VALUE = (3 << VALUE_SECTION_OFFSET), // Part of the master section, but used for the hardware definition
     PROFILE_BATTERY_VALUE = (4 << VALUE_SECTION_OFFSET),
+#ifdef USE_LED_STRIP_STATUS_MODE
+    PROFILE_LED_VALUE = (5 << VALUE_SECTION_OFFSET),
+#endif
 
     // value mode, bits 6-8
     MODE_DIRECT = (0 << VALUE_MODE_OFFSET),

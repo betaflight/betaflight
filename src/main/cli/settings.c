@@ -480,11 +480,17 @@ static const char * const lookupTableSpaMode[] = {
 static const char * const lookupTableLEDProfile[] = {
     "RACE", "BEACON", "STATUS"
 };
+static const char * const lookupTableLEDProfileRenderer[] = {
+    "OVERLAY", "SIMPLE"
+};
 #else
 static const char * const lookupTableLEDProfile[] = {
     "RACE", "BEACON"
 };
 #endif
+static const char * const lookupTableLEDBlinkPattern[] = {
+    "AUTO", "FLASH", "DOUBLE"
+};
 #endif
 
 const char * const lookupTableLedstripColors[COLOR_COUNT] = {
@@ -738,6 +744,10 @@ const lookupTableEntry_t lookupTables[] = {
     LOOKUP_TABLE_ENTRY(lookupTableSpaMode),
 #ifdef USE_LED_STRIP
     LOOKUP_TABLE_ENTRY(lookupTableLEDProfile),
+#ifdef USE_LED_STRIP_STATUS_MODE
+    LOOKUP_TABLE_ENTRY(lookupTableLEDProfileRenderer),
+#endif
+    LOOKUP_TABLE_ENTRY(lookupTableLEDBlinkPattern),
     LOOKUP_TABLE_ENTRY(lookupTableLedstripColors),
 #endif
 
@@ -1638,6 +1648,23 @@ const clivalue_t valueTable[] = {
     { "ledstrip_brightness",        VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { LED_STRIP_BRIGHTNESS_MIN, LED_STRIP_BRIGHTNESS_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_brightness) },
     { "ledstrip_rainbow_delta",     VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { 0, HSV_HUE_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_rainbow_delta) },
     { "ledstrip_rainbow_freq",      VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { LED_STRIP_RAINBOW_FREQ_MIN, LED_STRIP_RAINBOW_FREQ_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_rainbow_freq) },
+    { "ledstrip_larson_step",       VAR_UINT8  | MASTER_VALUE, .config.minmaxUnsigned = { LED_LARSON_STEP_MIN, LED_LARSON_STEP_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_larson_step) },
+    { "ledstrip_blink_pattern",   VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_LED_BLINK_PATTERN }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_blink_pattern) },
+    { "ledstrip_blink_flash_ms",  VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { LED_BLINK_FLASH_MS_MIN, LED_BLINK_FLASH_MS_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_blink_flash_ms) },
+    { "ledstrip_blink_gap_ms",    VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { LED_BLINK_FLASH_MS_MIN, LED_BLINK_FLASH_MS_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_blink_gap_ms) },
+    { "ledstrip_blink_pause_ms",  VAR_UINT16 | MASTER_VALUE, .config.minmaxUnsigned = { LED_BLINK_PAUSE_MS_MIN_FLASH, LED_BLINK_PAUSE_MS_MAX }, PG_LED_STRIP_CONFIG, offsetof(ledStripConfig_t, ledstrip_blink_pause_ms) },
+#ifdef USE_LED_STRIP_STATUS_MODE
+    { "ledstrip_profile_name", VAR_UINT8 | PROFILE_LED_VALUE | MODE_STRING, .config.string = { 1, MAX_LED_PROFILE_NAME_LENGTH, STRING_FLAGS_NONE }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profileName) },
+    { "ledstrip_profile_renderer", VAR_UINT8 | PROFILE_LED_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_LED_PROFILE_RENDERER }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_renderer) },
+    { "ledstrip_profile_brightness", VAR_UINT8 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, 100 }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_brightness) },
+    { "ledstrip_profile_larson_step", VAR_UINT8 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, LED_LARSON_STEP_MAX }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_larson_step) },
+    { "ledstrip_profile_rainbow_delta", VAR_UINT16 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, HSV_HUE_MAX }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_rainbow_delta) },
+    { "ledstrip_profile_rainbow_freq", VAR_UINT16 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, LED_STRIP_RAINBOW_FREQ_MAX }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_rainbow_freq) },
+    { "ledstrip_profile_blink_pattern", VAR_UINT8 | PROFILE_LED_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_LED_BLINK_PATTERN }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_blink_pattern) },
+    { "ledstrip_profile_blink_flash_ms", VAR_UINT16 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, LED_BLINK_FLASH_MS_MAX }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_blink_flash_ms) },
+    { "ledstrip_profile_blink_gap_ms", VAR_UINT16 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, LED_BLINK_FLASH_MS_MAX }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_blink_gap_ms) },
+    { "ledstrip_profile_blink_pause_ms", VAR_UINT16 | PROFILE_LED_VALUE, .config.minmaxUnsigned = { 0, LED_BLINK_PAUSE_MS_MAX }, PG_LED_STRIP_STATUS_MODE_CONFIG, offsetof(ledStripStatusModeConfig_t, profile_blink_pause_ms) },
+#endif
 #endif
 
 // PG_TRANSPONDER_CONFIG

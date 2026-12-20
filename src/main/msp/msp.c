@@ -231,6 +231,14 @@ static bool fontHasBeenUpdated = false;
 
 static int mspDescriptor = 0;
 
+#ifdef USE_LED_STRIP_STATUS_MODE
+_Static_assert(3 + LED_STRIP_PROFILE_MSP_LED_CHUNK * 4 + MSP_MAX_HEADER_SIZE <= MSP_PORT_INBUF_SIZE,
+    "LED profile LED chunk does not fit MSP inBuf");
+_Static_assert(4 + LED_STRIP_PROFILE_MODE_COLOR_ENTRY_COUNT * 3 + MSP_MAX_HEADER_SIZE <= MSP_PORT_INBUF_SIZE,
+    "LED profile mode-color section does not fit MSP inBuf");
+
+#endif
+
 RAM_CODE mspDescriptor_t mspDescriptorAlloc(void)
 {
     return (mspDescriptor_t)mspDescriptor++;
@@ -2803,6 +2811,20 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
                     textVar = currentBatteryProfile->profileName;
                     break;
 
+#ifdef USE_LED_STRIP_STATUS_MODE
+                case MSP2TEXT_LED_STRIP_PROFILE_NAME: {
+                    if (sbufBytesRemaining(src) < 1) {
+                        return MSP_RESULT_ERROR;
+                    }
+                    const uint8_t profileIndex = sbufReadU8(src);
+                    if (profileIndex >= LED_PROFILE_COUNT) {
+                        return MSP_RESULT_ERROR;
+                    }
+                    textVar = ledStripProfileName(profileIndex);
+                    break;
+                }
+#endif
+
                 default:
                     return MSP_RESULT_ERROR;
             }
@@ -2819,7 +2841,64 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
         sbufWriteU8(dst, ledStripConfig()->ledstrip_brightness);
         sbufWriteU16(dst, ledStripConfig()->ledstrip_rainbow_delta);
         sbufWriteU16(dst, ledStripConfig()->ledstrip_rainbow_freq);
+        sbufWriteU8(dst, ledStripConfig()->ledstrip_larson_step);
+        sbufWriteU8(dst, ledStripConfig()->ledstrip_blink_pattern);
+        sbufWriteU16(dst, ledStripConfig()->ledstrip_blink_flash_ms);
+        sbufWriteU16(dst, ledStripConfig()->ledstrip_blink_gap_ms);
+        sbufWriteU16(dst, ledStripConfig()->ledstrip_blink_pause_ms);
         break;
+#endif
+
+#ifdef USE_LED_STRIP_STATUS_MODE
+    case MSP2_GET_LED_STRIP_PROFILE_COUNT:
+        sbufWriteU8(dst, LED_PROFILE_COUNT);
+        break;
+
+    case MSP2_GET_LED_STRIP_PROFILE_CONFIG: {
+        if (sbufBytesRemaining(src) < 2) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t profileIndex = sbufReadU8(src);
+        const uint8_t section = sbufReadU8(src);
+        if (profileIndex >= LED_PROFILE_COUNT || section >= LED_STRIP_PROFILE_MSP_SECTION_COUNT) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t start = sbufBytesRemaining(src) ? sbufReadU8(src) : 0;
+        const ledStripStatusModeConfig_t *profile = ledStripProfileConfig(profileIndex);
+        uint8_t count = 0;
+        sbufWriteU8(dst, profileIndex);
+        sbufWriteU8(dst, section);
+        sbufWriteU8(dst, start);
+        switch (section) {
+        case LED_STRIP_PROFILE_MSP_SECTION_LEDS:
+            if (start >= LED_STRIP_MAX_LENGTH) {
+                return MSP_RESULT_ERROR;
+            }
+            count = MIN((uint8_t)(LED_STRIP_MAX_LENGTH - start), (uint8_t)LED_STRIP_PROFILE_MSP_LED_CHUNK);
+            sbufWriteU8(dst, count);
+            ledStripProfileMspWriteLeds(dst, profile, start, count);
+            break;
+        case LED_STRIP_PROFILE_MSP_SECTION_COLORS:
+            count = LED_CONFIGURABLE_COLOR_COUNT;
+            sbufWriteU8(dst, count);
+            ledStripProfileMspWriteColors(dst, profile);
+            break;
+        case LED_STRIP_PROFILE_MSP_SECTION_MODE_COLORS:
+            count = LED_STRIP_PROFILE_MODE_COLOR_ENTRY_COUNT;
+            sbufWriteU8(dst, count);
+            ledStripProfileMspWriteModeColors(dst, profile);
+            break;
+        case LED_STRIP_PROFILE_MSP_SECTION_VALUES:
+            count = 1;
+            sbufWriteU8(dst, count);
+            ledStripProfileMspWriteValues(dst, profile);
+            break;
+        default:
+            return MSP_RESULT_ERROR;
+        }
+        UNUSED(count);
+        break;
+    }
 #endif
 
     case MSP2_BATTERY_PROFILE: {
@@ -4444,7 +4523,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
     case MSP_SET_LED_STRIP_CONFIG:
         {
             i = sbufReadU8(src);
-            if (i >= LED_STRIP_MAX_LENGTH || dataSize != (1 + 4)) {
+            if (i >= LED_STRIP_MAX_LENGTH || dataSize < (1 + 4) || dataSize > (1 + 4 + 1)) {
                 return MSP_RESULT_ERROR;
             }
 #ifdef USE_LED_STRIP_STATUS_MODE
@@ -4456,7 +4535,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
 #endif
             // API 1.41 - selected ledstrip_profile
             if (sbufBytesRemaining(src) >= 1) {
-                ledStripConfigMutable()->ledstrip_profile = sbufReadLookupIndex(src, TABLE_LED_PROFILE);
+                setLedProfile(sbufReadLookupIndex(src, TABLE_LED_PROFILE));
             }
         }
         break;
@@ -4469,7 +4548,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             int funIdx = sbufReadU8(src);
             int color = sbufReadU8(src);
 
-            if (!setModeColor(modeIdx, funIdx, color)) {
+            if (!setModeColorForProfile(LED_PROFILE_STATUS, modeIdx, funIdx, color)) {
                 return MSP_RESULT_ERROR;
             }
         }
@@ -4600,6 +4679,21 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                     textSpace = MAX_BATTERY_PROFILE_NAME_LENGTH;
                     break;
 
+#ifdef USE_LED_STRIP_STATUS_MODE
+                case MSP2TEXT_LED_STRIP_PROFILE_NAME: {
+                    if (sbufBytesRemaining(src) < 1) {
+                        return MSP_RESULT_ERROR;
+                    }
+                    const uint8_t profileIndex = sbufReadU8(src);
+                    if (profileIndex >= LED_PROFILE_COUNT) {
+                        return MSP_RESULT_ERROR;
+                    }
+                    textVar = ledStripProfileNameMutable(profileIndex);
+                    textSpace = MAX_LED_PROFILE_NAME_LENGTH;
+                    break;
+                }
+#endif
+
                 case MSP2TEXT_CUSTOM_MSG_0:
                 case MSP2TEXT_CUSTOM_MSG_0 + 1:
                 case MSP2TEXT_CUSTOM_MSG_0 + 2:
@@ -4617,9 +4711,19 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                     return MSP_RESULT_ERROR;
             }
 
-            const unsigned textLength = MIN(textSpace, sbufReadU8(src));
+            if (sbufBytesRemaining(src) < 1) {
+                return MSP_RESULT_ERROR;
+            }
+            const unsigned declaredLength = sbufReadU8(src);
+            if (sbufBytesRemaining(src) < (int)declaredLength) {
+                return MSP_RESULT_ERROR;
+            }
+            const unsigned textLength = MIN(textSpace, declaredLength);
             textVar[textLength] = '\0';
             sbufReadData(src, textVar, textLength);
+            if (declaredLength > textLength) {
+                sbufAdvance(src, declaredLength - textLength);
+            }
 
 #ifdef USE_OSD
             if (textType == MSP2TEXT_PILOT_NAME || textType == MSP2TEXT_CRAFT_NAME) {
@@ -4634,7 +4738,74 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         ledStripConfigMutable()->ledstrip_brightness = sbufReadU8Constrained(src, LED_STRIP_BRIGHTNESS_MIN, LED_STRIP_BRIGHTNESS_MAX);
         ledStripConfigMutable()->ledstrip_rainbow_delta = sbufReadU16Constrained(src, 0, HSV_HUE_MAX);
         ledStripConfigMutable()->ledstrip_rainbow_freq = sbufReadU16Constrained(src, LED_STRIP_RAINBOW_FREQ_MIN, LED_STRIP_RAINBOW_FREQ_MAX);
+        if (sbufBytesRemaining(src) >= 1) {
+            ledStripConfigMutable()->ledstrip_larson_step = sbufReadU8Constrained(src, LED_LARSON_STEP_MIN, LED_LARSON_STEP_MAX);
+        }
+        if (sbufBytesRemaining(src) >= 1) {
+            ledStripConfigMutable()->ledstrip_blink_pattern = sbufReadU8Constrained(src, LED_BLINK_PATTERN_AUTO, LED_BLINK_PATTERN_DOUBLE);
+        }
+        if (sbufBytesRemaining(src) >= 2) {
+            ledStripConfigMutable()->ledstrip_blink_flash_ms = sbufReadU16Constrained(src, LED_BLINK_FLASH_MS_MIN, LED_BLINK_FLASH_MS_MAX);
+        }
+        if (sbufBytesRemaining(src) >= 2) {
+            ledStripConfigMutable()->ledstrip_blink_gap_ms = sbufReadU16Constrained(src, LED_BLINK_FLASH_MS_MIN, LED_BLINK_FLASH_MS_MAX);
+        }
+        if (sbufBytesRemaining(src) >= 2) {
+            ledStripConfigMutable()->ledstrip_blink_pause_ms = sbufReadU16Constrained(src, LED_BLINK_PAUSE_MS_MIN_FLASH, LED_BLINK_PAUSE_MS_MAX);
+        }
         break;
+#endif
+
+#ifdef USE_LED_STRIP_STATUS_MODE
+    case MSP2_SET_LED_STRIP_PROFILE_CONFIG: {
+        if (sbufBytesRemaining(src) < 3) {
+            return MSP_RESULT_ERROR;
+        }
+        const uint8_t profileIndex = sbufReadU8(src);
+        const uint8_t section = sbufReadU8(src);
+        const uint8_t start = sbufReadU8(src);
+        if (profileIndex >= LED_PROFILE_COUNT || section >= LED_STRIP_PROFILE_MSP_SECTION_COUNT) {
+            return MSP_RESULT_ERROR;
+        }
+        ledStripStatusModeConfig_t *profile = ledStripProfileConfigMutable(profileIndex);
+        bool ok = false;
+        switch (section) {
+        case LED_STRIP_PROFILE_MSP_SECTION_LEDS: {
+            const int remaining = sbufBytesRemaining(src);
+            if (remaining <= 0 || (remaining % 4) != 0) {
+                return MSP_RESULT_ERROR;
+            }
+            ok = ledStripProfileMspReadLeds(src, profile, start, (uint8_t)(remaining / 4));
+            break;
+        }
+        case LED_STRIP_PROFILE_MSP_SECTION_COLORS:
+            ok = ledStripProfileMspReadColors(src, profile);
+            break;
+        case LED_STRIP_PROFILE_MSP_SECTION_MODE_COLORS:
+            ok = ledStripProfileMspReadModeColors(src, profile);
+            break;
+        case LED_STRIP_PROFILE_MSP_SECTION_VALUES: {
+            const int remaining = sbufBytesRemaining(src);
+            if (remaining != (int)LED_STRIP_PROFILE_MSP_VALUES_SIZE
+                && remaining != (int)(LED_STRIP_PROFILE_MSP_VALUES_SIZE + 1)) {
+                return MSP_RESULT_ERROR;
+            }
+            ok = ledStripProfileMspReadValues(src, profile);
+            break;
+        }
+        default:
+            return MSP_RESULT_ERROR;
+        }
+        if (!ok) {
+            return MSP_RESULT_ERROR;
+        }
+        if (section == LED_STRIP_PROFILE_MSP_SECTION_VALUES && sbufBytesRemaining(src) >= 1) {
+            setLedProfile(sbufReadU8(src));
+        } else if (profileIndex == ledStripConfig()->ledstrip_profile) {
+            syncActiveLedProfileConfig();
+        }
+        break;
+    }
 #endif
 
     case MSP2_SET_BATTERY_PROFILE: {

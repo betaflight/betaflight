@@ -35,6 +35,7 @@
 #include "config/config_streamer_impl.h"
 
 #include "pg/pg.h"
+#include "pg/pg_ids.h"
 #include "config/config.h"
 
 #ifdef CONFIG_IN_SDCARD
