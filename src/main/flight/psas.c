@@ -69,8 +69,11 @@ static pt1Filter_t psasAccelYLowpass;
 static bool hasEnteredPsasOnce = false;
 
 // Entry-gate eligibility per axis, updated from pid.c via
-// psasNotifyPidPassStick(). 100.0f means "not centered" (stick was above
-// deadband within PSAS_STICK_TIMEOUT_US), 0.0f means "centered".
+// psasNotifyPidPassStick(). 100.0f means "not centered": the stick was above
+// the deadband within PSAS_STICK_TIMEOUT_US, or no PID pass has recorded
+// stick state since psasInit(). 0.0f means "centered": a PID pass recorded a
+// centered stick.
+static float pidPassDeflection[XYZ_AXIS_COUNT];
 static float pidPassDeflection[XYZ_AXIS_COUNT];
 static uint32_t lastStickDeflectedTimeUs[XYZ_AXIS_COUNT];
 static bool stickDeflected[XYZ_AXIS_COUNT];
@@ -213,7 +216,10 @@ void psasInit(const psasProfile_t *psasProfile)
     hasEnteredPsasOnce = false;
     trimDeadband = psasProfile->psas_trim_deadband * 0.1f;
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-        pidPassDeflection[axis] = 0.0f;
+        // No PID pass has recorded eligibility since this init; treat the axis
+        // as "not centered" so a retained pidData.Sum cannot become an entry
+        // offset until a new PID pass records the stick state.
+        pidPassDeflection[axis] = 100.0f;
         lastStickDeflectedTimeUs[axis] = 0;
         stickDeflected[axis] = false;
     }
