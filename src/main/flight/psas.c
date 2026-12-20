@@ -247,9 +247,10 @@ void psasNotifyPidPassStick(int axis, float stickPercent, timeUs_t now)
         lastStickDeflectedTimeUs[axis] = now;
         stickDeflected[axis] = true;
     }
-    const bool stickRecentlyDeflected =
-        stickDeflected[axis]
-        && (uint32_t)(now - lastStickDeflectedTimeUs[axis]) < PSAS_STICK_TIMEOUT_US;
+    if (stickDeflected[axis] && (uint32_t)(now - lastStickDeflectedTimeUs[axis]) >= PSAS_STICK_TIMEOUT_US) {
+        stickDeflected[axis] = false;
+    }
+    const bool stickRecentlyDeflected = stickDeflected[axis];
     pidPassDeflection[axis] = stickRecentlyDeflected ? 100.0f : 0.0f;
 }
 
