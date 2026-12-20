@@ -21,6 +21,7 @@
 
 #pragma once
 #include "common/axis.h"
+#include "common/time.h"
 
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
@@ -31,6 +32,7 @@
 #define PSAS_PROFILE_COUNT 4
 #define MAX_PSAS_PROFILE_NAME_LENGTH 8u
 #define PSAS_OUTPUT_RANGE 100.0f
+#define PSAS_STICK_TIMEOUT_US 50000U  // 50 ms: covers RC smoothing decay after stick release
 
 #define PSAS_STICK_GAIN_MIN 5
 #define PSAS_STICK_GAIN_MAX 200
@@ -199,10 +201,14 @@ typedef struct psasRuntime_s {
     float roll_yaw_clift_stop;
     float roll_to_yaw_link;
     psas_speed_gains_t speed_gains;
-    float pidPassDeflection[XYZ_AXIS_COUNT]; // |stick| * 100 used for the last PID pass
 } psasRuntime_t;
-extern psasRuntime_t psasRuntime;
 
 void psasInit(const psasProfile_t *psasProfile);
 uint8_t psasHandleMode(void);
 void psasCopyProfile(uint8_t dstPsasProfileIndex, uint8_t srcPsasProfileIndex);
+// Called from pid.c once per axis per PID pass. Records the raw stick
+// deflection and updates the entry-gate eligibility with a timeout so that
+// the RC smoothing residual after a stick release is still treated as "not
+// centered" for the gate, without counting autopilot setpoints (the raw
+// stick is zero for yaw under autopilot, so the timer is not started).
+void psasNotifyPidPassStick(int axis, float stickPercent, timeUs_t now);
