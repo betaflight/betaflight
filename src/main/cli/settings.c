@@ -521,8 +521,21 @@ const char* const lookupTableFeedforwardAveraging[] = {
 };
 
 static const char* const lookupTableDshotBitbangedTimer[] = {
+#ifdef DSHOT_BITBANGED_TIMER_NAMES
+    DSHOT_BITBANGED_TIMER_NAMES
+#else
     "AUTO", "TIM1", "TIM8"
+#endif
 };
+
+#ifdef DSHOT_BITBANGED_TIMER_NAMES
+// CLI dumps made before the platform used its own timer names still say TIM1 / TIM8
+const lookupAlias_t lookupAliases[] = {
+    { TABLE_DSHOT_BITBANGED_TIMER, DSHOT_BITBANGED_TIMER_TIM1, "TIM1" },
+    { TABLE_DSHOT_BITBANGED_TIMER, DSHOT_BITBANGED_TIMER_TIM8, "TIM8" },
+};
+const uint8_t lookupAliasCount = ARRAYLEN(lookupAliases);
+#endif
 
 const char * const lookupTableOsdDisplayPortDevice[] = {
     "NONE", "AUTO", "MAX7456", "MSP", "FRSKYOSD", "FBOSD"
