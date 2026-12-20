@@ -66,6 +66,7 @@ extern "C" {
     void cliHelp(const char *cmdName, char *cmdline);
     int cliGetSettingIndex(char *name, uint8_t length);
     void *cliGetValuePointer(const clivalue_t *value);
+    bool valuePtrEqualsDefault(const clivalue_t *var, const void *ptr, const void *ptrDefault);
 
     typedef struct unitTest32_s {
         uint32_t u32;
@@ -178,6 +179,23 @@ TEST(CLIUnittest, TestCliSetStringNoFlags)
     EXPECT_EQ('L', data[4]);
     EXPECT_EQ('E', data[5]);
     EXPECT_EQ(0,   data[6]);
+}
+
+// Verifies that a string setting equals its default only when the full
+// string matches, not only the first character.
+TEST(CLIUnittest, TestStringEqualsDefaultComparesFullString)
+{
+    const clivalue_t *val = &valueTable[1]; // str_unit_test, maxlength 16
+    char def[16] = "USER1";
+    char same[16] = "USER1";
+    char sameFirstChar[16] = "UNIQUE";
+    char longer[16] = "USER12";
+    char empty[16] = "";
+
+    EXPECT_TRUE(valuePtrEqualsDefault(val, same, def));
+    EXPECT_FALSE(valuePtrEqualsDefault(val, sameFirstChar, def));
+    EXPECT_FALSE(valuePtrEqualsDefault(val, longer, def));
+    EXPECT_FALSE(valuePtrEqualsDefault(val, empty, def));
 }
 
 // Verifies that a write-once string setting ignores subsequent writes after
