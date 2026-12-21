@@ -57,15 +57,15 @@ TEST(DynNotchNoiseFloorUnittest, SharedNeighbourIsSubtractedOnce)
     std::vector<float> spectrum = flatSpectrum();
     spectrum[11] = 10.0f;
     spectrum[12] = 100.0f;
-    spectrum[13] = 100.0f;  // shared neighbour
+    spectrum[13] = 60.0f;   // shared neighbour, lower than both peaks
     spectrum[14] = 100.0f;
     spectrum[15] = 10.0f;
     const float threshold = noiseThreshold(spectrum, { 12, 14 }, { 100.0f, 100.0f });
 
-    // Floor window total: 29 bins of 1.0, with bins 11..15 replaced -> 29 + 9 + 99 + 99 + 99 + 9 = 344.
-    // Removed: peak 12: 0.75*10 + 100 + 0.75*100; peak 14: 100 + 0.75*10 (bin 13 is only taken out once).
-    // 344 - 182.5 - 107.5 = 54, divided by (29 floor bins - 2 peaks) = 27, doubled.
-    EXPECT_NEAR(2.0f * 54.0f / 27.0f, threshold, 1e-4f);
+    // Floor window total: 29 bins of 1.0, with bins 11..15 replaced -> 29 + 9 + 99 + 59 + 99 + 9 = 304.
+    // Removed: peak 12: 0.75*10 + 100 + 0.75*60; peak 14: 100 + 0.75*10 (bin 13 is only taken out once).
+    // 304 - 152.5 - 107.5 = 44, divided by (29 floor bins - 2 peaks) = 27, doubled.
+    EXPECT_NEAR(2.0f * 44.0f / 27.0f, threshold, 1e-4f);
 
     // The estimate is a power average, so it can never be zero or negative.
     EXPECT_GT(threshold, 0.0f);
