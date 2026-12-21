@@ -252,6 +252,7 @@ static const char compassBar[] = {
 static unsigned activeOsdElementCount = 0;
 static uint8_t activeOsdElementArray[OSD_ITEM_COUNT];
 static bool backgroundLayerSupported = false;
+static uint8_t cameraFrameRow;
 
 // Blink control
 #define OSD_BLINK_FREQUENCY_HZ 2
@@ -277,13 +278,16 @@ static bool displayPendingForeground;
 static bool displayPendingBackground;
 static char elementBuff[OSD_ELEMENT_BUFFER_LENGTH];
 
-// Return whether element is a SYS element and needs special handling
-#define IS_SYS_OSD_ELEMENT(item) (item >= OSD_SYS_GOGGLE_VOLTAGE) && (item <= OSD_SYS_FAN_SPEED)
-
 enum {UP, DOWN};
 
-static int osdDisplayWrite(osdElementParms_t *element, uint8_t x, uint8_t y, uint8_t attr, const char *s)
+static int osdDisplayWrite(osdElementParms_t *element, int x, int y, uint8_t attr, const char *s)
 {
+    // Clip graphic parts before converting their signed coordinates to uint8_t.
+    if ((x < 0 || x >= element->osdDisplayPort->cols || y < 0 || y >= element->osdDisplayPort->rows)
+        && osdElementIsGraphic(element->item)) {
+        return 0;
+    }
+
     if (IS_BLINK(element->item)) {
         attr |= DISPLAYPORT_BLINK;
     }
@@ -291,7 +295,7 @@ static int osdDisplayWrite(osdElementParms_t *element, uint8_t x, uint8_t y, uin
     return displayWrite(element->osdDisplayPort, x, y, attr, s);
 }
 
-static int osdDisplayWriteChar(osdElementParms_t *element, uint8_t x, uint8_t y, uint8_t attr, char c)
+static int osdDisplayWriteChar(osdElementParms_t *element, int x, int y, uint8_t attr, char c)
 {
     char buf[2];
 
@@ -940,43 +944,31 @@ static void osdElementCoreTemperature(osdElementParms_t *element)
 
 static void osdBackgroundCameraFrame(osdElementParms_t *element)
 {
-    static enum {TOP, MIDDLE, BOTTOM} renderPhase = TOP;
+    const uint8_t row = cameraFrameRow;
     const uint8_t xpos = element->elemPosX;
     const uint8_t ypos = element->elemPosY;
     const uint8_t width = constrain(osdConfig()->camera_frame_width, OSD_CAMERA_FRAME_MIN_WIDTH, OSD_CAMERA_FRAME_MAX_WIDTH);
     const uint8_t height = constrain(osdConfig()->camera_frame_height, OSD_CAMERA_FRAME_MIN_HEIGHT, OSD_CAMERA_FRAME_MAX_HEIGHT);
 
-    if (renderPhase != BOTTOM) {
-        // Rendering not yet complete
-        element->rendered = false;
-    }
-
-    if (renderPhase == MIDDLE) {
-        static uint8_t i = 1;
-
-        osdDisplayWriteChar(element, xpos, ypos + i, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
-        osdDisplayWriteChar(element, xpos + width - 1, ypos + i, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
-
-        element->drawElement = false;  // element already drawn
-
-        if (++i == height) {
-            i = 1;
-            renderPhase = BOTTOM;
-        }
+    if (row > 0 && row < height - 1) {
+        osdDisplayWriteChar(element, xpos, ypos + row, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
+        osdDisplayWriteChar(element, xpos + width - 1, ypos + row, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
+        element->drawElement = false;
     } else {
+        // The horizontal strips include both corners.
+        element->elemOffsetY = row;
         element->buff[0] = SYM_STICK_OVERLAY_CENTER;
         for (uint8_t i = 1; i < (width - 1); i++) {
             element->buff[i] = SYM_STICK_OVERLAY_HORIZONTAL;
         }
         element->buff[width - 1] = SYM_STICK_OVERLAY_CENTER;
         element->buff[width] = 0;  // string terminator
+    }
 
-        if (renderPhase == TOP) {
-            renderPhase = MIDDLE;
-        } else {
-            element->elemOffsetY = height - 1;
-            renderPhase = TOP;
-        }
+    if (++cameraFrameRow >= height) {
+        cameraFrameRow = 0;
+    } else {
+        element->rendered = false;
     }
 }
 
@@ -2420,6 +2412,8 @@ static void osdAddActiveElement(osd_items_e element)
 void osdAddActiveElements(void)
 {
     activeOsdElementCount = 0;
+    // A layout change can interrupt the frame between two rows.
+    cameraFrameRow = 0;
 
 #ifdef USE_ACC
     if (sensors(SENSOR_ACC)) {
@@ -2484,82 +2478,76 @@ void osdAddActiveElements(void)
 #endif
 }
 
-static bool osdDrawSingleElement(displayPort_t *osdDisplayPort, uint8_t item)
+static void osdDisplayElement(osdElementParms_t *element)
 {
-    // By default mark the element as rendered in case it's in the off blink state
-    activeElement.rendered = true;
-
-    if (!osdElementDrawFunction[item]) {
-        // Element has no drawing function
-        return true;
-    }
-
-    uint8_t elemPosX = OSD_X(osdElementConfig()->item_pos[item]);
-    uint8_t elemPosY = OSD_Y(osdElementConfig()->item_pos[item]);
-
-    if (displayExtended(osdDisplayPort, elemPosX, elemPosY, item, false /* not background */)) {
-        // Element has been handled by a specialised handler (e.g. artificial horizon by FBOSD framebuffer driver).
-        return true;
-    }
-
-    if (!osdDisplayPort->useDeviceBlink && BLINK(item)) {
-        return true;
-    }
-
-    activeElement.item = item;
-    activeElement.elemPosX = elemPosX;
-    activeElement.elemPosY = elemPosY;
-    activeElement.elemOffsetX = 0;
-    activeElement.elemOffsetY = 0;
-    activeElement.type = OSD_TYPE(osdElementConfig()->item_pos[item]);
-    activeElement.buff = elementBuff;
-    activeElement.osdDisplayPort = osdDisplayPort;
-    activeElement.drawElement = true;
-    activeElement.attr = DISPLAYPORT_SEVERITY_NORMAL;
-
-    // Call the element drawing function
-    if (IS_SYS_OSD_ELEMENT(item)) {
-        displaySys(osdDisplayPort, elemPosX, elemPosY, (displayPortSystemElement_e)(item - OSD_SYS_GOGGLE_VOLTAGE + DISPLAYPORT_SYS_GOGGLE_VOLTAGE));
-    } else {
-        osdElementDrawFunction[item](&activeElement);
-        if (activeElement.drawElement) {
-            displayPendingForeground = true;
+    int x = element->elemPosX + element->elemOffsetX;
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    if (element->alignment != OSD_ALIGN_LEFT) {
+        const int cols = element->osdDisplayPort->cols;
+        const int limit = element->osdDisplayPort->maxStringLength;
+        const int width = strnlen(element->buff, (limit) ? MIN(cols, limit) : cols);
+        element->buff[width] = '\0';
+        if (width > 0) {
+            // X is the anchor cell. For even widths, use the right of the two middle cells.
+            const int offset = (element->alignment == OSD_ALIGN_CENTER) ? width / 2 : width - 1;
+            x = constrain(x - offset, 0, cols - width);
         }
     }
-
-    return activeElement.rendered;
+#endif
+    osdDisplayWrite(element, x, element->elemPosY + element->elemOffsetY, element->attr, element->buff);
+    element->buff[0] = '\0';
 }
 
-static bool osdDrawSingleElementBackground(displayPort_t *osdDisplayPort, uint8_t item)
+static bool osdDrawSingleElement(displayPort_t *osdDisplayPort, uint8_t item, bool isBackground)
 {
-    if (!osdElementBackgroundFunction[item]) {
-        // Element has no background drawing function
+    const osdElementDrawFn draw = (isBackground) ? osdElementBackgroundFunction[item] : osdElementDrawFunction[item];
+    if (!draw) {
         return true;
     }
 
-    uint8_t elemPosX = OSD_X(osdElementConfig()->item_pos[item]);
-    uint8_t elemPosY = OSD_Y(osdElementConfig()->item_pos[item]);
+    const uint16_t position = osdElementConfig()->item_pos[item];
+    const uint8_t elemPosX = OSD_X(position);
+    const uint8_t elemPosY = OSD_Y(position);
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    // Native instruments use the raw position. Only the text renderer knows the width of the readout.
+    activeElement.alignment = osdGetElementAlignment(osdConfig(), item);
+    const bool useNative = activeElement.alignment == OSD_ALIGN_LEFT;
+#else
+    const bool useNative = true;
+#endif
+    if (useNative && displayExtended(osdDisplayPort, elemPosX, elemPosY, item, isBackground)) {
+        return true;
+    }
+
+    if (!isBackground && !osdDisplayPort->useDeviceBlink && BLINK(item)) {
+        return true;
+    }
 
     activeElement.item = item;
     activeElement.elemPosX = elemPosX;
     activeElement.elemPosY = elemPosY;
     activeElement.elemOffsetX = 0;
     activeElement.elemOffsetY = 0;
-    activeElement.type = OSD_TYPE(osdElementConfig()->item_pos[item]);
+    activeElement.type = OSD_TYPE(position);
     activeElement.buff = elementBuff;
     activeElement.osdDisplayPort = osdDisplayPort;
     activeElement.drawElement = true;
     activeElement.rendered = true;
     activeElement.attr = DISPLAYPORT_SEVERITY_NORMAL;
 
-    // Call the element background drawing function
-    if (displayExtended(osdDisplayPort, elemPosX, elemPosY, item, true /* is background */)) {
-        // Element has been handled by a specialised handler (e.g. sidebars by FBOSD framebuffer driver).
-        activeElement.rendered = true;
+    if (osdElementIsSys(item)) {
+        displaySys(osdDisplayPort, elemPosX, elemPosY, (displayPortSystemElement_e)(item - OSD_SYS_GOGGLE_VOLTAGE + DISPLAYPORT_SYS_GOGGLE_VOLTAGE));
     } else {
-        osdElementBackgroundFunction[item](&activeElement);
+        draw(&activeElement);
         if (activeElement.drawElement) {
-            displayPendingBackground = true;
+            if (isBackground && backgroundLayerSupported) {
+                // The next background draw reuses the buffer before the foreground pass starts.
+                osdDisplayElement(&activeElement);
+            } else if (isBackground) {
+                displayPendingBackground = true;
+            } else {
+                displayPendingForeground = true;
+            }
         }
     }
 
@@ -2592,13 +2580,7 @@ bool osdDisplayActiveElement(void)
 
     // If there's a previously drawn background string to be displayed, do that
     if (displayPendingBackground) {
-        osdDisplayWrite(&activeElement,
-                        activeElement.elemPosX + activeElement.elemOffsetX,
-                        activeElement.elemPosY + activeElement.elemOffsetY,
-                        activeElement.attr, activeElement.buff);
-
-        activeElement.buff[0] = '\0';
-
+        osdDisplayElement(&activeElement);
         displayPendingBackground = false;
 
         return displayPendingForeground;
@@ -2606,13 +2588,7 @@ bool osdDisplayActiveElement(void)
 
     // If there's a previously drawn foreground string to be displayed, do that
     if (displayPendingForeground) {
-        osdDisplayWrite(&activeElement,
-                        activeElement.elemPosX + activeElement.elemOffsetX,
-                        activeElement.elemPosY + activeElement.elemOffsetY,
-                        activeElement.attr, activeElement.buff);
-
-        activeElement.buff[0] = '\0';
-
+        osdDisplayElement(&activeElement);
         displayPendingForeground = false;
     }
 
@@ -2634,14 +2610,14 @@ bool osdDrawNextActiveElement(displayPort_t *osdDisplayPort)
     if (!backgroundLayerSupported && osdElementBackgroundFunction[item] && !backgroundRendered) {
         // If the background layer isn't supported then we
         // have to draw the element's static layer as well.
-        backgroundRendered = osdDrawSingleElementBackground(osdDisplayPort, item);
+        backgroundRendered = osdDrawSingleElement(osdDisplayPort, item, true);
 
         // After the background always come back to check for foreground
         return true;
     }
 
     // Only advance to the next element if rendering is complete
-    if (osdDrawSingleElement(osdDisplayPort, item)) {
+    if (osdDrawSingleElement(osdDisplayPort, item, false)) {
         // If rendering is complete then advance to the next element
 
         // Prepare to render the background of the next element
@@ -2755,7 +2731,7 @@ void osdDrawActiveElementsBackground(displayPort_t *osdDisplayPort)
             displayLayerSelect(osdDisplayPort, DISPLAYPORT_LAYER_BACKGROUND);
             displayClearScreen(osdDisplayPort, DISPLAY_CLEAR_WAIT);
             for (unsigned i = 0; i < activeOsdElementCount; i++) {
-                while (!osdDrawSingleElementBackground(osdDisplayPort, activeOsdElementArray[i]));
+                while (!osdDrawSingleElement(osdDisplayPort, activeOsdElementArray[i], true));
             }
             displayLayerSelect(osdDisplayPort, DISPLAYPORT_LAYER_FOREGROUND);
         } else {

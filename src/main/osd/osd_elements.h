@@ -35,9 +35,12 @@ typedef struct osdElementParms_s {
     uint8_t item;
     uint8_t elemPosX;
     uint8_t elemPosY;
-    uint8_t elemOffsetX;
-    uint8_t elemOffsetY;
+    int8_t elemOffsetX;
+    int8_t elemOffsetY;
     osdElementType_e type;
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    osdAlignment_e alignment;
+#endif
     char *buff;
     displayPort_t *osdDisplayPort;
     bool drawElement;

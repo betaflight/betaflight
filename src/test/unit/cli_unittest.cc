@@ -78,6 +78,22 @@ extern "C" {
         { .name = "wos_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, STRING_FLAGS_WRITEONCE }}, .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "u32_unit_test",     .type = VAR_UINT32 | MODE_DIRECT | MASTER_VALUE, .config = { .u32Max = UINT32_MAX },                     .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, u32) },
         { .name = "i32_unit_test",     .type = VAR_INT32  | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = 1000000 },                        .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, i32) },
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+        { .name = "osd_alignments", .type = VAR_UINT32 | MODE_ARRAY | MASTER_VALUE,
+          .config = { .array = { OSD_ALIGNMENT_WORDS } }, .pgn = PG_OSD_CONFIG,
+          .offset = offsetof(osdConfig_t, item_alignment) },
+#define OSD_POSITION_SETTING(key, item) \
+        { .name = key, .type = VAR_UINT16 | MASTER_VALUE, .config = { .minmaxUnsigned = { 0, OSD_POSCFG_MAX } }, \
+          .pgn = PG_OSD_ELEMENT_CONFIG, .offset = offsetof(osdElementConfig_t, item_pos[item]) }
+        OSD_POSITION_SETTING("osd_altitude_pos", OSD_ALTITUDE),
+        OSD_POSITION_SETTING("osd_home_dist_pos", OSD_HOME_DIST),
+        OSD_POSITION_SETTING("osd_camera_frame_pos", OSD_CAMERA_FRAME),
+        OSD_POSITION_SETTING("osd_sys_bitrate_pos", OSD_SYS_BITRATE),
+#ifdef USE_PITOT
+        OSD_POSITION_SETTING("osd_airspeed", OSD_AIRSPEED),
+#endif
+#undef OSD_POSITION_SETTING
+#endif
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
     const lookupTableEntry_t lookupTables[] = {};
@@ -94,6 +110,7 @@ extern "C" {
     gyro_t gyro;
 
     PG_REGISTER(osdConfig_t, osdConfig, PG_OSD_CONFIG, 0);
+    PG_REGISTER(osdElementConfig_t, osdElementConfig, PG_OSD_ELEMENT_CONFIG, 0);
     PG_REGISTER(batteryConfig_t, batteryConfig, PG_BATTERY_CONFIG, 0);
     PG_REGISTER(ledStripConfig_t, ledStripConfig, PG_LED_STRIP_CONFIG, 0);
     PG_REGISTER(ledStripStatusModeConfig_t, ledStripStatusModeConfig, PG_LED_STRIP_STATUS_MODE_CONFIG, 0);
@@ -433,8 +450,8 @@ const char * const shortGitRevision = "MASTER";
 //uint32_t serialRxBytesWaiting(const serialPort_t *) {return 0;}
 //uint8_t serialRead(serialPort_t *){return 0;}
 
-// Keep the CLI output, so that tests can examine the messages.
-static char cliOutput[256];
+// A full dump includes the mixer, LEDs and all receiver channels before the master settings.
+static char cliOutput[8192];
 static unsigned cliOutputLen = 0;
 
 static void cliOutputReset(void)
@@ -592,6 +609,72 @@ TEST(CLIUnittest, TestGetSettingByNameZeroBuffer)
 }
 
 #ifdef USE_MSP_CLI_COMMAND
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+TEST(CLIUnittest, OsdAlignmentUsesPositionNamesAndPreservesOtherItems)
+{
+    char buf[128];
+    ASSERT_TRUE(cliSetSettingByName("osd_alignments = 1,0,0,0,0,0,0,0"));
+    cliExecuteCommand("osd_align osd_altitude_pos right", buf, sizeof(buf));
+    ASSERT_GT(cliGetSettingByName("osd_alignments", buf, sizeof(buf)), 0);
+    EXPECT_STREQ("osd_alignments = 2147483649,0,0,0,0,0,0,0", buf);
+    cliExecuteCommand("osd_align osd_custom_msg4 CENTER", buf, sizeof(buf));
+#ifdef USE_PITOT
+    cliExecuteCommand("osd_align osd_airspeed RIGHT", buf, sizeof(buf));
+    EXPECT_EQ(OSD_ALIGN_RIGHT, osdGetElementAlignment(osdConfig(), OSD_AIRSPEED));
+#endif
+
+    cliOutputReset();
+    cliExecuteCommand("osd_align", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_altitude_pos RIGHT"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_home_dist_pos LEFT"));
+
+    cliOutputReset();
+    cliExecuteCommand("diff bare", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_altitude_pos RIGHT"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_custom_msg4 CENTER"));
+#ifdef USE_PITOT
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_airspeed RIGHT"));
+#endif
+    EXPECT_EQ(nullptr, strstr(cliOutput, "set osd_alignments"));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "osd_align osd_home_dist_pos"));
+
+    cliOutputReset();
+    cliExecuteCommand("dump bare", buf, sizeof(buf));
+    ASSERT_LT(cliOutputLen, sizeof(cliOutput) - 1);
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_altitude_pos RIGHT"));
+    EXPECT_NE(nullptr, strstr(cliOutput, "osd_align osd_home_dist_pos LEFT"));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "osd_align osd_camera_frame_pos"));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "osd_align osd_sys_bitrate_pos"));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "set osd_alignments"));
+
+    cliExecuteCommand("osd_align osd_altitude_pos LEFT", buf, sizeof(buf));
+    EXPECT_EQ(OSD_ALIGN_LEFT, osdGetElementAlignment(osdConfig(), OSD_ALTITUDE));
+    EXPECT_EQ(OSD_ALIGN_CENTER, osdGetElementAlignment(osdConfig(), OSD_CUSTOM_MSG3));
+    pgReset(pgFind(PG_OSD_CONFIG));
+}
+
+TEST(CLIUnittest, OsdAlignmentRejectsInvalidOrUnsupportedElements)
+{
+    char buf[128];
+    pgReset(pgFind(PG_OSD_CONFIG));
+    for (const char *command : {
+        "osd_align osd_altitude_pos",
+        "osd_align osd_altitude_pos RIGHT extra",
+        "osd_align osd_altitude_pos BAD",
+        "osd_align osd_altitude RIGHT",
+        "osd_align osd_camera_frame_pos RIGHT",
+        "osd_align osd_sys_bitrate_pos CENTER",
+        "osd_align osd_alignments RIGHT",
+    }) {
+        cliOutputReset();
+        cliExecuteCommand(command, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "ERROR")) << command;
+    }
+    ASSERT_GT(cliGetSettingByName("osd_alignments", buf, sizeof(buf)), 0);
+    EXPECT_STREQ("osd_alignments = 0,0,0,0,0,0,0,0", buf);
+}
+#endif
+
 // Reboot/mode-switch/passthrough commands must be refused: cliExecuteCommand runs them
 // against a NULL-vTable port, so reaching waitForSerialPortToFinishTransmitting() would fault.
 TEST(CLIUnittest, TestCliExecuteCommandRefusesDangerous)
