@@ -134,6 +134,7 @@ bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);
 bool flightPlanNavIsMissionPaused(void);
+bool flightPlanNavIsMissionReturning(void);
 // True while the stored mission is flown or a mission start waits to engage.
 bool flightPlanNavIsFlyingMission(void);
 // True while the executor holds where it finished the stored mission, until that mission changes.

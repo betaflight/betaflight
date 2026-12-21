@@ -2062,3 +2062,103 @@ TEST_F(FlightPlanRescueTest, EngageWithoutStagedRunsPgMission)
     // The PG waypoint's altitude (50 m AMSL) is nowhere near the rescue climb.
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 50.0f, 0.1f);
 }
+
+// --- RTL mission item ---
+
+// A craft at the waypoint before the RTL item, 30 m east of home: [FLYOVER here, RTL].
+class FlightPlanRtlItemTest : public FlightPlanRescueTest {
+protected:
+    void SetUp() override {
+        FlightPlanRescueTest::SetUp();
+        addWaypoint(0, gpsSol.llh.lon, 10000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 0, WAYPOINT_TYPE_RTL);
+        g_stubEstimate.position.v[ENU_E] = 30.0f * 100.0f;
+    }
+};
+
+TEST_F(FlightPlanRtlItemTest, MissionStopsAtTheWaypointBeforeIt)
+{
+    flightPlanNavEngage();
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 0);
+    EXPECT_NE(g_lastTarget.callback, nullptr);
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+}
+
+TEST_F(FlightPlanRtlItemTest, FliesTheRescueReturnWithoutLeavingTheMission)
+{
+    flightPlanNavEngage();
+    triggerReached();
+
+    EXPECT_TRUE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_TRUE(flightPlanNavIsMissionReturning());
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_FALSE(flightPlanNavIsMissionPaused());
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 1);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+    ASSERT_TRUE(g_lastTarget.valid);
+    EXPECT_NEAR(g_lastTarget.targetEfM.x, 30.0f, 0.1f);
+    EXPECT_NEAR(g_lastTarget.targetEfM.z, kDefaultReturnAltM, 0.1f);
+}
+
+TEST_F(FlightPlanRtlItemTest, CompletesTheMissionOnTouchdown)
+{
+    flightPlanNavEngage();
+    triggerReached();
+
+    triggerReached();
+    g_stubEstimate.position.v[ENU_E] = 0.0f;
+    g_stubMicros += 100'000;
+    flightPlanNavUpdate(g_stubMicros);
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+    EXPECT_FALSE(flightPlanNavIsMissionComplete());
+
+    g_stubEstimate.velocity.v[ENU_U] = -40.0f;
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubEstimate.velocity.v[ENU_U] = 0.0f;
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubMicros += 1'100'000;
+    flightPlanNavUpdate(g_stubMicros);
+
+    EXPECT_EQ(g_disarmCalls, 1);
+    EXPECT_EQ(g_lastDisarmReason, DISARM_REASON_LANDING);
+    EXPECT_TRUE(flightPlanNavIsMissionComplete());
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+    EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+}
+
+TEST_F(FlightPlanRtlItemTest, FailsafeFliesARescueAndPausesTheMission)
+{
+    flightPlanNavEngage();
+    triggerReached();
+    ASSERT_TRUE(flightPlanNavIsMissionReturning());
+
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+    EXPECT_TRUE(flightPlanNavIsMissionPaused());
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 1);
+}
+
+TEST_F(FlightPlanRtlItemTest, ContinueAfterAGuidedPauseReturnsAgain)
+{
+    flightPlanNavEngage();
+    triggerReached();
+    ASSERT_TRUE(flightPlanNavIsMissionReturning());
+
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+    EXPECT_TRUE(flightPlanNavIsMissionPaused());
+
+    ASSERT_TRUE(flightPlanNavResumeMission());
+    EXPECT_TRUE(flightPlanNavIsMissionReturning());
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 1);
+}
