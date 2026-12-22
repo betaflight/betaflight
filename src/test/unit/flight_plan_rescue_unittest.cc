@@ -2101,6 +2101,22 @@ TEST_F(FlightPlanRtlItemTest, FliesTheRescueReturnWithoutLeavingTheMission)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, kDefaultReturnAltM, 0.1f);
 }
 
+TEST_F(FlightPlanRtlItemTest, ArrivingAtSpeedClimbsWhereTheCraftStops)
+{
+    // Handed over still moving (into the arrival gate at speed), the return climbs where the craft
+    // comes to rest, not back at the waypoint.
+    flightPlanNavEngage();
+    g_stubEstimate.velocity.v[ENU_E] = 1000.0f;
+    attitude.values.yaw = 900;
+    triggerReached();
+
+    ASSERT_TRUE(flightPlanNavIsMissionReturning());
+    const float stopM = 10.0f * (10.0f / (2.0f * 9.80665f * tanf(35.0f * M_PIf / 180.0f)) + 0.15f);
+    EXPECT_NEAR(g_lastTarget.targetEfM.x, 30.0f + stopM, 0.01f);
+    EXPECT_NEAR(g_lastTarget.targetEfM.y, 0.0f, 0.01f);
+    EXPECT_NEAR(g_lastTarget.targetEfM.z, kDefaultReturnAltM, 0.1f);
+}
+
 TEST_F(FlightPlanRtlItemTest, AbortsWhenTheCraftCannotHoldPositionNearHome)
 {
     // The rescue gives a craft near home with no heading no plan; a return home cannot fly it either.
