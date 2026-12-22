@@ -2101,6 +2101,32 @@ TEST_F(FlightPlanRtlItemTest, FliesTheRescueReturnWithoutLeavingTheMission)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, kDefaultReturnAltM, 0.1f);
 }
 
+TEST_F(FlightPlanRtlItemTest, AbortsWhenTheCraftCannotHoldPositionNearHome)
+{
+    // The rescue gives a craft near home with no heading no plan; a return home cannot fly it either.
+    flightPlanNavEngage();
+    gpsSol.llh.lon = metresToLonUnits(3.0f);
+    g_stubEstimate.position.v[ENU_E] = 3.0f * 100.0f;
+    g_stubHeadingValid = false;
+    triggerReached();
+
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_HEADING);
+    EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+}
+
+TEST_F(FlightPlanRtlItemTest, AbortsWithoutAGpsFix)
+{
+    flightPlanNavEngage();
+    stateFlags &= ~GPS_FIX;
+    triggerReached();
+
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_ESTIMATOR);
+    EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
+}
+
 TEST_F(FlightPlanRtlItemTest, CompletesTheMissionOnTouchdown)
 {
     flightPlanNavEngage();

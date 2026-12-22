@@ -1616,9 +1616,10 @@ static void updateLegCarrot(float dtS, timeUs_t currentTimeUs, const positionEst
             positionNavSetMaxAngle(0.0f);
         }
     }
-    if (fp.legApproachDecelMps2 > 0.0f && !fp.legTurnIn) {
-        fp.carrotSpeedMps = fminf(fp.carrotSpeedMps,
-                                  positionNavApproachSpeedMps(fp.legCruiseMps, fp.legApproachDecelMps2, distM));
+    // A carrot leg with nothing to carry on to brakes onto its point as a point leg does.
+    const float approachDecelMps2 = (fp.legApproachDecelMps2 > 0.0f || haveNext) ? fp.legApproachDecelMps2 : FP_APPROACH_DECEL_MPS2;
+    if (approachDecelMps2 > 0.0f && !fp.legTurnIn) {
+        fp.carrotSpeedMps = fminf(fp.carrotSpeedMps, positionNavApproachSpeedMps(fp.legCruiseMps, approachDecelMps2, distM));
     }
     vector2Scale(&fp.carrotVelMps, &carrotDir, fp.carrotSpeedMps);
     placeCarrot(est, &fp.carrotEnuM);
@@ -2035,12 +2036,20 @@ static void flyMissionReturn(void)
         replaceWithRescuePlan(plan, count, true);
         return;
     }
-#endif
+    // With home set, the rescue builder only refuses a craft that cannot hold position, which a return
+    // home cannot fly either.
+    if (STATE(GPS_FIX_HOME)) {
+        abortMission(STATE(GPS_FIX) ? FP_ABORT_HEADING : FP_ABORT_ESTIMATOR);
+        return;
+    }
+#else
     if (STATE(GPS_FIX_HOME)) {
         injectReturnHomePlan(micros());
-    } else {
-        startLandingInPlace(micros());
+        fp.missionReturn = (fp.injectedCount > 0);
+        return;
     }
+#endif
+    startLandingInPlace(micros());
     fp.missionReturn = (fp.injectedCount > 0);
 }
 

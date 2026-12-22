@@ -42,7 +42,7 @@ typedef enum {
     FP_ABORT_ESTIMATOR,     // XY position estimate became invalid mid-mission
     FP_ABORT_STALLED,       // no progress toward the target within the stall window
     FP_ABORT_FLYAWAY,       // distance to target grew past the flyaway margin
-    FP_ABORT_HEADING,       // rescue heading recovery did not converge in time
+    FP_ABORT_HEADING,       // no heading to fly on: rescue heading recovery timed out, or an RTL item found none
     FP_ABORT_MAG_FAULT,     // course-over-ground disagreed with heading at speed: parked wings-level
 } flightPlanAbortReason_e;
 

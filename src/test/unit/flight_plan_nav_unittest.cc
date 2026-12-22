@@ -2660,6 +2660,30 @@ TEST_F(FlightPlanNavCarrotTest, FaceTargetLegHoldsStationUntilTheNoseComesRound)
     EXPECT_GT(g_lastTarget.targetEfM.y, 1.0f);             // now it translates
 }
 
+TEST_F(FlightPlanNavCarrotTest, FaceTargetLegBeforeAnRtlItemBrakesOntoTheWaypoint)
+{
+    // Nothing to carry on to: the leg slows into the waypoint as a point leg does, not across it at cruise.
+    addWaypointMetres(0.0f, 100.0f, 15000, WAYPOINT_TYPE_FLYOVER, WAYPOINT_YAW_FACE_TARGET);
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_RTL);
+    stateFlags |= GPS_FIX_HOME;
+    setCraftMetres(0.0f, 0.0f);
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+
+    float peakMps = 0.0f;
+    float closeMps = 0.0f;
+    for (int i = 0; i < 2000 && !flightPlanNavIsMissionReturning(); i++) {
+        followTheCarrot();
+        peakMps = fmaxf(peakMps, lastFfSpeedMps());
+        if (g_stubEstimate.position.v[ENU_N] > 92.0f * 100.0f) {
+            closeMps = fmaxf(closeMps, lastFfSpeedMps());
+        }
+    }
+    EXPECT_GT(peakMps, 5.0f);
+    EXPECT_LT(closeMps, 2.5f);
+    EXPECT_TRUE(flightPlanNavIsMissionReturning());
+}
+
 TEST_F(FlightPlanNavCarrotTest, FaceTargetLegSwingsTheNoseOnlyOnceTheCraftHasBraked)
 {
     // Dispatched flying away from its target (a geofence return): the nose holds where it is while
