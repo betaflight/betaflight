@@ -283,6 +283,7 @@ static struct {
     bool guidedPausedMission;   // and it took over a mission that can resume
     bool missionStartPending;   // the mission was started while idle and runs at the next engage
     bool missionComplete;       // the stored mission ran to its end and has not changed since
+    bool missionReturn;         // the injected plan is the return an RTL item in the stored mission flies
     float guidedOrbitRadiusM;   // 0: the configured hold radius; positive orbits clockwise
 
 #if ENABLE_RESCUE_PLAN
@@ -374,6 +375,8 @@ static flightPlanWaypointReachedFn reachedListener = NULL;
 static void onWaypointReached(void *userData);
 static void clearModifierState(void);
 static void clearLegYawState(void);
+static void leaveRescuePlan(void);
+static void flyMissionReturn(void);
 #if ENABLE_RESCUE_PLAN
 static uint8_t buildRescuePlan(waypoint_t out[FP_INJECTED_PLAN_MAX], bool climbInPlace);
 #endif
@@ -421,6 +424,11 @@ static const waypoint_t *currentWaypoint(void)
 static bool missionRunning(void)
 {
     return fp.active && fp.injectedCount == 0 && fp.state != FP_NAV_COMPLETE;
+}
+
+static bool missionReturning(void)
+{
+    return fp.active && fp.missionReturn;
 }
 
 static void rememberMissionIndex(void)
@@ -492,6 +500,18 @@ static float holdPatternRadiusM(void)
 }
 #endif
 
+static bool waypointIsModifier(uint8_t type)
+{
+    switch (type) {
+    case WAYPOINT_TYPE_ALT_CHANGE:
+    case WAYPOINT_TYPE_DELAY:
+    case WAYPOINT_TYPE_YAW_RATE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // The next positional (non-modifier) waypoint at or after `from`, or NULL if the
 // plan has none left. Modifier records (ALT_CHANGE/DELAY/YAW_RATE) carry no
 // coordinates, so the corner geometry and the pass-through/last-leg decision
@@ -500,16 +520,18 @@ static uint8_t nextPositionalIndex(uint8_t from)
 {
     for (uint8_t i = from; i < activePlanCount(); i++) {
         const waypoint_t *wp = activePlanWaypoint(i);
-        if (wp != NULL && wp->type < WAYPOINT_TYPE_ALT_CHANGE) {
+        if (wp != NULL && !waypointIsModifier(wp->type)) {
             return i;
         }
     }
     return activePlanCount();
 }
 
+// An RTL item has no point to fly through, so the leg before it is a last leg and stops, as in ArduCopter.
 static const waypoint_t *nextPositionalWaypoint(uint8_t from)
 {
-    return activePlanWaypoint(nextPositionalIndex(from));
+    const waypoint_t *wp = activePlanWaypoint(nextPositionalIndex(from));
+    return (wp != NULL && wp->type == WAYPOINT_TYPE_RTL) ? NULL : wp;
 }
 
 // A FLYOVER or FLYBY that has a duration is a timed waypoint. The aircraft stops
@@ -628,6 +650,12 @@ static const waypoint_t *drainModifiers(void)
 // otherwise keep the autopilot steering to it until the mode is switched off.
 static void completePlan(void)
 {
+    if (fp.missionReturn) {
+        fp.missionReturn = false;
+        leaveRescuePlan();
+        fp.injectedCount = 0;
+        fp.currentIndex = fp.missionIndex;
+    }
     if (fp.injectedCount == 0) {
         resetMission();
         fp.missionComplete = true;
@@ -814,6 +842,10 @@ static bool dispatchWaypoint(void)
     if (wp == NULL) {
         completePlan();
         return false;
+    }
+    if (wp->type == WAYPOINT_TYPE_RTL) {
+        flyMissionReturn();
+        return true;
     }
 
     // Apply the staged altitude override before computing the ENU target.
@@ -1052,9 +1084,10 @@ static bool dispatchWaypoint(void)
 }
 
 #if ENABLE_RESCUE_PLAN
-static void replaceWithRescuePlan(const waypoint_t *plan, uint8_t count)
+static void replaceWithRescuePlan(const waypoint_t *plan, uint8_t count, bool missionReturn)
 {
     rememberMissionIndex();
+    fp.missionReturn = missionReturn;
     fp.isGuidedPlan = false;
     captureAltitudeFrame();
     memcpy(fp.injected, plan, count * sizeof(plan[0]));
@@ -1099,7 +1132,7 @@ static void abortMission(flightPlanAbortReason_e reason)
         const uint8_t count = buildRescuePlan(plan, false);
         if (count > 0) {
             keepReturnAltitude(plan, count);
-            replaceWithRescuePlan(plan, count);
+            replaceWithRescuePlan(plan, count, fp.missionReturn);
             fp.rescueDirect = true;
             return;
         }
@@ -1352,7 +1385,7 @@ static void updateLegCarrot(float dtS, timeUs_t currentTimeUs, const positionEst
     vector2_t next = wp;
     bool haveNext = false;
     const uint8_t nextIndex = nextPositionalIndex(fp.currentIndex + 1);
-    const waypoint_t *nextWp = activePlanWaypoint(nextIndex);
+    const waypoint_t *nextWp = nextPositionalWaypoint(nextIndex);
     if (nextWp != NULL) {
         vector3_t nextEnuM;
         waypoint_t effNext = *nextWp;
@@ -1583,9 +1616,10 @@ static void updateLegCarrot(float dtS, timeUs_t currentTimeUs, const positionEst
             positionNavSetMaxAngle(0.0f);
         }
     }
-    if (fp.legApproachDecelMps2 > 0.0f && !fp.legTurnIn) {
-        fp.carrotSpeedMps = fminf(fp.carrotSpeedMps,
-                                  positionNavApproachSpeedMps(fp.legCruiseMps, fp.legApproachDecelMps2, distM));
+    // A carrot leg with nothing to carry on to brakes onto its point as a point leg does.
+    const float approachDecelMps2 = (fp.legApproachDecelMps2 > 0.0f || haveNext) ? fp.legApproachDecelMps2 : FP_APPROACH_DECEL_MPS2;
+    if (approachDecelMps2 > 0.0f && !fp.legTurnIn) {
+        fp.carrotSpeedMps = fminf(fp.carrotSpeedMps, positionNavApproachSpeedMps(fp.legCruiseMps, approachDecelMps2, distM));
     }
     vector2Scale(&fp.carrotVelMps, &carrotDir, fp.carrotSpeedMps);
     placeCarrot(est, &fp.carrotEnuM);
@@ -1942,7 +1976,7 @@ bool flightPlanNavStageRescuePlan(void)
     fp.rescueDirect = false;
     if (fp.active) {
         // Already flying (rx-loss during a mission): replace it immediately.
-        replaceWithRescuePlan(plan, count);
+        replaceWithRescuePlan(plan, count, false);
         return true;
     }
 
@@ -1953,7 +1987,7 @@ bool flightPlanNavStageRescuePlan(void)
 
 bool flightPlanNavIsRescuePlanActive(void)
 {
-    return fp.active && fp.isRescuePlan;
+    return fp.active && fp.isRescuePlan && !fp.missionReturn;
 }
 
 // Altitude-only fallback descent. Runs independently of the executor (fp.active):
@@ -1989,6 +2023,35 @@ bool flightPlanNavIsRescueDescentActive(void)
     return fp.rescueDescentActive;
 }
 #endif // ENABLE_RESCUE_PLAN
+
+// An RTL item flies the return RTL mode flies without leaving the mission, as ArduCopter's
+// ModeAuto::do_RTL does, and the mission completes on its touchdown.
+static void flyMissionReturn(void)
+{
+#if ENABLE_RESCUE_PLAN
+    waypoint_t plan[FP_INJECTED_PLAN_MAX];
+    const uint8_t count = buildRescuePlan(plan, true);
+    if (count > 0) {
+        fp.rescueDirect = false;
+        replaceWithRescuePlan(plan, count, true);
+        return;
+    }
+    // With home set, the rescue builder only refuses a craft that cannot hold position, which a return
+    // home cannot fly either.
+    if (STATE(GPS_FIX_HOME)) {
+        abortMission(STATE(GPS_FIX) ? FP_ABORT_HEADING : FP_ABORT_ESTIMATOR);
+        return;
+    }
+#else
+    if (STATE(GPS_FIX_HOME)) {
+        injectReturnHomePlan(micros());
+        fp.missionReturn = (fp.injectedCount > 0);
+        return;
+    }
+#endif
+    startLandingInPlace(micros());
+    fp.missionReturn = (fp.injectedCount > 0);
+}
 
 static void checkGeofence(timeUs_t currentTimeUs)
 {
@@ -2379,6 +2442,7 @@ void flightPlanNavInit(void)
     fp.guidedPausedMission = false;
     fp.missionStartPending = false;
     fp.missionComplete = false;
+    fp.missionReturn = false;
     fp.guidedOrbitRadiusM = 0.0f;
     fp.patternPending = false;
     fp.patternActive = false;
@@ -2415,6 +2479,7 @@ void flightPlanNavEngage(void)
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
     fp.missionStartPending = false;
+    fp.missionReturn = false;
     if (!guided) {
         fp.injectedCount = 0;
     }
@@ -2483,6 +2548,7 @@ void flightPlanNavDisengage(void)
     fp.active = false;
     fp.state = FP_NAV_IDLE;
     fp.injectedCount = 0;
+    fp.missionReturn = false;
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
     fp.patternPending = false;
@@ -2536,6 +2602,7 @@ bool flightPlanNavMayReplacePlan(void)
 static void loadInjectedPlan(const waypoint_t *waypoints, uint8_t count)
 {
     rememberMissionIndex();
+    fp.missionReturn = false;
     memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
     fp.injectedCount = count;
     fp.currentIndex = 0;
@@ -2579,7 +2646,7 @@ bool flightPlanNavSetGuidedPlan(const waypoint_t *waypoints, uint8_t count, floa
         return true;
     }
     if (!fp.isGuidedPlan) {
-        fp.guidedPausedMission = missionRunning();
+        fp.guidedPausedMission = missionRunning() || missionReturning();
     }
     leaveRescuePlan();
     loadInjectedPlan(waypoints, count);
@@ -2620,6 +2687,7 @@ bool flightPlanNavIsGuidedLanding(void)
 static void restartMissionAt(uint8_t index)
 {
     fp.injectedCount = 0;
+    fp.missionReturn = false;
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
     fp.currentIndex = index;
@@ -2660,7 +2728,7 @@ bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm)
         const waypoint_t *wp = &config->waypoints[i];
         if (wp->type == WAYPOINT_TYPE_ALT_CHANGE) {
             altChange = wp;
-        } else if (wp->type < WAYPOINT_TYPE_ALT_CHANGE) {
+        } else if (!waypointIsModifier(wp->type)) {
             if (wp->type != WAYPOINT_TYPE_TAKEOFF) {
                 return false;
             }
@@ -2695,12 +2763,17 @@ uint8_t flightPlanNavGetMissionIndex(void)
 
 bool flightPlanNavIsMissionPaused(void)
 {
-    return fp.missionPaused && !missionRunning();
+    return fp.missionPaused && !missionRunning() && !missionReturning();
 }
 
 bool flightPlanNavIsFlyingMission(void)
 {
-    return missionRunning() || fp.missionStartPending;
+    return missionRunning() || missionReturning() || fp.missionStartPending;
+}
+
+bool flightPlanNavIsMissionReturning(void)
+{
+    return missionReturning();
 }
 
 bool flightPlanNavIsMissionComplete(void)
