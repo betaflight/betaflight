@@ -5049,16 +5049,43 @@ RAM_CODE static void cliRateProfile(const char *cmdName, char *cmdline)
 }
 
 #if ENABLE_PSAS
+static bool parse_profile_arg(const char *arg, int *profile, int profilesCount)
+{
+    char *end = NULL;
+    long value;
+
+    if (arg == NULL || *arg == '\0')
+        return false;
+
+    errno = 0;
+    value = strtol(arg, &end, 10);
+
+    if (end == arg || *end != '\0')
+        return false;
+
+    if (errno == ERANGE ||
+        value < 0 ||
+        value >= profilesCount)
+        return false;
+
+    *profile = (int)value;
+    return true;
+}
+
 RAM_CODE static void cliPsasProfile(const char *cmdName, char *cmdline)
 {
     if (isEmpty(cmdline)) {
         cliPrintLinef("psas_profile %d", getPsasProfileIndexToUse());
         return;
     } else {
-        const int i = atoi(cmdline);
-        if (i >= 0 && i < PSAS_PROFILE_COUNT && !ARMING_FLAG(ARMED)) {
-            changePsasProfile(i);
-            cliPsasProfile(cmdName, "");
+        int profileNum;
+        if (parse_profile_arg(cmdline, &profileNum, PSAS_PROFILE_COUNT)) {
+            if (!ARMING_FLAG(ARMED)) {
+                changePsasProfile(profileNum);
+                cliPsasProfile(cmdName, "");
+            } else {
+                cliPrintErrorLinef(cmdName, "Disarm before profiles change!");
+            }
         } else {
             cliPrintErrorLinef(cmdName, "PSAS PROFILE OUTSIDE OF [0..%d]", PSAS_PROFILE_COUNT - 1);
         }
