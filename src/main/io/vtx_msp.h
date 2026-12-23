@@ -34,10 +34,11 @@ typedef enum {
 } mspVtxStatus_e;
 
 bool vtxMspInit(void);
+void vtxMspOnDisarm(void);
 void setMspVtxDeviceStatusReady(const int descriptor);
 
 /** Returns true while the MSP disarm delay is active, keeping VTX armed status reported. */
 bool isMspArmedDelayActive(timeUs_t currentTimeUs);
 
-/** Returns true if the given MSP descriptor corresponds to the VTX MSP port. */
+/** Only the direct VTX serial port can receive delayed BOXARM status. */
 bool isVtxMspDescriptor(mspDescriptor_t descriptor);
