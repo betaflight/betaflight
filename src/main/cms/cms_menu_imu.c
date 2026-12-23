@@ -158,10 +158,14 @@ static const void *cmsx_menuImu_onExit(displayPort_t *pDisp, const OSD_Entry *se
     UNUSED(pDisp);
     UNUSED(self);
 
-    changePidProfile(pidProfileIndex);
+    if (!ARMING_FLAG(ARMED)) {
+        changePidProfile(pidProfileIndex);
+    }
     changeControlRateProfile(rateProfileIndex);
 #if ENABLE_PSAS
-    changePsasProfile(getCurrentPsasProfileIndex());
+    if (!ARMING_FLAG(ARMED)) {
+        changePsasProfile(getCurrentPsasProfileIndex());
+    }
 #endif
 
     return NULL;
