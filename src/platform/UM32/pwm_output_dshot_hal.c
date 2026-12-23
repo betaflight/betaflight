@@ -49,6 +49,10 @@
 #include "platform/timer.h"
 #include "drivers/system.h"
 
+// DMA handshake of each motor, from the DMA spec of the selected dmaopt.
+// Do not use timerHardware->dmaChannelConfigured. It holds the handshake of
+// the dmaopt in the timer table, and the user can select a different dmaopt.
+static FAST_DATA_ZERO_INIT uint8_t dmaMotorHandshake[MAX_SUPPORTED_MOTORS];
 
 #ifdef USE_DSHOT_TELEMETRY
 
@@ -107,7 +111,7 @@ void pwmDshotSetDirectionOutput(
         motor->dmaInitStruct.SrcInc = LL_DMA_SRCINC_INC;
         motor->dmaInitStruct.DstInc = LL_DMA_DSTINC_NOC;
         motor->dmaInitStruct.SrcPer = DMA_SRC_HANDSHAKING(DMA_Handshake_Rev);
-        motor->dmaInitStruct.DstPer = DMA_DST_HANDSHAKING(timerHardware->dmaChannelConfigured);
+        motor->dmaInitStruct.DstPer = DMA_DST_HANDSHAKING(dmaMotorHandshake[motor->index]);
     }
 
     xLL_EX_DMA_Init(motor->dmaRef, pDmaInit);
@@ -140,7 +144,7 @@ FAST_CODE static void pwmDshotSetDirectionInput(
     motor->dmaInitStruct.DstAddress = (uint32_t)motor->dmaBuffer;
     motor->dmaInitStruct.SrcInc = LL_DMA_SRCINC_NOC;
     motor->dmaInitStruct.DstInc = LL_DMA_DSTINC_INC;
-    motor->dmaInitStruct.SrcPer = DMA_SRC_HANDSHAKING(timerHardware->dmaChannelConfigured);
+    motor->dmaInitStruct.SrcPer = DMA_SRC_HANDSHAKING(dmaMotorHandshake[motor->index]);
     motor->dmaInitStruct.DstPer = DMA_DST_HANDSHAKING(DMA_Handshake_Rev);
     xLL_EX_DMA_Init(motor->dmaRef, pDmaInit);
 }
@@ -256,6 +260,7 @@ bool pwmDshotMotorHardwareConfig(const timerHardware_t *timerHardware, uint8_t m
         if (dmaSpec != NULL) {
             dmaRef = dmaSpec->ref;
             dmaChannel = DMA_CODE_CHANNEL(dmaSpec->code);
+            dmaMotorHandshake[motorIndex] = dmaSpec->channel;
         }
     }
 
@@ -419,7 +424,7 @@ bool pwmDshotMotorHardwareConfig(const timerHardware_t *timerHardware, uint8_t m
 #endif
     {
         DMAINIT.SrcPer          = DMA_SRC_HANDSHAKING(DMA_Handshake_Rev);
-        DMAINIT.DstPer          = DMA_DST_HANDSHAKING(timerHardware->dmaChannelConfigured);
+        DMAINIT.DstPer          = DMA_DST_HANDSHAKING(dmaMotorHandshake[motorIndex]);
         DMAINIT.NbData          = dshotBufferSize;
     }
     DMAINIT.SrcReload           = LL_DMA_SRC_RELOAD_DISABLE;
