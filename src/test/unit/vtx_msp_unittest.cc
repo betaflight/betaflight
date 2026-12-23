@@ -25,6 +25,7 @@ extern "C" {
 
     #include "common/time.h"
     #include "drivers/vtx_common.h"
+    #include "drivers/vtx_table.h"
     #include "fc/runtime_config.h"
     #include "io/serial.h"
     #include "io/vtx.h"
@@ -34,6 +35,7 @@ extern "C" {
     #include "rx/rx.h"
 
     static uint8_t mspFrame[15];
+    bool cliMode;
     extern mspVtxStatus_e mspVtxStatus;
     void prepareMspFrame(uint8_t *mspFrame, const timeUs_t currentTimeUs);
 }
@@ -53,6 +55,7 @@ protected:
     void SetUp() override
     {
         pgResetAll();
+        cliMode = false;
         armingFlags = 0;
         vtxMspOnDisarm();
         mspVtxStatus = MSP_VTX_STATUS_OFFLINE;
@@ -136,6 +139,72 @@ TEST_F(VtxMspUnitTest, OfflineTaskExpiresDelayWithoutStatusRequests)
     EXPECT_FALSE(isMspArmedDelayActive(3000000));
     disarmAt(3000000);
     EXPECT_TRUE(isMspArmedDelayActive(3000000));
+}
+
+TEST_F(VtxMspUnitTest, CliExpiresDelayWithoutSendingVtxCommands)
+{
+    mspVtxStatus = MSP_VTX_STATUS_READY;
+    vtxSettingsConfigMutable()->mspDisarmDelay = 10;
+    vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
+    disarmAt(1000000);
+    cliMode = true;
+    vtxUpdate(11000000);
+    EXPECT_EQ(0, sentPower);
+    cliMode = false;
+
+    // The first status request after CLI exit arrives one timer wrap later.
+    EXPECT_FALSE(isMspArmedDelayActive(2000000));
+}
+
+TEST_F(VtxMspUnitTest, PowerIndexMatchesMspPowerDuringAndAfterDelay)
+{
+    vtxTableConfigMutable()->powerLevels = 3;
+    vtxTableConfigMutable()->powerValues[0] = 14;
+    vtxTableConfigMutable()->powerValues[1] = 20;
+    vtxTableConfigMutable()->powerValues[2] = 27;
+    vtxTableInit();
+    mspVtxStatus = MSP_VTX_STATUS_READY;
+    vtxSettingsConfigMutable()->power = 3;
+    vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
+    vtxSettingsConfigMutable()->mspDisarmDelay = 10;
+
+    // Allow a second tick if the first one checks the previous power level.
+    vtxUpdate(400000);
+    vtxUpdate(600000);
+    armingFlags = ARMED;
+    vtxUpdate(1000000);
+    vtxUpdate(1200000);
+    uint8_t power = 0;
+    ASSERT_TRUE(vtxCommonGetPowerIndex(vtxCommonDevice(), &power));
+    ASSERT_EQ(3, power);
+    ASSERT_EQ(3, sentPower);
+
+    disarmAt(2000000);
+    vtxUpdate(2200000);
+    vtxUpdate(2400000);
+    ASSERT_TRUE(vtxCommonGetPowerIndex(vtxCommonDevice(), &power));
+    EXPECT_EQ(3, sentPower);
+    EXPECT_EQ(sentPower, power);
+
+    vtxUpdate(12000000);
+    vtxUpdate(12200000);
+    ASSERT_TRUE(vtxCommonGetPowerIndex(vtxCommonDevice(), &power));
+    EXPECT_EQ(1, sentPower);
+    EXPECT_EQ(sentPower, power);
+}
+
+TEST_F(VtxMspUnitTest, MspDelayDoesNotDeferSmartAudioLowPower)
+{
+    vtxVTable_t table = {};
+    table.getDeviceType = [](const vtxDevice_t *) { return VTXDEV_SMARTAUDIO; };
+    vtxDevice_t smartAudio = { &table };
+    vtxDevice_t *msp = vtxCommonDevice();
+    vtxCommonSetDevice(&smartAudio);
+    vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
+    vtxSettingsConfigMutable()->mspDisarmDelay = 10;
+    disarmAt(1000000);
+    EXPECT_TRUE(vtxIsLowPowerDisarmed(1200000));
+    vtxCommonSetDevice(msp);
 }
 
 TEST_F(VtxMspUnitTest, ReadyTaskSendsLowPowerOnlyAtExpiry)
@@ -249,7 +318,6 @@ extern "C" {
     uint8_t debugMode = 0;
     int16_t debug[DEBUG16_VALUE_COUNT];
 
-    uint8_t cliMode = 0;
     rxRuntimeState_t rxRuntimeState = rxRuntimeState_t();
 
     bool IS_RC_MODE_ACTIVE(boxId_e) {return false;}

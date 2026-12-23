@@ -41,7 +41,6 @@
 
 #include "fc/core.h"
 #include "fc/runtime_config.h"
-#include "flight/failsafe.h"
 
 #include "io/serial.h"
 #include "io/vtx_msp.h"
@@ -122,14 +121,6 @@ bool isMspArmedDelayActive(timeUs_t currentTimeUs)
     return disarmDelayPending;
 }
 
-static bool isLowPowerDisarmed(timeUs_t currentTimeUs)
-{
-    // Check expiry even if the VTX has no table or low power mode is off.
-    return !isMspArmedDelayActive(currentTimeUs) && !ARMING_FLAG(ARMED) && !failsafeIsActive() &&
-        (vtxSettingsConfig()->lowPowerDisarm == VTX_LOW_POWER_DISARM_ALWAYS ||
-        (vtxSettingsConfig()->lowPowerDisarm == VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM && !ARMING_FLAG(WAS_EVER_ARMED)));
-}
-
 bool isVtxMspDescriptor(mspDescriptor_t descriptor)
 {
     // The shared telemetry descriptor cannot distinguish a radio from a VTX.
@@ -155,7 +146,7 @@ STATIC_UNIT_TESTED void prepareMspFrame(uint8_t *mspFrame, const timeUs_t curren
     mspFrame[0] = VTXDEV_MSP;
     mspFrame[1] = vtxSettingsConfig()->band;
     mspFrame[2] = vtxSettingsConfig()->channel;
-    mspFrame[3] = isLowPowerDisarmed(currentTimeUs) ? 1 : vtxSettingsConfig()->power;
+    mspFrame[3] = vtxIsLowPowerDisarmed(currentTimeUs) ? VTX_TABLE_DEFAULT_POWER : vtxSettingsConfig()->power;
     mspFrame[4] = mspConfPitMode;
     mspFrame[5] = vtxSettingsConfig()->freq & 0xFF;
     mspFrame[6] = (vtxSettingsConfig()->freq >> 8) & 0xFF;
@@ -226,7 +217,7 @@ static void vtxMspProcess(vtxDevice_t *vtxDevice, timeUs_t currentTimeUs)
     const serialPortIdentifier_e port = mspVtxPort();
     uint8_t frame[15];
 
-    const bool currLowPowerDisarmed = isLowPowerDisarmed(currentTimeUs);
+    const bool currLowPowerDisarmed = vtxIsLowPowerDisarmed(currentTimeUs);
     switch (mspVtxStatus) {
     case MSP_VTX_STATUS_OFFLINE:
         // wait for MSP communication from the VTX

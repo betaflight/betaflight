@@ -48,4 +48,5 @@ typedef struct vtxSettingsConfig_s {
 PG_DECLARE(vtxSettingsConfig_t, vtxSettingsConfig);
 
 void vtxInit(void);
+bool vtxIsLowPowerDisarmed(timeUs_t currentTimeUs);
 void vtxUpdate(timeUs_t currentTimeUs);
