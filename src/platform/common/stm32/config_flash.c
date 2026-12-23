@@ -382,13 +382,13 @@ Sector 0     0x08000000 - 0x08000FFF 4 Kbytes
 Sector 1     0x08001000 - 0x08001FFF 4 Kbytes
 Sector 2     0x08002000 - 0x08002FFF 4 Kbytes
 ...
-Sector 511   0x081FE000 - 0x081FEFFF 4 Kbytes
-Sector 512   0x081FF000 - 0x081FFFFF 4 Kbytes
+Sector 958   0x083BE000 - 0x083BEFFF 4 Kbytes
+Sector 959   0x083BF000 - 0x083BFFFF 4 Kbytes
 */
 
 void getFLASHSectorForEEPROM(void)
 {
-    if ((uint32_t)&__config_start > 0x081FE000) {
+    if ((uint32_t)&__config_start > 0x083BF000) {
         // Not good
         while (1) {
             failureMode(FAILURE_CONFIG_STORE_FAILURE);
@@ -452,7 +452,7 @@ void configUnlock(void)
 #endif
 }
 
-void configLock(void)
+configStreamerResult_e configLock(void)
 {
 #if defined(STM32F7) || defined(STM32H7) || defined(STM32H5) || defined(STM32C5) || defined(STM32G4)
         HAL_FLASH_Lock();
@@ -494,6 +494,7 @@ void configLock(void)
 #else
         FLASH_Lock();
 #endif
+    return CONFIG_RESULT_SUCCESS;
 }
 
 void configClearFlags(void)
@@ -616,18 +617,32 @@ configStreamerResult_e configWriteWord(uintptr_t address, config_streamer_buffer
         return CONFIG_RESULT_ADDRESS_INVALID;
     }
 #elif defined(AT32F4)
+    // Keep USB and other IRQ handlers out of the flash erase/program calls.
+    // Restore PRIMASK on every result, including callers that already masked IRQs.
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+
+    configStreamerResult_e result = CONFIG_RESULT_SUCCESS;
     if (address % FLASH_PAGE_SIZE == 0) {
         const flash_status_type status = flash_sector_erase(address);
         if (status != FLASH_OPERATE_DONE) {
-            return CONFIG_RESULT_FAILURE;
+            result = CONFIG_RESULT_FAILURE;
         }
     }
 
     STATIC_ASSERT(CONFIG_STREAMER_BUFFER_SIZE == sizeof(uint32_t),  "CONFIG_STREAMER_BUFFER_SIZE does not match written size");
-    const flash_status_type status = flash_word_program(address, *buffer);
-    if (status != FLASH_OPERATE_DONE) {
-        return CONFIG_RESULT_ADDRESS_INVALID;
+    if (result == CONFIG_RESULT_SUCCESS && flash_word_program(address, *buffer) != FLASH_OPERATE_DONE) {
+        result = CONFIG_RESULT_ADDRESS_INVALID;
     }
+
+    // A driver timeout does not abort the hardware operation. Keep IRQs masked
+    // until both banks are idle, while preserving the original failure result.
+    while (flash_bank1_operation_status_get() == FLASH_OPERATE_BUSY
+        || flash_bank2_operation_status_get() == FLASH_OPERATE_BUSY) {
+    }
+
+    __set_PRIMASK(primask);
+    return result;
 #elif defined(APM32F4)
     if (address % FLASH_PAGE_SIZE == 0) {
         FLASH_EraseInitTypeDef EraseInitStruct = {

@@ -116,15 +116,15 @@ linkQualitySource_e linkQualitySource;
 static bool rxDataProcessingRequired = false;
 static bool auxiliaryProcessingRequired = false;
 
-static bool rxSignalReceived = false;
+STATIC_UNIT_TESTED bool rxSignalReceived = false;
 static bool rxFlightChannelsValid = false;
-static uint8_t rxChannelCount;
+STATIC_UNIT_TESTED uint8_t rxChannelCount;
 
 static timeUs_t needRxSignalBefore = 0;
 static timeUs_t suspendRxSignalUntil = 0;
 static uint8_t  skipRxSamples = 0;
 
-static float rcRaw[MAX_SUPPORTED_RC_CHANNEL_COUNT];     // last received raw value, as it comes
+STATIC_UNIT_TESTED float rcRaw[MAX_SUPPORTED_RC_CHANNEL_COUNT];     // last received raw value, as it comes
 float rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT];           // scaled, modified, checked and constrained values
 uint32_t validRxSignalTimeout[MAX_SUPPORTED_RC_CHANNEL_COUNT];
 
@@ -351,11 +351,11 @@ void rxInit(void)
 
     uint32_t now = millis();
     for (int i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
-        rcData[i] = rxConfig()->midrc;
+        rcData[i] = rcUsToNorm(rxConfig()->midrc);
         validRxSignalTimeout[i] = now + MAX_INVALID_PULSE_TIME_MS;
     }
 
-    rcData[THROTTLE] = (featureIsEnabled(FEATURE_3D)) ? rxConfig()->midrc : rxConfig()->rx_min_usec;
+    rcData[THROTTLE] = rcUsToNorm((featureIsEnabled(FEATURE_3D)) ? rxConfig()->midrc : rxConfig()->rx_min_usec);
 
     // Initialize ARM switch to OFF position when arming via switch is defined
     // TODO - move to rc_mode.c
@@ -365,9 +365,9 @@ void rxInit(void)
             // ARM switch is defined, determine an OFF value
             float value;
             if (modeActivationCondition->range.startStep > 0) {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationCondition->range.startStep - 1));
+                value = MODE_STEP_TO_NORM(modeActivationCondition->range.startStep - 1);
             } else {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationCondition->range.endStep + 1));
+                value = MODE_STEP_TO_NORM(modeActivationCondition->range.endStep + 1);
             }
             // Initialize ARM AUX channel to OFF value
             rcData[modeActivationCondition->auxChannelIndex + NON_AUX_CHANNEL_COUNT] = value;
@@ -673,7 +673,7 @@ static uint16_t calculateChannelMovingAverage(uint8_t chan, uint16_t sample)
 }
 #endif
 
-static uint16_t getRxfailValue(uint8_t channel)
+static float getRxfailValue(uint8_t channel)
 {
     const rxFailsafeChannelConfig_t *channelFailsafeConfig = rxFailsafeChannelConfigs(channel);
     const bool boxFailsafeSwitchIsOn = IS_RC_MODE_ACTIVE(BOXFAILSAFE);
@@ -700,7 +700,7 @@ static uint16_t getRxfailValue(uint8_t channel)
         if (boxFailsafeSwitchIsOn) {
             return rcRaw[channel]; // current values are allowed through on held channels with switch induced failsafe
         } else {
-            return rcData[channel]; // last good value
+            return rcNormToUs(rcData[channel]); // last good value
         }
     case RX_FAILSAFE_MODE_SET:
         return RXFAIL_STEP_TO_CHANNEL_VALUE(channelFailsafeConfig->step);
@@ -745,10 +745,11 @@ static void readRxChannelsApplyRanges(void)
     }
 }
 
-static void detectAndApplySignalLossBehaviour(void)
+STATIC_UNIT_TESTED void detectAndApplySignalLossBehaviour(void)
 {
     const uint32_t currentTimeMs = millis();
     const bool boxFailsafeSwitchIsOn = IS_RC_MODE_ACTIVE(BOXFAILSAFE);
+    const bool gcsLoss = failsafeGcsLossActive();
     rxFlightChannelsValid = rxSignalReceived && !boxFailsafeSwitchIsOn;
     // rxFlightChannelsValid is false after RXLOSS_TRIGGER_INTERVAL of no packets, or as soon as use the BOXFAILSAFE switch is actioned
     // rxFlightChannelsValid is true the instant we get a good packet or the BOXFAILSAFE switch is reverted
@@ -767,16 +768,17 @@ static void detectAndApplySignalLossBehaviour(void)
             // we are in failsafe Stage 2, whether Rx loss or BOXFAILSAFE induced
             // pass valid incoming flight channel values to FC,
             // so that GPS Rescue can get the 30% requirement for termination of the rescue
-            if (channel < NON_AUX_CHANNEL_COUNT) {
+            if (gcsLoss && channel < NON_AUX_CHANNEL_COUNT && !thisChannelValid && cmp32(currentTimeMs, validRxSignalTimeout[channel]) >= 0) {
+                rxFlightChannelsValid = false;
+            }
+            if (channel == THROTTLE && (!thisChannelValid || gcsLoss)) {
+                sample = failsafeConfig()->failsafe_throttle;
+                // stage 2 failsafe throttle value. In GPS Rescue Flight mode, altitude control overrides, late in mixer.c
+            } else if (channel < NON_AUX_CHANNEL_COUNT) {
                 if (!thisChannelValid) {
-                    if (channel == THROTTLE ) {
-                        sample = failsafeConfig()->failsafe_throttle;
-                        // stage 2 failsafe throttle value. In GPS Rescue Flight mode, altitude control overrides, late in mixer.c
-                    } else {
-                        sample = rxConfig()->midrc;
-                    }
+                    sample = rxConfig()->midrc;
                 }
-            } else {
+            } else if (!(gcsLoss && thisChannelValid)) {
                 // set aux channels as per Stage 1 failsafe hold/set values, allow all for Failsafe and GPS rescue MODE switches
                 sample = getRxfailValue(channel);
             }
@@ -790,7 +792,7 @@ static void detectAndApplySignalLossBehaviour(void)
                 // everything is normal but this channel was invalid
                 if (cmp32(currentTimeMs, validRxSignalTimeout[channel]) < 0) {
                     // first 300ms of Stage 1 failsafe
-                    sample = rcData[channel];
+                    sample = rcNormToUs(rcData[channel]);
                     //  HOLD last valid value on bad channel/s for MAX_INVALID_PULSE_TIME_MS (300ms)
                 } else {
                     // remaining Stage 1 failsafe period after 300ms
@@ -810,13 +812,13 @@ static void detectAndApplySignalLossBehaviour(void)
 #if defined(USE_RX_PWM) || defined(USE_RX_PPM)
         if (rxRuntimeState.rxProvider == RX_PROVIDER_PARALLEL_PWM || rxRuntimeState.rxProvider == RX_PROVIDER_PPM) {
             //  smooth output for PWM and PPM using moving average
-            rcData[channel] = calculateChannelMovingAverage(channel, sample);
+            rcData[channel] = rcUsToNorm(calculateChannelMovingAverage(channel, sample));
         } else
 #endif
 
         {
             //  set rcData to either validated incoming values, or failsafe-modified values
-            rcData[channel] = sample;
+            rcData[channel] = rcUsToNorm(sample);
         }
     }
 
@@ -828,7 +830,7 @@ static void detectAndApplySignalLossBehaviour(void)
         //  -> start stage 1 timer to enter stage2 failsafe the instant we get a good packet or the BOXFAILSAFE switch is reverted
     }
 
-    DEBUG_SET(DEBUG_RX_SIGNAL_LOSS, 3, rcData[THROTTLE]);  //!< Throttle Channel [unit:us]
+    DEBUG_SET(DEBUG_RX_SIGNAL_LOSS, 3, lrintf(rcNormToUs(rcData[THROTTLE])));  //!< Throttle Channel [unit:us]
 }
 
 bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs)
@@ -912,7 +914,7 @@ DEFINE_SCALE_FN(scaleRangePwmRssi, PWM_RANGE_MIN, PWM_RANGE_MAX, 0, RSSI_MAX_VAL
 static void updateRSSIPWM(void)
 {
     // Read value of AUX channel as rssi
-    int16_t pwmRssi = rcData[rxConfig()->rssi_channel - 1];
+    int16_t pwmRssi = rcNormToUs(rcData[rxConfig()->rssi_channel - 1]);
 
     // Range of rawPwmRssi is [1000;2000]. rssi should be in [0;1023];
     setRssiDirect(scaleRangePwmRssi(constrain(pwmRssi, PWM_RANGE_MIN, PWM_RANGE_MAX)), RSSI_SOURCE_RX_CHANNEL);

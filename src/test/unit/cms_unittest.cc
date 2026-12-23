@@ -33,10 +33,16 @@ extern "C" {
     #include "cms/cms_types.h"
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
+    #include "flight/pid.h"
     #include "osd/osd.h"
     #include "pg/pg_ids.h"
+    #include "sensors/gyro.h"
 
     PG_REGISTER(osdConfig_t, osdConfig, PG_OSD_CONFIG, 0);
+    PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
+
+    static pidProfile_t testPidProfile;
+    pidProfile_t *currentPidProfile = &testPidProfile;
 
     void cmsMenuOpen(void);
     const void *cmsMenuBack(displayPort_t *pDisplay);

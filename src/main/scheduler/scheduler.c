@@ -86,7 +86,7 @@
 
 extern task_t tasks[];
 
-static FAST_DATA_ZERO_INIT task_t *currentTask = NULL;
+STATIC_UNIT_TESTED FAST_DATA_ZERO_INIT task_t *currentTask = NULL;
 static FAST_DATA_ZERO_INIT bool ignoreCurrentTaskExecRate;
 static FAST_DATA_ZERO_INIT bool ignoreCurrentTaskExecTime;
 
@@ -110,7 +110,7 @@ STATIC_UNIT_TESTED FAST_DATA_ZERO_INIT int taskQueueSize = 0;
 static FAST_DATA_ZERO_INIT bool gyroEnabled;
 
 static int32_t desiredPeriodCycles;
-static uint32_t lastTargetCycles;
+STATIC_UNIT_TESTED uint32_t lastTargetCycles;
 
 static uint8_t skippedRxAttempts = 0;
 #ifdef USE_OSD
@@ -128,13 +128,20 @@ static int32_t gyroCyclesNow;
 
 static timeMs_t lastFailsafeCheckMs = 0;
 
-// No need for a linked list for the queue, since items are only inserted at startup
-#ifdef UNIT_TEST
-#define TASK_QUEUE_RESERVE 1
-#else
+#ifndef SCHEDULER_MEASURE_SYSTEM_LOAD
+#define SCHEDULER_MEASURE_SYSTEM_LOAD 1
+#endif
+
+#ifndef SCHEDULER_GYRO_SPIN_WAIT
+#define SCHEDULER_GYRO_SPIN_WAIT 1
+#endif
+
+#ifndef TASK_QUEUE_RESERVE
 #define TASK_QUEUE_RESERVE 0
 #endif
-STATIC_UNIT_TESTED FAST_DATA_ZERO_INIT task_t* taskQueueArray[TASK_COUNT + 1 + TASK_QUEUE_RESERVE]; // extra item for NULL pointer at end of queue (+ overflow check in UNTT_TEST)
+
+// No need for a linked list for the queue, since items are only inserted at startup
+STATIC_UNIT_TESTED FAST_DATA_ZERO_INIT task_t* taskQueueArray[TASK_COUNT + 1 + TASK_QUEUE_RESERVE]; // extra item for NULL pointer at end of queue
 
 STATIC_UNIT_TESTED void queueClear(void)
 {
@@ -207,16 +214,12 @@ void taskSystemLoad(timeUs_t currentTimeUs)
 
     // Calculate system load
     if (deltaTime) {
-        averageSystemLoadPercent = 100 * taskTotalExecutionTime / deltaTime;
+        averageSystemLoadPercent = SCHEDULER_MEASURE_SYSTEM_LOAD ? 100 * taskTotalExecutionTime / deltaTime : 0;
         taskTotalExecutionTime = 0;
         lastExecutedAtUs = currentTimeUs;
     } else {
         schedulerIgnoreTaskExecTime();
     }
-
-#if ENABLE_SIMULATOR
-    averageSystemLoadPercent = 0;
-#endif
 }
 
 uint32_t getCpuPercentageLate(void)
@@ -489,17 +492,6 @@ FAST_CODE timeUs_t schedulerExecuteTask(task_t *selectedTask, timeUs_t currentTi
     return taskExecutionTimeUs;
 }
 
-#if defined(UNIT_TEST)
-STATIC_UNIT_TESTED task_t *unittest_scheduler_selectedTask;
-STATIC_UNIT_TESTED uint8_t unittest_scheduler_selectedTaskDynamicPriority;
-
-static void readSchedulerLocals(task_t *selectedTask, uint8_t selectedTaskDynamicPriority)
-{
-    unittest_scheduler_selectedTask = selectedTask;
-    unittest_scheduler_selectedTaskDynamicPriority = selectedTaskDynamicPriority;
-}
-#endif
-
 FAST_CODE void scheduler(void)
 {
     static uint32_t checkCycles = 0;
@@ -511,9 +503,7 @@ FAST_CODE void scheduler(void)
     static float devSquared = 0.0f;
 #endif
 
-#if !defined(UNIT_TEST)
     const timeUs_t schedulerStartTimeUs = micros();
-#endif
     timeUs_t currentTimeUs;
     uint32_t nowCycles;
     timeUs_t taskExecutionTimeUs = 0;
@@ -523,20 +513,10 @@ FAST_CODE void scheduler(void)
     int32_t schedLoopRemainingCycles;
     bool firstSchedulingOpportunity = false;
 
-#if defined(UNIT_TEST)
-    if (nextTargetCycles == 0) {
-        lastTargetCycles = getCycleCounter();
-        nextTargetCycles = lastTargetCycles + desiredPeriodCycles;
-    }
-#endif
-
     if (gyroEnabled) {
         // Realtime gyro/filtering/PID tasks get complete priority
         task_t *gyroTask = getTask(TASK_GYRO);
         nowCycles = getCycleCounter();
-#if defined(UNIT_TEST)
-        lastTargetCycles = clockMicrosToCycles(gyroTask->lastExecutedAtUs);
-#endif
         nextTargetCycles = lastTargetCycles + desiredPeriodCycles;
         schedLoopRemainingCycles = cmpTimeCycles(nextTargetCycles, nowCycles);
 
@@ -561,12 +541,10 @@ FAST_CODE void scheduler(void)
             if (schedLoopStartCycles > schedLoopStartMinCycles) {
                 schedLoopStartCycles -= schedLoopStartDeltaDownCycles;
             }
-#if !defined(UNIT_TEST)
-            while (schedLoopRemainingCycles > 0) {
+            while (SCHEDULER_GYRO_SPIN_WAIT && (schedLoopRemainingCycles > 0)) {
                 nowCycles = getCycleCounter();
                 schedLoopRemainingCycles = cmpTimeCycles(nextTargetCycles, nowCycles);
             }
-#endif
             currentTimeUs = micros();
             taskExecutionTimeUs += schedulerExecuteTask(gyroTask, currentTimeUs);
 
@@ -712,6 +690,8 @@ FAST_CODE void scheduler(void)
                 }
             }
        }
+    } else {
+        nextTargetCycles = getCycleCounter() + desiredPeriodCycles;
     }
 
     nowCycles = getCycleCounter();
@@ -836,12 +816,7 @@ FAST_CODE void scheduler(void)
         }
     }
 
-#if defined(UNIT_TEST)
-    readSchedulerLocals(selectedTask, selectedTaskDynamicPriority);
-    UNUSED(taskExecutionTimeUs);
-#else
     DEBUG_SET(DEBUG_SCHEDULER, 2, micros() - schedulerStartTimeUs - taskExecutionTimeUs);  //!< Scheduler Overhead [unit:us]
-#endif
 
     scheduleCount++;
 }

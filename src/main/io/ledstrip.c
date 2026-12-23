@@ -203,12 +203,10 @@ void pgResetFn_ledStripConfig(ledStripConfig_t *ledStripConfig)
     ledStripConfig->ledstrip_brightness = LED_STRIP_DEFAULT_BRIGHTNESS;
     ledStripConfig->ledstrip_rainbow_delta = 0;
     ledStripConfig->ledstrip_rainbow_freq = 120;
-#ifndef UNIT_TEST
 #ifdef LED_STRIP_PIN
     ledStripConfig->ioTag = IO_TAG(LED_STRIP_PIN);
 #else
     ledStripConfig->ioTag = IO_TAG_NONE;
-#endif
 #endif
 }
 
@@ -666,13 +664,10 @@ static void applyLedFixedLayers(void)
 #ifdef USE_GPS
         case LED_FUNCTION_GPS_BAR:
             {
-                uint8_t minSats = 8;
-#ifdef USE_GPS_RESCUE
-                minSats = gpsRescueConfig()->minSats;
-#endif
                 if (gpsSol.numSat == 0 || !sensors(SENSOR_GPS)) {
                     color = HSV(RED);
                 } else {
+                    uint8_t minSats = gnssGetMinSats();
                     if (gpsSol.numSat >= minSats) {
                         color = HSV(GREEN);
                     } else {
