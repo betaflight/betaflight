@@ -910,7 +910,14 @@ static void accelerationLimitReset(int axis, float currentSetpoint)
 {
     previousSetpoint[axis] = currentSetpoint;
 }
+
+#if defined(USE_ITERM_RELAX)
+static void itermRelaxWindupLpfReset(int axis, float currentSetpoint)
+{
+    pidRuntime.windupLpf[axis].state = currentSetpoint;
+}
 #endif
+#endif // ENABLE_PSAS
 
 static float accelerationLimit(int axis, float currentPidSetpoint)
 {
@@ -1485,10 +1492,15 @@ void FAST_CODE pidController(const pidProfile_t *pidProfile, timeUs_t currentTim
 
 #if defined(USE_ITERM_RELAX)
         if (!launchControlActive && !pidRuntime.inCrashRecoveryMode) {
+#if ENABLE_PSAS
+            if (psasResumePending) {
+                itermRelaxWindupLpfReset(axis, currentPidSetpoint);
+            }
+#endif
             applyItermRelax(axis, previousIterm, gyroRate, &itermErrorRate, &currentPidSetpoint);
             errorRate = currentPidSetpoint - gyroRate;
         }
-#endif
+#endif // USE_ITERM_RELAX
 
         // --------low-level gyro-based PID based on 2DOF PID controller. ----------
 
