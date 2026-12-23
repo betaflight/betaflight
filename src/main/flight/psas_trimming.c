@@ -38,7 +38,7 @@
 
 STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
 // The last RC switch position from rc_adjustments
-static uint8_t psasTrimmingRequestedState = TRIMMING_OFF;
+STATIC_UNIT_TESTED uint8_t psasTrimmingRequestedState = TRIMMING_OFF;
 
 static void estimateActiveTrimAxis(void);
 
@@ -55,7 +55,6 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
 
     if (psasTrimmingData.enabledMask == 0) {
         psasTrimmingData.state = TRIMMING_OFF;
-        psasTrimmingRequestedState = TRIMMING_OFF;
     } else if (prevEnabledMask == 0) {
         setPsasTrimmingState(psasTrimmingRequestedState);
     } else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT

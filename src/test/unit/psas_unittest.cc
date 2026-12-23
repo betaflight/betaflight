@@ -49,6 +49,7 @@ extern "C" {
     pidRuntime_t pidRuntime;
     extern psasRuntime_t psasRuntime;
     extern psas_trimming_data_t psasTrimmingData;
+    extern uint8_t psasTrimmingRequestedState;
     struct psasProfile_s *currentPsasProfile;
     struct pidProfile_s *currentPidProfile;
     pidAxisData_t pidData[XYZ_AXIS_COUNT];
@@ -134,6 +135,7 @@ protected:
         memset(&psasData, 0, sizeof(psasData));
         memset(&psasRuntime, 0, sizeof(psasRuntime));
         memset(&psasTrimmingData, 0, sizeof(psasTrimmingData));
+        psasTrimmingRequestedState = TRIMMING_OFF;
         memset(pidData, 0, sizeof(pidData));
         memset(testRcDeflection, 0, sizeof(testRcDeflection));
         memset(testStickWithCurves, 0, sizeof(testStickWithCurves));
