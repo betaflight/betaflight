@@ -74,7 +74,6 @@ static bool hasEnteredPsasOnce = false;
 // stick state since psasInit(). 0.0f means "centered": a PID pass recorded a
 // centered stick.
 static float pidPassDeflection[XYZ_AXIS_COUNT];
-static float pidPassDeflection[XYZ_AXIS_COUNT];
 static uint32_t lastStickDeflectedTimeUs[XYZ_AXIS_COUNT];
 static bool stickDeflected[XYZ_AXIS_COUNT];
 static float trimDeadband;
@@ -145,6 +144,7 @@ void resetPsasProfile(psasProfile_t *psasProfile)
             [FD_PITCH] = 0,
             [FD_YAW] = 0,
         },
+        .psas_trim_entry_mode = PSAS_TRIM_ENTRY_OFF,     // Controlling when the PID-derived entry offset is applied (psasTrimEntryMode_e values)
     );
 }
 
@@ -699,9 +699,13 @@ uint8_t FAST_CODE_NOINLINE psasHandleMode(void)
             }
             // If the pilot selected OFF while PSAS was inactive, drop any held
             // trim before the first update so it is not re-applied and decayed.
-            // TRIMMING_FIX and TRIMMING_ADJUSTMENT keep their output.
+            // With entryMode != OFF, the entry offset below then overwrites it
+            // with the PID-derived value; TRIMMING_FIX and TRIMMING_ADJUSTMENT
+            // keep their output only when entryMode is OFF.
             psasTrimmingClearOutputIfOff();
-            if (!hasEnteredPsasOnce) {
+            const psasTrimEntryMode_e entryMode = getPsasTrimmingEntryMode();
+            if (entryMode == PSAS_TRIM_ENTRY_ALWAYS
+                || (entryMode == PSAS_TRIM_ENTRY_FIRST && !hasEnteredPsasOnce)) {
                 psasTrimmingApplyEntryOffset(lastPidSum, pidPassDeflection);
                 hasEnteredPsasOnce = true;
             }

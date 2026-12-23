@@ -647,7 +647,11 @@ static const char * const lookupTablePsasSpeedCurveMode[] = {
     NULL,
 #endif
 };
-#endif
+
+static const char * const lookupTablePsasTrimEntryMode[] = {
+    "OFF", "FIRST", "ALWAYS"
+};
+#endif // ENABLE_PSAS
 
 #define LOOKUP_TABLE_ENTRY(name) { name, ARRAYLEN(name) }
 
@@ -817,6 +821,7 @@ const lookupTableEntry_t lookupTables[] = {
 #endif
 #if ENABLE_PSAS
     LOOKUP_TABLE_ENTRY(lookupTablePsasSpeedCurveMode),
+    LOOKUP_TABLE_ENTRY(lookupTablePsasTrimEntryMode),
 #endif
 };
 
@@ -1638,6 +1643,7 @@ const clivalue_t valueTable[] = {
     { PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_ROLL]) },
     { PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_PITCH]) },
     { PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, VAR_INT8 | PROFILE_PSAS_VALUE, .config.minmax = { -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_neutral[FD_YAW]) },
+    { PARAM_NAME_PSAS_TRIM_ENTRY_MODE, VAR_UINT8 | PROFILE_PSAS_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_PSAS_TRIM_ENTRY_MODE }, PG_PSAS_PROFILE, offsetof(psasProfile_t, psas_trim_entry_mode) },
 #endif
 // PG_TELEMETRY_CONFIG
 #ifdef USE_TELEMETRY

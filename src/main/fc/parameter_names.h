@@ -422,6 +422,7 @@
 #define PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL "psas_trim_roll_neutral"
 #define PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL "psas_trim_pitch_neutral"
 #define PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL "psas_trim_yaw_neutral"
+#define PARAM_NAME_PSAS_TRIM_ENTRY_MODE "psas_trim_entry_mode"
 #endif
 
 #ifdef USE_TRANSPONDER

@@ -43,7 +43,7 @@ typedef struct psas_trimming_data_s {
     float output[XYZ_AXIS_COUNT];
     uint32_t lastAdjustExitTimeUs; // micros() when ADJUSTMENT was last left
     bool hasLastAdjustExit;        // true if lastAdjustExitTimeUs is valid
-    bool wasOffAtInit;
+    psasTrimEntryMode_e entryMode;
 } psas_trimming_data_t;
 
 void psasTrimmingInit(const psasProfile_t *psasProfile);
@@ -56,3 +56,4 @@ uint8_t getPsasTrimmingActiveChannel(void);
 void psasTrimmingClearOutputIfOff(void);
 void psasTrimmingResetStickFilters(void);
 void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT], const float pidPassDeflection[XYZ_AXIS_COUNT]);
+psasTrimEntryMode_e getPsasTrimmingEntryMode(void);
