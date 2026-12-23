@@ -4,6 +4,8 @@ on:
   workflow_run:
     workflows: ["PR"]
     types: [requested]
+  schedule:
+    - cron: "0 5 * * *"
 
 permissions:
   pull-requests: write
@@ -11,14 +13,16 @@ permissions:
 jobs:
   close-pr:
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_branch == 'master'
+    if: >-
+      github.repository == 'betaflight/betaflight' &&
+      (github.event_name == 'schedule' ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_branch == 'master'))
     steps:
       - name: autoclose
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
         run: |
-          prs=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f head="${HEAD_OWNER}:master" --jq '.[].number')
+          prs=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --paginate --jq '.[] | select(.head.ref == "master") | .number')
           for pr in $prs; do
             gh pr close "$pr" --repo "$GITHUB_REPOSITORY" --comment "Auto-closing pull request because the source branch is named 'master'. Please create a feature branch instead. https://betaflight.com/docs/development#using-git-and-github"
           done

@@ -8,6 +8,10 @@ on:
 permissions:
   pull-requests: write
 
+concurrency:
+  group: pr-cloud-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
 jobs:
   comment-pr:
     runs-on: ubuntu-latest
@@ -20,12 +24,6 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          pr=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f head="${HEAD_OWNER}:${HEAD_BRANCH}" \
-            --jq ".[] | select(.head.sha == \"${HEAD_SHA}\") | .number")
-          [ -n "$pr" ] || exit 0
-          posted=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("Do you want to test this code"))) | .id')
-          [ -z "$posted" ] || exit 0
           body=$(cat <<'MSG'
           **Do you want to test this code? You can flash it directly from the Betaflight App:**
           - Simply put `#PR_NUMBER` (this pull request number) in the `Select commit` field in the Firmware Flasher tab. If the select commit is missing you need to `Enable expert mode`, and select the latest unstable release (may need to show development releases).
@@ -33,4 +31,12 @@ jobs:
           _**WARNING:** It may be unstable. Use only for testing!_
           MSG
           )
-          gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" -f body="${body//PR_NUMBER/$pr}" > /dev/null
+          prs=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f head="${HEAD_OWNER}:${HEAD_BRANCH}" \
+            --jq ".[] | select(.head.sha == \"${HEAD_SHA}\") | .number")
+          for pr in $prs; do
+            posted=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("Do you want to test this code"))) | .id')
+            if [ -z "$posted" ]; then
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" -f body="${body//PR_NUMBER/$pr}" > /dev/null
+            fi
+          done
