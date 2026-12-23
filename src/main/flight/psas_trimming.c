@@ -44,6 +44,7 @@ static void estimateActiveTrimAxis(void);
 
 void psasTrimmingInit(const psasProfile_t *psasProfile)
 {
+    psasTrimmingData.wasOffAtInit = psasTrimmingData.state == TRIMMING_OFF;
     const uint8_t prevEnabledMask = psasTrimmingData.enabledMask;
 
     psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
@@ -223,7 +224,8 @@ void psasTrimmingResetStickFilters(void)
 void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT],
                                   const float pidPassDeflection[XYZ_AXIS_COUNT])
 {
-    if (psasTrimmingData.enabledMask == 0) {
+    if (psasTrimmingData.enabledMask == 0 ||
+        !psasTrimmingData.wasOffAtInit) {
         return;
     }
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
