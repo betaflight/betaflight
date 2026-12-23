@@ -1379,6 +1379,7 @@ void FAST_CODE pidController(const pidProfile_t *pidProfile, timeUs_t currentTim
         return;
     case PSAS_FINISHED:
         memcpy(previousGyroRateDterm, gyroRateDterm, sizeof(previousGyroRateDterm));
+        pidRuntime.ptermYawLowpass.state = 0.0f;
         psasResumePending = true;
         break;
     }
