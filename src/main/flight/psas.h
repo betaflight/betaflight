@@ -123,6 +123,7 @@ typedef struct psasProfile_s {
     uint8_t psas_trim_limit;                    // Trim output limit, %
     uint16_t psas_trim_tau_reset;               // Trim reset time, ms
     int8_t psas_trim_neutral[XYZ_AXIS_COUNT];   // Neutral trimming position by roll, pitch, yaw, %
+    uint8_t psas_trim_entry_mode;               // Controlling when the PID-derived entry offset is applied (psasTrimEntryMode_e values)
 } psasProfile_t;
 
 PG_DECLARE_ARRAY(psasProfile_t, PSAS_PROFILE_COUNT, psasProfiles);
@@ -140,6 +141,12 @@ typedef enum {
     LIMITER_ON,
     LIMITER_ACTIVE,
 } psasLimiterState_e;
+
+typedef enum {
+    PSAS_TRIM_ENTRY_OFF = 0,        // never apply entry offset
+    PSAS_TRIM_ENTRY_FIRST = 1,      // apply on first PSAS entry only
+    PSAS_TRIM_ENTRY_ALWAYS = 2,     // apply on every PSAS entry
+} psasTrimEntryMode_e;
 
 typedef struct psas_pitch_ctrl_s {
     float pilot;

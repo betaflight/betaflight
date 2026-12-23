@@ -183,6 +183,7 @@ typedef enum {
 #endif
 #if ENABLE_PSAS
     TABLE_PSAS_SPEED_CURVE_MODE,
+    TABLE_PSAS_TRIM_ENTRY_MODE,
 #endif
     LOOKUP_TABLE_COUNT
 } lookupTableIndex_e;

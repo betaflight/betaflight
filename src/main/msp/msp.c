@@ -1501,6 +1501,7 @@ case MSP_NAME:
         sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[0]);
         sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[1]);
         sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_neutral[2]);
+        sbufWriteU8(dst, (uint8_t)currentPsasProfile->psas_trim_entry_mode);
         break;
 #endif
     case MSP_ALTITUDE:
@@ -4772,7 +4773,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         if (ARMING_FLAG(ARMED)) {
             return MSP_RESULT_ERROR;
         }
-        const uint32_t expectedSize = 62;
+        const uint32_t expectedSize = 63;
         if (dataSize < expectedSize) {
             return MSP_RESULT_ERROR;
         }
@@ -4835,7 +4836,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         tempProfile.psas_trim_neutral[0] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
         tempProfile.psas_trim_neutral[1] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
         tempProfile.psas_trim_neutral[2] = sbufReadS8Constrained(src, -PSAS_TRIMMING_OUTPUT_RANGE, PSAS_TRIMMING_OUTPUT_RANGE);
-
+        tempProfile.psas_trim_entry_mode = sbufReadLookupIndex(src, TABLE_PSAS_TRIM_ENTRY_MODE);
         // Commit only after validation succeeded.
         *currentPsasProfile = tempProfile;
         psasInit(currentPsasProfile);

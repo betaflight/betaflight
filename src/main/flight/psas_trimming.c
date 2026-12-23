@@ -44,7 +44,6 @@ static void estimateActiveTrimAxis(void);
 
 void psasTrimmingInit(const psasProfile_t *psasProfile)
 {
-    psasTrimmingData.wasOffAtInit = psasTrimmingData.state == TRIMMING_OFF;
     const uint8_t prevEnabledMask = psasTrimmingData.enabledMask;
 
     psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
@@ -52,6 +51,7 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
     psasTrimmingData.outputRange = psasProfile->psas_trim_limit;
     psasTrimmingData.tauReset = psasProfile->psas_trim_tau_reset * 0.001f;
     psasTrimmingData.enabledMask = psasProfile->psas_trim_enabled_mask;
+    psasTrimmingData.entryMode = psasProfile->psas_trim_entry_mode;
 
     if (psasTrimmingData.enabledMask == 0) {
         psasTrimmingData.state = TRIMMING_OFF;
@@ -225,7 +225,7 @@ void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT],
                                   const float pidPassDeflection[XYZ_AXIS_COUNT])
 {
     if (psasTrimmingData.enabledMask == 0 ||
-        !psasTrimmingData.wasOffAtInit) {
+        psasTrimmingData.entryMode == PSAS_TRIM_ENTRY_OFF) {
         return;
     }
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
@@ -244,6 +244,11 @@ void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT],
         psasTrimmingData.output[axis] = constrainf(offsets[axis],
             -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
     }
+}
+
+psasTrimEntryMode_e getPsasTrimmingEntryMode(void)
+{
+    return psasTrimmingData.entryMode;
 }
 
 #endif // ENABLE_PSAS
