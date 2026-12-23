@@ -55,6 +55,7 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
 
     if (psasTrimmingData.enabledMask == 0) {
         psasTrimmingData.state = TRIMMING_OFF;
+        psasTrimmingRequestedState = TRIMMING_OFF;
     } else if (prevEnabledMask == 0) {
         setPsasTrimmingState(psasTrimmingRequestedState);
     } else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT
