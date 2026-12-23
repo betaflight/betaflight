@@ -69,7 +69,7 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
         pt1FilterUpdateCutoff(&psasTrimmingData.stickLowpass[axis], pt1FilterGainFromDelay(psasProfile->psas_trim_lowpass_time * 0.001f, pidRuntime.dT));
         if (isPsasTrimmingChannelEnabled(axis)) {
             psasTrimmingData.neutralPos[axis] = constrainf(psasProfile->psas_trim_neutral[axis], -psasTrimmingData.outputRange, psasTrimmingData.outputRange);
-            if (psasTrimmingData.state == TRIMMING_OFF) {
+            if (psasTrimmingData.state == TRIMMING_OFF || prevEnabledMask == 0) {
                 psasTrimmingData.output[axis] = psasTrimmingData.neutralPos[axis];
             } else {
                 // Keep a held trim, but inside the current limit
