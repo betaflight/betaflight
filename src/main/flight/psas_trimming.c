@@ -37,11 +37,15 @@
 #define TRIMMING_AXIS_CYCLE_TIMEOUT_US 1500000U  // 1.5 s
 
 STATIC_UNIT_TESTED psas_trimming_data_t psasTrimmingData;
+// The last RC switch position from rc_adjustments
+static uint8_t psasTrimmingRequestedState = TRIMMING_OFF;
 
 static void estimateActiveTrimAxis(void);
 
 void psasTrimmingInit(const psasProfile_t *psasProfile)
 {
+    const uint8_t prevEnabledMask = psasTrimmingData.enabledMask;
+
     psasTrimmingData.deadband = psasProfile->psas_trim_deadband * 0.1f;
     psasTrimmingData.rate = psasProfile->psas_trim_rate * 0.01f;
     psasTrimmingData.outputRange = psasProfile->psas_trim_limit;
@@ -50,7 +54,9 @@ void psasTrimmingInit(const psasProfile_t *psasProfile)
 
     if (psasTrimmingData.enabledMask == 0) {
         psasTrimmingData.state = TRIMMING_OFF;
-    }else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT
+    } else if (prevEnabledMask == 0) {
+        setPsasTrimmingState(psasTrimmingRequestedState);
+    } else if (psasTrimmingData.state == TRIMMING_ADJUSTMENT
            && !isPsasTrimmingChannelEnabled(psasTrimmingData.activeAxis)) {
         // The active axis was disabled by a profile change. Re-pick among the
         // still-enabled axes so the switch position (ADJUSTMENT) keeps working
@@ -106,6 +112,7 @@ static void advanceToNextEnabledAxis(uint8_t currentAxis)
 
 void setPsasTrimmingState(uint8_t state)
 {
+    psasTrimmingRequestedState = state;
     if (psasTrimmingData.enabledMask == 0) {
         return;
      }
