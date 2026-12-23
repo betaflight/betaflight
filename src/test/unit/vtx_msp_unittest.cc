@@ -68,9 +68,9 @@ protected:
         ASSERT_TRUE(vtxMspInit());
     }
 
-    void disarmAt(timeUs_t now)
+    void disarmAt(timeUs_t now, uint8_t flags = WAS_EVER_ARMED)
     {
-        armingFlags = WAS_EVER_ARMED;
+        armingFlags = flags;
         disarmTimeUs = now;
         vtxMspOnDisarm();
     }
@@ -91,10 +91,39 @@ TEST_F(VtxMspUnitTest, LoadsVersionOneWithoutDelay)
     EXPECT_EQ(0, vtxSettingsConfig()->mspDisarmDelay);
 }
 
+TEST_F(VtxMspUnitTest, ConfiguredDelayDoesNotStartAtBoot)
+{
+    disarmTimeUs = 0;
+    vtxSettingsConfigMutable()->mspDisarmDelay = 10;
+    vtxSettingsConfigMutable()->power = 3;
+    vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
+    ASSERT_TRUE(vtxMspInit());
+
+    EXPECT_FALSE(isMspArmedDelayActive(0));
+    prepareMspFrame(mspFrame, 200000);
+    EXPECT_EQ(1, mspFrame[3]);
+}
+
+TEST_F(VtxMspUnitTest, FirstCrashFlipDisarmStartsDelay)
+{
+    vtxSettingsConfigMutable()->mspDisarmDelay = 10;
+    vtxSettingsConfigMutable()->power = 3;
+    for (auto mode : {VTX_LOW_POWER_DISARM_ALWAYS, VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM}) {
+        vtxSettingsConfigMutable()->lowPowerDisarm = mode;
+        // A crash flip clears ARMED without setting WAS_EVER_ARMED.
+        disarmAt(3000000, 0);
+        EXPECT_TRUE(isMspArmedDelayActive(disarmTimeUs));
+        prepareMspFrame(mspFrame, disarmTimeUs + 9999999);
+        EXPECT_EQ(3, mspFrame[3]);
+        EXPECT_FALSE(isMspArmedDelayActive(disarmTimeUs + 10000000));
+        prepareMspFrame(mspFrame, disarmTimeUs + 10000000);
+        EXPECT_EQ(1, mspFrame[3]);
+    }
+}
+
 TEST_F(VtxMspUnitTest, DelayStartsAtDisarmEvenWithoutPolling)
 {
     vtxSettingsConfigMutable()->mspDisarmDelay = 10;
-    EXPECT_FALSE(isMspArmedDelayActive(0));
     disarmAt(1000000);
     EXPECT_FALSE(isMspArmedDelayActive(15000000));
 

@@ -104,7 +104,7 @@ static bool isCrsfPort(serialPortIdentifier_e port)
 void vtxMspOnDisarm(void)
 {
     // A whole flight can occur between two MSP requests.
-    disarmDelayPending = ARMING_FLAG(WAS_EVER_ARMED) && vtxSettingsConfig()->mspDisarmDelay > 0;
+    disarmDelayPending = vtxSettingsConfig()->mspDisarmDelay > 0;
 }
 
 bool isMspArmedDelayActive(timeUs_t currentTimeUs)
