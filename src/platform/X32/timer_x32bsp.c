@@ -48,23 +48,24 @@ typedef struct x32TimerInfo_s {
     bool separateUpdateIrq;
     bool advanced;
     int8_t number;
+    const char *name;  // as in the X32 reference manual
 } x32TimerInfo_t;
 
 static const x32TimerInfo_t timerInstances[HARDWARE_TIMER_DEFINITION_COUNT] = {
-    { .tim = ATIM1,  .rcc = RCC_APB2_1(ATIM1),  .inputIrq = ATIM1_CC_IRQn, .updateIrq = ATIM1_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM1 },
-    { .tim = ATIM2,  .rcc = RCC_APB2_1(ATIM2),  .inputIrq = ATIM2_CC_IRQn, .updateIrq = ATIM2_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM2 },
-    { .tim = GTIMA1, .rcc = RCC_APB2_1(GTIMA1), .inputIrq = GTIMA1_IRQn,   .updateIrq = GTIMA1_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA1 },
-    { .tim = GTIMA2, .rcc = RCC_APB2_1(GTIMA2), .inputIrq = GTIMA2_IRQn,   .updateIrq = GTIMA2_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA2 },
-    { .tim = GTIMA3, .rcc = RCC_APB2_1(GTIMA3), .inputIrq = GTIMA3_IRQn,   .updateIrq = GTIMA3_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA3 },
-    { .tim = GTIMA4, .rcc = RCC_APB1_1(GTIMA4), .inputIrq = GTIMA4_IRQn,   .updateIrq = GTIMA4_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA4 },
-    { .tim = GTIMA5, .rcc = RCC_APB1_2(GTIMA5), .inputIrq = GTIMA5_IRQn,   .updateIrq = GTIMA5_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA5 },
-    { .tim = GTIMA6, .rcc = RCC_APB1_2(GTIMA6), .inputIrq = GTIMA6_IRQn,   .updateIrq = GTIMA6_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA6 },
-    { .tim = GTIMA7, .rcc = RCC_APB1_2(GTIMA7), .inputIrq = GTIMA7_IRQn,   .updateIrq = GTIMA7_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA7 },
-    { .tim = GTIMB1, .rcc = RCC_APB1_1(GTIMB1), .inputIrq = GTIMB1_IRQn,   .updateIrq = GTIMB1_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMB1 },
-    { .tim = GTIMB2, .rcc = RCC_APB1_1(GTIMB2), .inputIrq = GTIMB2_IRQn,   .updateIrq = GTIMB2_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMB2 },
-    { .tim = GTIMB3, .rcc = RCC_APB1_1(GTIMB3), .inputIrq = GTIMB3_IRQn,   .updateIrq = GTIMB3_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMB3 },
-    { .tim = ATIM3,  .rcc = RCC_APB5_1(ATIM3),  .inputIrq = ATIM3_CC_IRQn, .updateIrq = ATIM3_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM3 },
-    { .tim = ATIM4,  .rcc = RCC_APB5_1(ATIM4),  .inputIrq = ATIM4_CC_IRQn, .updateIrq = ATIM4_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM4 },
+    { .tim = ATIM1,  .rcc = RCC_APB2_1(ATIM1),  .inputIrq = ATIM1_CC_IRQn, .updateIrq = ATIM1_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM1, .name = "ATIM1" },
+    { .tim = ATIM2,  .rcc = RCC_APB2_1(ATIM2),  .inputIrq = ATIM2_CC_IRQn, .updateIrq = ATIM2_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM2, .name = "ATIM2" },
+    { .tim = GTIMA1, .rcc = RCC_APB2_1(GTIMA1), .inputIrq = GTIMA1_IRQn,   .updateIrq = GTIMA1_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA1, .name = "GTIMA1" },
+    { .tim = GTIMA2, .rcc = RCC_APB2_1(GTIMA2), .inputIrq = GTIMA2_IRQn,   .updateIrq = GTIMA2_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA2, .name = "GTIMA2" },
+    { .tim = GTIMA3, .rcc = RCC_APB2_1(GTIMA3), .inputIrq = GTIMA3_IRQn,   .updateIrq = GTIMA3_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA3, .name = "GTIMA3" },
+    { .tim = GTIMA4, .rcc = RCC_APB1_1(GTIMA4), .inputIrq = GTIMA4_IRQn,   .updateIrq = GTIMA4_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA4, .name = "GTIMA4" },
+    { .tim = GTIMA5, .rcc = RCC_APB1_2(GTIMA5), .inputIrq = GTIMA5_IRQn,   .updateIrq = GTIMA5_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA5, .name = "GTIMA5" },
+    { .tim = GTIMA6, .rcc = RCC_APB1_2(GTIMA6), .inputIrq = GTIMA6_IRQn,   .updateIrq = GTIMA6_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA6, .name = "GTIMA6" },
+    { .tim = GTIMA7, .rcc = RCC_APB1_2(GTIMA7), .inputIrq = GTIMA7_IRQn,   .updateIrq = GTIMA7_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMA7, .name = "GTIMA7" },
+    { .tim = GTIMB1, .rcc = RCC_APB1_1(GTIMB1), .inputIrq = GTIMB1_IRQn,   .updateIrq = GTIMB1_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMB1, .name = "GTIMB1" },
+    { .tim = GTIMB2, .rcc = RCC_APB1_1(GTIMB2), .inputIrq = GTIMB2_IRQn,   .updateIrq = GTIMB2_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMB2, .name = "GTIMB2" },
+    { .tim = GTIMB3, .rcc = RCC_APB1_1(GTIMB3), .inputIrq = GTIMB3_IRQn,   .updateIrq = GTIMB3_IRQn,   .separateUpdateIrq = false, .advanced = false, .number = X32_TIMER_GTIMB3, .name = "GTIMB3" },
+    { .tim = ATIM3,  .rcc = RCC_APB5_1(ATIM3),  .inputIrq = ATIM3_CC_IRQn, .updateIrq = ATIM3_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM3, .name = "ATIM3" },
+    { .tim = ATIM4,  .rcc = RCC_APB5_1(ATIM4),  .inputIrq = ATIM4_CC_IRQn, .updateIrq = ATIM4_UP_IRQn, .separateUpdateIrq = true,  .advanced = true,  .number = X32_TIMER_ATIM4, .name = "ATIM4" },
 };
 
 typedef struct timerConfig_s {
@@ -335,6 +336,12 @@ int8_t timerGetTIMNumber(const timerHardware_t *timHw)
 {
     const uint8_t index = lookupTimerIndex(timHw->tim);
     return timerGetNumberByIndex(index);
+}
+
+const char *timerGetNameByNumber(int8_t number)
+{
+    const int8_t index = timerGetIndexByNumber(number);
+    return (index >= 0) ? timerInstances[index].name : "?";
 }
 
 rccPeriphTag_t timerRCC(const timerResource_t *tim)

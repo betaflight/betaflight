@@ -269,12 +269,10 @@ bool osdIsBlink(osd_items_e item)
 
 // Current element and render status
 static osdElementParms_t activeElement;
-#ifdef UNIT_TEST
 void osdSetActiveElementTypeForTest(osdElementType_e type)
 {
     activeElement.type = type;
 }
-#endif
 static bool displayPendingForeground;
 static bool displayPendingBackground;
 static char elementBuff[OSD_ELEMENT_BUFFER_LENGTH];
@@ -1552,7 +1550,8 @@ static void osdElementLinkQuality(osdElementParms_t *element)
     } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_GHST) { // 0-100
         osdLinkQuality = rxGetLinkQuality();
         tfp_sprintf(element->buff, "%c%2d", SYM_LINK_QUALITY, osdLinkQuality);
-    } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_MAVLINK) {
+    } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_MAVLINK ||
+               linkQualitySource == LQ_SOURCE_RX_PROTOCOL_UDP) { // 0-100
         osdLinkQuality = rxGetLinkQuality();
         tfp_sprintf(element->buff, "%c%2d", SYM_LINK_QUALITY, osdLinkQuality);
     } else { // 0-9

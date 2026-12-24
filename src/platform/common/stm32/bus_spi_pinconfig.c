@@ -541,20 +541,31 @@ const spiHardware_t spiHardware[] = {
     },
 #endif
 #ifdef STM32C5
+    // Pin/AF mapping from the STM32C562 / C59x / C5A3 datasheet alternate function tables.
+    // Note SPI3 is not uniformly AF6: PB1 and PA4 are AF4, PE2/PE5/PE6/PB0/PD6/PG8 are AF5,
+    // and PB2/PB5/PB15 MOSI are AF7. Port G only exists on C59x / C5A3.
     {
         .device = SPIDEV_1,
         .reg = (spiResource_t *)SPI1,
         .sckPins = {
-            { DEFIO_TAG_E(PA5), GPIO_AF5_SPI1 },
-            { DEFIO_TAG_E(PB3), GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PA5),  GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PB3),  GPIO_AF5_SPI1 },
+#ifdef TARGET_IO_PORTG
+            { DEFIO_TAG_E(PG11), GPIO_AF5_SPI1 },
+#endif
         },
         .misoPins = {
-            { DEFIO_TAG_E(PA6), GPIO_AF5_SPI1 },
-            { DEFIO_TAG_E(PB4), GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PA6),  GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PB4),  GPIO_AF5_SPI1 },
+#ifdef TARGET_IO_PORTG
+            { DEFIO_TAG_E(PG9),  GPIO_AF5_SPI1 },
+#endif
         },
         .mosiPins = {
-            { DEFIO_TAG_E(PA7), GPIO_AF5_SPI1 },
-            { DEFIO_TAG_E(PB5), GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PA7),  GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PB5),  GPIO_AF5_SPI1 },
+            { DEFIO_TAG_E(PB15), GPIO_AF6_SPI1 },
+            { DEFIO_TAG_E(PD7),  GPIO_AF5_SPI1 },
         },
         .rcc = RCC_APB2(SPI1),
     },
@@ -562,16 +573,27 @@ const spiHardware_t spiHardware[] = {
         .device = SPIDEV_2,
         .reg = (spiResource_t *)SPI2,
         .sckPins = {
+            { DEFIO_TAG_E(PA5),  GPIO_AF6_SPI2 },
+            { DEFIO_TAG_E(PA9),  GPIO_AF5_SPI2 },
+            { DEFIO_TAG_E(PA12), GPIO_AF5_SPI2 },
+            { DEFIO_TAG_E(PB2),  GPIO_AF6_SPI2 },
             { DEFIO_TAG_E(PB10), GPIO_AF5_SPI2 },
             { DEFIO_TAG_E(PB13), GPIO_AF5_SPI2 },
+            { DEFIO_TAG_E(PD3),  GPIO_AF5_SPI2 },
         },
         .misoPins = {
+            { DEFIO_TAG_E(PA7),  GPIO_AF6_SPI2 },
             { DEFIO_TAG_E(PB14), GPIO_AF5_SPI2 },
             { DEFIO_TAG_E(PC2),  GPIO_AF5_SPI2 },
         },
         .mosiPins = {
+            { DEFIO_TAG_E(PA8),  GPIO_AF6_SPI2 },
             { DEFIO_TAG_E(PB15), GPIO_AF5_SPI2 },
+            { DEFIO_TAG_E(PC1),  GPIO_AF5_SPI2 },
             { DEFIO_TAG_E(PC3),  GPIO_AF5_SPI2 },
+#ifdef TARGET_IO_PORTG
+            { DEFIO_TAG_E(PG1),  GPIO_AF7_SPI2 },
+#endif
         },
         .rcc = RCC_APB1L(SPI2),
     },
@@ -579,22 +601,33 @@ const spiHardware_t spiHardware[] = {
         .device = SPIDEV_3,
         .reg = (spiResource_t *)SPI3,
         .sckPins = {
+            { DEFIO_TAG_E(PB1),  GPIO_AF4_SPI3 },
             { DEFIO_TAG_E(PB3),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PB7),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PB9),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PC10), GPIO_AF6_SPI3 },
+            { DEFIO_TAG_E(PE2),  GPIO_AF5_SPI3 },
         },
         .misoPins = {
+            { DEFIO_TAG_E(PB0),  GPIO_AF5_SPI3 },
             { DEFIO_TAG_E(PB4),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PB6),  GPIO_AF6_SPI3 },
             { DEFIO_TAG_E(PC11), GPIO_AF6_SPI3 },
+            { DEFIO_TAG_E(PD7),  GPIO_AF6_SPI3 },
+            { DEFIO_TAG_E(PE5),  GPIO_AF5_SPI3 },
         },
         .mosiPins = {
-            // C5 datasheet: SPI3_MOSI on PB5 is AF7, not AF6 (other STM32
-            // families route SPI3 across AF6 here; the C5 mux uses AF7 for
-            // this specific pad). PC12 stays at AF6.
+            { DEFIO_TAG_E(PA3),  GPIO_AF6_SPI3 },
+            { DEFIO_TAG_E(PA4),  GPIO_AF4_SPI3 },
+            { DEFIO_TAG_E(PB2),  GPIO_AF7_SPI3 },
             { DEFIO_TAG_E(PB5),  GPIO_AF7_SPI3 },
+            { DEFIO_TAG_E(PB15), GPIO_AF7_SPI3 },
             { DEFIO_TAG_E(PC12), GPIO_AF6_SPI3 },
+            { DEFIO_TAG_E(PD6),  GPIO_AF5_SPI3 },
+            { DEFIO_TAG_E(PE6),  GPIO_AF5_SPI3 },
+#ifdef TARGET_IO_PORTG
+            { DEFIO_TAG_E(PG8),  GPIO_AF5_SPI3 },
+#endif
         },
         .rcc = RCC_APB1L(SPI3),
     },

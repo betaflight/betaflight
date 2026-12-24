@@ -39,10 +39,6 @@
 #include "drivers/serial_softserial.h"
 #endif
 
-#if ENABLE_SIMULATOR
-#include "drivers/serial_tcp.h"
-#endif
-
 #include "drivers/light_led.h"
 
 #if defined(USE_VCP)
@@ -545,12 +541,7 @@ serialPort_t *openSerialPort(
     case SERIALTYPE_UART:
     case SERIALTYPE_LPUART:
     case SERIALTYPE_PIOUART:
-#if ENABLE_SIMULATOR
-        // emulate serial ports over TCP
-        serialPort = serTcpOpen(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
-#else
         serialPort = uartOpen(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
-#endif
 #endif
         break;
 #ifdef USE_SOFTSERIAL

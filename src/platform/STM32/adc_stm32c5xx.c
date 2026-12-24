@@ -27,8 +27,13 @@
  * infrastructure that adds unnecessary complexity; the LL approach is
  * consistent with the other C5 HAL2 driver forks (timer_hal2, bus_spi_hal2).
  *
- * C5 ADC: 14 external channels (IN0–IN13), VREFINT and TEMPSENSOR on ADC1.
- * No VBAT/4 internal channel.
+ * C5 ADC: channels IN0–IN13 per instance. On ADC1, IN12 / IN13 are
+ * internal only (TEMPSENSOR / VREFINT); on ADC2 they are the PH4 / PH5 pads.
+ * No VBAT/4 internal channel. ADC3 (C591 / C5A3) is not supported here.
+ *
+ * Every external channel must be connected through ADC_PCSEL before it can
+ * be converted, and the ADC kernel clock must stay at or below 36 MHz
+ * (DS: fADC max 36 MHz); both are set up in adcInit().
  */
 
 #include <stdbool.h>
@@ -40,6 +45,8 @@
 #ifdef USE_ADC
 
 #include "build/debug.h"
+
+#include "common/utils.h"
 
 #include "drivers/dma_reqmap.h"
 #include "drivers/io.h"
@@ -121,21 +128,32 @@ const adcTagMap_t adcTagMap[] = {
     { DEFIO_TAG_E__NONE, ADC_DEVICE_FOR_INTERNAL, ADC_CHANNEL_VREFINT,    13 }, // placeholder (no VBAT/4)
 #endif
 
-    /* STM32C5 ADC pin mappings: channels 0–13 on ADC1 and ADC2 */
+    /* STM32C5 ADC1 / ADC2 pin mappings, from the STM32C591 datasheet pin
+     * table (DS "Additional functions" column). The STM32C5A3 and STM32C562
+     * datasheets give the same ADC1 / ADC2 map; C562 has no ADC3.
+     * ADC1 and ADC2 do NOT share one map: PA4-PA7 / PC0 are ADC1-only,
+     * PC4 / PC5 / PB0-PB2 / PH4 / PH5 are ADC2-only. ADC3 is not
+     * supported, so its inputs (PE7-PE15, and the ADC3 side of PB0-PB2 /
+     * PH4 / PH5) are not listed. */
     { DEFIO_TAG_E__PA0,  ADC_DEVICES_12,  ADC_CHANNEL_0,   0 },
     { DEFIO_TAG_E__PA1,  ADC_DEVICES_12,  ADC_CHANNEL_1,   1 },
     { DEFIO_TAG_E__PA2,  ADC_DEVICES_12,  ADC_CHANNEL_2,   2 },
     { DEFIO_TAG_E__PA3,  ADC_DEVICES_12,  ADC_CHANNEL_3,   3 },
-    { DEFIO_TAG_E__PA4,  ADC_DEVICES_12,  ADC_CHANNEL_4,   4 },
-    { DEFIO_TAG_E__PA5,  ADC_DEVICES_12,  ADC_CHANNEL_5,   5 },
-    { DEFIO_TAG_E__PA6,  ADC_DEVICES_12,  ADC_CHANNEL_6,   6 },
-    { DEFIO_TAG_E__PA7,  ADC_DEVICES_12,  ADC_CHANNEL_7,   7 },
-    { DEFIO_TAG_E__PB0,  ADC_DEVICES_12,  ADC_CHANNEL_8,   8 },
-    { DEFIO_TAG_E__PB1,  ADC_DEVICES_12,  ADC_CHANNEL_9,   9 },
-    { DEFIO_TAG_E__PC0,  ADC_DEVICES_12,  ADC_CHANNEL_10, 10 },
-    { DEFIO_TAG_E__PC1,  ADC_DEVICES_12,  ADC_CHANNEL_11, 11 },
-    { DEFIO_TAG_E__PC2,  ADC_DEVICES_12,  ADC_CHANNEL_12, 12 },
-    { DEFIO_TAG_E__PC3,  ADC_DEVICES_12,  ADC_CHANNEL_13, 13 },
+    { DEFIO_TAG_E__PA4,  ADC_DEVICES_1,   ADC_CHANNEL_4,   4 },
+    { DEFIO_TAG_E__PA5,  ADC_DEVICES_1,   ADC_CHANNEL_5,   5 },
+    { DEFIO_TAG_E__PA6,  ADC_DEVICES_1,   ADC_CHANNEL_6,   6 },
+    { DEFIO_TAG_E__PA7,  ADC_DEVICES_1,   ADC_CHANNEL_7,   7 },
+    { DEFIO_TAG_E__PC0,  ADC_DEVICES_1,   ADC_CHANNEL_8,   8 },
+    { DEFIO_TAG_E__PC1,  ADC_DEVICES_12,  ADC_CHANNEL_9,   9 },
+    { DEFIO_TAG_E__PC2,  ADC_DEVICES_12,  ADC_CHANNEL_10, 10 },
+    { DEFIO_TAG_E__PC3,  ADC_DEVICES_12,  ADC_CHANNEL_11, 11 },
+    { DEFIO_TAG_E__PC4,  ADC_DEVICES_2,   ADC_CHANNEL_4,   4 },
+    { DEFIO_TAG_E__PC5,  ADC_DEVICES_2,   ADC_CHANNEL_5,   5 },
+    { DEFIO_TAG_E__PB0,  ADC_DEVICES_2,   ADC_CHANNEL_6,   6 },
+    { DEFIO_TAG_E__PB1,  ADC_DEVICES_2,   ADC_CHANNEL_7,   7 },
+    { DEFIO_TAG_E__PB2,  ADC_DEVICES_2,   ADC_CHANNEL_8,   8 },
+    { DEFIO_TAG_E__PH4,  ADC_DEVICES_2,   ADC_CHANNEL_12, 12 },
+    { DEFIO_TAG_E__PH5,  ADC_DEVICES_2,   ADC_CHANNEL_13, 13 },
 };
 
 /* ---- Sequencer rank map (LL constants) ---- */
@@ -197,6 +215,33 @@ static int adcFindTagMapEntry(ioTag_t tag)
         }
     }
     return -1;
+}
+
+/* ---- ADC kernel clock ---- */
+
+#define ADC_KERNEL_CLOCK_MAX_HZ 36000000U   // DS: fADC max at 2.7 V <= VDDA <= 3.6 V
+
+/* The ADC kernel clock defaults to HCLK (144 MHz), 4x the datasheet maximum,
+ * and the C5 ADC has no prescaler of its own (ADC_CCR has no PRESC field).
+ * Divide it in RCC with the smallest ADCDACPRE that brings it within spec.
+ * Must be done while every ADC is disabled. */
+static void adcConfigKernelClock(void)
+{
+    static const uint32_t prescalers[] = {
+        LL_RCC_ADCDAC_PRESCALER_1,  LL_RCC_ADCDAC_PRESCALER_2,
+        LL_RCC_ADCDAC_PRESCALER_4,  LL_RCC_ADCDAC_PRESCALER_8,
+        LL_RCC_ADCDAC_PRESCALER_16, LL_RCC_ADCDAC_PRESCALER_32,
+        LL_RCC_ADCDAC_PRESCALER_64, LL_RCC_ADCDAC_PRESCALER_128,
+    };
+
+    LL_RCC_SetADCDACClockSource(LL_RCC_ADCDAC_CLKSOURCE_HCLK);
+
+    const uint32_t hclk = HAL_RCC_GetHCLKFreq();
+    unsigned i = 0;
+    while (i < ARRAYLEN(prescalers) - 1 && (hclk >> i) > ADC_KERNEL_CLOCK_MAX_HZ) {
+        i++;
+    }
+    LL_RCC_SetADCDACPrescaler(prescalers[i]);
 }
 
 /* ---- ADC LL init ---- */
@@ -394,20 +439,6 @@ void adcInit(const adcConfig_t *config)
         adcOperatingConfig[i].adcChannel = adcTagMap[map].channel;
         adcOperatingConfig[i].enabled = true;
 
-#ifdef USE_ADC_INTERNAL
-        // C5 quirk: TEMPSENSOR / VREFINT physically share ADC channels 12 / 13
-        // with the external PC2 / PC3 pads. CCR.TSEN / VREFEN are a global mux
-        // that route both ADC1 and ADC2's channel 12 / 13 either to the
-        // internal sensor or to the pad -- not both in a single sequence. We
-        // keep the continuous DMA scan as externals-only (TSEN / VREFEN
-        // cleared) and time-multiplex the internals via a short single-shot
-        // scan in adcInternalStartConversion. Skip the internal sources here
-        // so they don't get a rank in the continuous SQR.
-        if (i >= ADC_EXTERNAL_COUNT) {
-            continue;
-        }
-#endif
-
         adcDevice[dev].channelBits |= (1 << adcTagMap[map].channelOrdinal);
 
         if (adcOperatingConfig[i].tag) {
@@ -429,11 +460,25 @@ void adcInit(const adcConfig_t *config)
         }
     }
 
+    adcConfigKernelClock();
+
 #ifdef USE_ADC_INTERNAL
-    // Internal channels are not enabled in the continuous DMA scan on C5; they
-    // share physical channels 12 / 13 with PC2 / PC3 and are sampled
-    // separately by adcInternalStartConversion which toggles CCR.TSEN /
-    // VREFEN per scan. Nothing to do here at init.
+    // TEMPSENSOR / VREFINT are ADC1 IN12 / IN13, which have no pad on ADC1, so
+    // they sit in the continuous DMA scan alongside the external channels
+    // (as in ST's multi_channels_dma example). Enable their paths in
+    // ADC_COMMON.CCR now; TEMPSENSOR needs ~120 us to stabilise.
+    uint32_t internalPaths = 0;
+    if (adcOperatingConfig[ADC_TEMPSENSOR].enabled) {
+        internalPaths |= LL_ADC_PATH_INTERNAL_TEMPSENSOR;
+    }
+    if (adcOperatingConfig[ADC_VREFINT].enabled) {
+        internalPaths |= LL_ADC_PATH_INTERNAL_VREFINT;
+    }
+    if (internalPaths) {
+        LL_ADC_SetCommonPathInternalCh(ADC12_COMMON, internalPaths);
+        volatile uint32_t wait = SystemCoreClock / 8000;
+        while (wait--) {}
+    }
 #endif
 
     /* Configure each active ADC device */
@@ -473,6 +518,13 @@ void adcInit(const adcConfig_t *config)
             LL_ADC_SetChannelSingleDiff(adc->ADCx,
                                         adcOperatingConfig[adcChan].adcChannel,
                                         LL_ADC_IN_SINGLE_ENDED);
+            // External channels are only connected to the ADC once
+            // preselected in ADC_PCSEL; without it they convert nothing.
+            // Internal channels are routed via ADC_COMMON.CCR instead
+            // (same split as HAL_ADC_REG_SetConfigChannel).
+            if (!LL_ADC_IS_CHANNEL_INTERNAL(adcOperatingConfig[adcChan].adcChannel)) {
+                LL_ADC_SetChannelPreselection(adc->ADCx, adcOperatingConfig[adcChan].adcChannel);
+            }
             rank++;
         }
 
@@ -529,123 +581,30 @@ void adcGetChannelValues(void)
 
 #ifdef USE_ADC_INTERNAL
 
-// Time-multiplexed internal sensor scan. TEMPSENSOR and VREFINT share their
-// physical ADC channels (12 and 13) with PC2 and PC3 on STM32C5, so they
-// can't live in the continuous DMA scan alongside CURRENT / RSSI. Instead we
-// flip-flop: the regular sequence stays on externals (TSEN / VREFEN cleared),
-// and adcInternalStartConversion pauses it briefly, toggles TSEN / VREFEN on,
-// runs a single-shot 2-rank scan of TEMPSENSOR + VREFINT with the DMA path
-// disabled, reads DR directly, restores state, then resumes the continuous
-// external scan. Called from TASK_ADC_INTERNAL at 1 Hz so the ~300 us
-// reconfigure + 2 conversions cost is negligible.
-
-static volatile uint16_t internalTempRaw = 0;
-static volatile uint16_t internalVrefRaw = 0;
+// TEMPSENSOR / VREFINT are converted in ADC1's continuous DMA scan (see
+// adcInit), so there is nothing to start; read the latest sample from the
+// DMA buffer.
 
 bool adcInternalIsBusy(void)
 {
     return false;
 }
 
-// Every ADC wait below is bounded by this spin count. A stalled ADC must
-// degrade the internal-sensor reading for one cycle, never wedge the scheduler.
-#define ADC_INTERNAL_TIMEOUT_LOOPS 100000U
-
 void adcInternalStartConversion(void)
 {
-    ADC_TypeDef *adc = ADC1;
-    ADC_Common_TypeDef *adcCommon = ADC12_COMMON;
-
-    if (!adcDevice[0].channelBits) {
-        return;     // ADC1 was never initialised on this build
-    }
-
-    // Pause the continuous external scan. Every wait below is bounded so a
-    // stalled ADC degrades the internal-sensor reading for this cycle rather
-    // than wedging TASK_ADC_INTERNAL (and with it the scheduler).
-    LL_ADC_REG_StopConversion(adc);
-    uint32_t guard = ADC_INTERNAL_TIMEOUT_LOOPS;
-    while (LL_ADC_REG_IsConversionOngoing(adc) && guard) {
-        guard--;
-    }
-    if (!guard) {
-        // Could not pause cleanly; leave the external scan running and bail.
-        LL_ADC_REG_StartConversion(adc);
-        return;
-    }
-
-    // Save state so we can restore the external scan afterwards.
-    const uint32_t savedSQR1 = adc->SQR1;
-    const uint32_t savedCFGR1 = adc->CFGR1;
-    const uint32_t savedCCR = adcCommon->CCR;
-
-    // Route channels 12 / 13 to the internal sensors. TEMPSENSOR needs
-    // ~120 us to stabilise after VREFEN / TSEN go high.
-    adcCommon->CCR = savedCCR | LL_ADC_PATH_INTERNAL_TEMPSENSOR | LL_ADC_PATH_INTERNAL_VREFINT;
-    {
-        volatile uint32_t wait = SystemCoreClock / 8000;
-        while (wait--) {}
-    }
-
-    // Long sampling for the high-impedance internal sources.
-    LL_ADC_SetChannelSamplingTime(adc, LL_ADC_CHANNEL_TEMPSENSOR, LL_ADC_SAMPLINGTIME_289CYCLES);
-    LL_ADC_SetChannelSamplingTime(adc, LL_ADC_CHANNEL_VREFINT,    LL_ADC_SAMPLINGTIME_289CYCLES);
-
-    // 2-rank single-shot sequence: SQ1 = channel 12 (TEMPSENSOR),
-    // SQ2 = channel 13 (VREFINT). SQR1.LEN = ranks - 1 = 1.
-    adc->SQR1 = (1U) | (12U << 6) | (13U << 12);
-
-    // Switch off DMA and continuous mode for this scan -- we'll poll DR.
-    adc->CFGR1 = savedCFGR1 & ~(ADC_CFGR1_DMNGT | ADC_CFGR1_CONT);
-
-    // Clear any stale flags and kick the conversion off.
-    adc->ISR = ADC_ISR_EOS | ADC_ISR_EOC | ADC_ISR_EOSMP;
-    LL_ADC_REG_StartConversion(adc);
-
-    // Two conversions, two reads (ReadConversionData also clears EOC), each
-    // bounded. On a timeout, skip the rest of the scan for this cycle and keep
-    // the previous sample; the restore below still runs so the external scan
-    // always resumes.
-    guard = ADC_INTERNAL_TIMEOUT_LOOPS;
-    while (!LL_ADC_IsActiveFlag_EOC(adc) && guard) {
-        guard--;
-    }
-    if (guard) {
-        internalTempRaw = (uint16_t)LL_ADC_REG_ReadConversionData12(adc);
-        guard = ADC_INTERNAL_TIMEOUT_LOOPS;
-        while (!LL_ADC_IsActiveFlag_EOC(adc) && guard) {
-            guard--;
-        }
-    }
-    if (guard) {
-        internalVrefRaw = (uint16_t)LL_ADC_REG_ReadConversionData12(adc);
-        guard = ADC_INTERNAL_TIMEOUT_LOOPS;
-        while (!LL_ADC_IsActiveFlag_EOS(adc) && guard) {
-            guard--;
-        }
-    }
-
-    // Always restore the continuous external scan, even after a timeout.
-    adc->ISR = ADC_ISR_EOS;
-    adc->CFGR1 = savedCFGR1;
-    adc->SQR1 = savedSQR1;
-    adcCommon->CCR = savedCCR;
-    LL_ADC_REG_StartConversion(adc);
 }
 
 uint16_t adcInternalRead(adcSource_e source)
 {
     switch (source) {
     case ADC_TEMPSENSOR:
-        return internalTempRaw;
     case ADC_VREFINT:
-        return internalVrefRaw;
-#if ADC_INTERNAL_VBAT4_ENABLED
-    case ADC_VBAT4:
-        return 0;       // C5 has no VBAT/4 channel
-#endif
+        if (!adcOperatingConfig[source].enabled) {
+            return 0;
+        }
+        return adcConversionBuffer[adcOperatingConfig[source].dmaIndex];
     default:
-        return 0;
+        return 0;   // C5 has no VBAT/4 channel
     }
 }
 #endif // USE_ADC_INTERNAL

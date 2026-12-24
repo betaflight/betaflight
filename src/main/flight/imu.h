@@ -85,12 +85,12 @@ void imuUpdateAttitude(timeUs_t currentTimeUs);
 
 void imuInit(void);
 
-#if ENABLE_SIMULATOR
+#if !defined(USE_IMU_CALC)
 void imuSetAttitudeRPY(float roll, float pitch, float yaw);  // in deg
 void imuSetAttitudeQuat(float w, float x, float y, float z);
+#endif
 #if ENABLE_SIMULATOR_IMU_SYNC
 void imuSetHasNewData(uint32_t dt);
-#endif
 #endif
 
 bool imuQuaternionHeadfreeOffsetSet(void);

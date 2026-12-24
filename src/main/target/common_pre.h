@@ -31,6 +31,9 @@
     CORE_BUILD is used to signify that the build is a user requested build and that the
     features to be enabled will be the minimal set, and all the drivers should be present.
 
+    HOSTED_BUILD is set by platforms that run under a host OS (the simulator) and unit tests.
+    They have no MCU peripherals, so the generic driver and feature set below does not apply.
+
     If neither of the above are present then the build should simply be a baseline build
     for continuous integration, i.e. the compilation of the majority of features and drivers
     dependent on the size of the flash available.
@@ -109,7 +112,7 @@
 // -Wpadded can be turned on to check padding of structs
 //#pragma GCC diagnostic warning "-Wpadded"
 
-#if !defined(CLOUD_BUILD) && !defined(SITL)
+#if !defined(CLOUD_BUILD) && !defined(HOSTED_BUILD)
 #define USE_DSHOT
 #endif
 
@@ -129,7 +132,7 @@
 #define USE_IMU_CALC
 
 // all the settings for classic build
-#if !defined(CLOUD_BUILD) && !defined(SITL)
+#if !defined(CLOUD_BUILD) && !defined(HOSTED_BUILD)
 
 // if no board config is provided, include all drivers
 #if !defined(USE_CONFIG)
@@ -523,6 +526,35 @@
 #endif
 
 #endif // defined(USE_SERIALRX_CRSF)
+
+// USE_MAVLINK_GCS_CONTROL feature pack
+#ifdef USE_MAVLINK_GCS_CONTROL
+
+#ifndef USE_FLIGHT_PLAN
+#define USE_FLIGHT_PLAN
+#endif
+
+#ifndef USE_SERIALRX
+#define USE_SERIALRX
+#endif
+
+#ifndef USE_SERIALRX_MAVLINK
+#define USE_SERIALRX_MAVLINK
+#endif
+
+#ifndef USE_TELEMETRY
+#define USE_TELEMETRY
+#endif
+
+#ifndef ENABLE_REMOTE_ARM
+#define ENABLE_REMOTE_ARM 1
+#endif
+
+#ifndef ENABLE_MAVLINK_GCS_FAILSAFE
+#define ENABLE_MAVLINK_GCS_FAILSAFE 1
+#endif
+
+#endif // USE_MAVLINK_GCS_CONTROL
 
 // The SERIALRX_MAVLINK provider can not work without TELEMETRY_MAVLINK
 #if defined(USE_SERIALRX_MAVLINK) && !defined(USE_TELEMETRY_MAVLINK)

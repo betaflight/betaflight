@@ -55,11 +55,17 @@
 #else
 #define ADC_TAG_MAP_COUNT 47
 #endif
-#elif defined(STM32H5) || defined(STM32C5)
+#elif defined(STM32H5)
 #ifdef USE_ADC_INTERNAL
 #define ADC_TAG_MAP_COUNT 19
 #else
 #define ADC_TAG_MAP_COUNT 16
+#endif
+#elif defined(STM32C5)
+#ifdef USE_ADC_INTERNAL
+#define ADC_TAG_MAP_COUNT 22
+#else
+#define ADC_TAG_MAP_COUNT 19
 #endif
 #elif defined(STM32N6)
 #ifdef USE_ADC_INTERNAL

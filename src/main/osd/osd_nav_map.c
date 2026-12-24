@@ -574,7 +574,6 @@ static void prepareFrame(void)
     }
 }
 
-#ifdef UNIT_TEST
 void osdNavMapResetRenderStateForTest(void)
 {
     framePrepared = false;
@@ -590,7 +589,6 @@ uint32_t osdNavMapScaleMForTest(void)
 {
     return autoScaleM;
 }
-#endif
 
 void osdElementNavMap(osdElementParms_t *element)
 {

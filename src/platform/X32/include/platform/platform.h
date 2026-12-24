@@ -69,6 +69,10 @@ extern uint32_t systemUniqueId[3];
 #define DSHOT_BITBANGED_TIMER_ATIM1 DSHOT_BITBANGED_TIMER_TIM1
 #define DSHOT_BITBANGED_TIMER_ATIM2 DSHOT_BITBANGED_TIMER_TIM8
 
+// The CLI shows timers by their X32 names (ATIM1, GTIMA4, ...)
+#define USE_TIMER_NAMES
+#define DSHOT_BITBANGED_TIMER_NAMES "AUTO", "ATIM1", "ATIM2"
+
 #define U_ID_0 (systemUniqueId[0])
 #define U_ID_1 (systemUniqueId[1])
 #define U_ID_2 (systemUniqueId[2])
