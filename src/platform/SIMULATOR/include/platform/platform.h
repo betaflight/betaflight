@@ -41,8 +41,12 @@
 #ifdef _WIN32
 // Not in the MinGW-w64 C library
 char *strsep(char **stringp, const char *delim);
-char *strcasestr(const char *haystack, const char *needle);
 #define ffs(i) __builtin_ffs(i)
+#endif
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(_GNU_SOURCE))
+// On Linux, string.h declares strcasestr only with _GNU_SOURCE.
+char *strcasestr(const char *haystack, const char *needle);
 #endif
 
 #define RUN_LOOP_DELAY_US 50 // max 20khz run loop frequency

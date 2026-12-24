@@ -237,6 +237,11 @@ static void gpxTrackClose(void)
     }
 }
 
+#if defined(SITL_LOCALHOST_ONLY) && SITL_LOCALHOST_ONLY
+const char *sitlBindAddress = "127.0.0.1";
+#else
+const char *sitlBindAddress = NULL; // NULL listens on all interfaces.
+#endif
 int sitlPortOffset = 0; // INSTANCE_PORT_STRIDE * --instance, also used by serial_tcp.c
 #define PORT_PWM_RAW    (9001 + sitlPortOffset)    // Out
 #define PORT_PWM        (9002 + sitlPortOffset)    // Out
@@ -249,6 +254,9 @@ int targetParseArgs(int argc, char * argv[])
 {
 #ifdef _WIN32
     sitlWinInit();
+#else
+    // A log file or a pipe gets each line at once, also when SITL is killed later
+    setvbuf(stdout, NULL, _IOLBF, 0);
 #endif
 
     for (int i = 1; i < argc; i++) {
@@ -256,7 +264,8 @@ int targetParseArgs(int argc, char * argv[])
             printf("Betaflight SITL\n");
             printf("Usage: %s [options]\n", argv[0]);
             printf("Options:\n");
-            printf("  --ip <address>     Simulator IP address (default: %s)\n", simulator_ip);
+            printf("  --ip <address>     Simulator output IP address (default: %s)\n", simulator_ip);
+            printf("  --localhost-only   Bind TCP serial and UDP inputs to 127.0.0.1\n");
 #ifdef CONFIG_IN_FILE
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
@@ -271,6 +280,8 @@ int targetParseArgs(int argc, char * argv[])
         } else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
             strncpy(simulator_ip, argv[++i], sizeof(simulator_ip) - 1);
             simulator_ip[sizeof(simulator_ip) - 1] = '\0';
+        } else if (strcmp(argv[i], "--localhost-only") == 0) {
+            sitlBindAddress = "127.0.0.1";
         } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
             const char *arg = argv[++i];
             char *end;
@@ -739,10 +750,10 @@ void systemInit(void)
     ret = udpInit(&pwmRawLink, simulator_ip, PORT_PWM_RAW, false);
     printf("[SITL] init PwmOut UDP link to RF9 %s:%d...%d\n", simulator_ip, PORT_PWM_RAW, ret);
 
-    ret = udpInit(&stateLink, NULL, PORT_STATE, true);
+    ret = udpInit(&stateLink, sitlBindAddress, PORT_STATE, true);
     printf("[SITL] start UDP server @%d...%d\n", PORT_STATE, ret);
 
-    ret = udpInit(&rcLink, NULL, PORT_RC, true);
+    ret = udpInit(&rcLink, sitlBindAddress, PORT_RC, true);
     printf("[SITL] start UDP server for RC input @%d...%d\n", PORT_RC, ret);
 
     ret = pthread_create(&udpWorker, NULL, udpThread, NULL);

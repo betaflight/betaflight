@@ -157,7 +157,7 @@ static tcpPort_t* tcpReconfigure(tcpPort_t *s, int id)
     s->serv = dyad_newStream();
     dyad_setNoDelay(s->serv, 1);
     dyad_addListener(s->serv, DYAD_EVENT_ACCEPT, onAccept, s);
-    const int listenResult = dyad_listenEx(s->serv, NULL, BASE_PORT + id + 1, 10);
+    const int listenResult = dyad_listenEx(s->serv, sitlBindAddress, BASE_PORT + id + 1, 10);
     tcpDyadUnlock();
 
     if (listenResult == 0) {
