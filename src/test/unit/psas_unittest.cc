@@ -151,6 +151,7 @@ protected:
         }
 
         resetPsasProfile(&profile);
+        profile.psas_trim_entry_mode = PSAS_TRIM_ENTRY_FIRST;
         currentPsasProfile = &profile;
         mockMicros = 0;
     }
@@ -1767,4 +1768,24 @@ TEST_F(PsasTest, RetainedPidSumRejectedAfterPsasInitWithoutNewPidPass)
 
     // Eligibility was invalidated by psasInit(); the retained sum is not used.
     EXPECT_FLOAT_EQ(psasData.pitch.trimming, 0.0f);
+}
+
+TEST(PsasTrimming, InitAppliesNeutralToNewlyEnabledAxisInFix)
+{
+    setupTrimming(1 << FD_ROLL, 1, 100, 50, 100);
+    psasTrimmingData.state = TRIMMING_FIX;
+    psasTrimmingData.output[FD_ROLL]  = 20.0f;
+    psasTrimmingData.output[FD_PITCH] = 0.0f;  // was disabled
+
+    psasProfile_t profile = {};
+    profile.psas_trim_enabled_mask = (1 << FD_ROLL) | (1 << FD_PITCH);
+    profile.psas_trim_lowpass_time = 0;
+    profile.psas_trim_limit = 50;
+    profile.psas_trim_neutral[FD_PITCH] = 15.0f;
+
+    psasTrimmingInit(&profile);
+
+    EXPECT_EQ(getPsasTrimmingState(), TRIMMING_FIX);
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_ROLL), 20.0f);   // held trim kept
+    EXPECT_FLOAT_EQ(getPsasTrimmingOutput(FD_PITCH), 15.0f);  // newly enabled → neutral
 }
