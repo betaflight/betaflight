@@ -676,12 +676,12 @@ static uint8_t applySelectAdjustment(adjustmentFunction_e adjustmentFunction, ui
         break;
     case ADJUSTMENT_PSAS_TRIMMING:
 #if ENABLE_PSAS
-        if (getPsasTrimmingState() != position) {
-            setPsasTrimmingState(position);
-            blackboxLogInflightAdjustmentEvent(ADJUSTMENT_PSAS_TRIMMING, position);
-        }
+    if (getPsasTrimmingRequestedState() != position) {
+        setPsasTrimmingState(position);
+        blackboxLogInflightAdjustmentEvent(ADJUSTMENT_PSAS_TRIMMING, position);
+    }
 #endif
-        break;
+    break;
 
     default:
         break;

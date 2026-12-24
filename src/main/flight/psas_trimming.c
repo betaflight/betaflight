@@ -251,4 +251,9 @@ psasTrimEntryMode_e getPsasTrimmingEntryMode(void)
     return psasTrimmingData.entryMode;
 }
 
+uint8_t getPsasTrimmingRequestedState(void)
+{
+    return psasTrimmingRequestedState;
+}
+
 #endif // ENABLE_PSAS
