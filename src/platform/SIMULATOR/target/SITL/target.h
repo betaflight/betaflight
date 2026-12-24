@@ -78,6 +78,7 @@
 // file name to save config
 #define EEPROM_FILENAME "eeprom.bin"
 #define CONFIG_IN_FILE
+#define ENABLE_EEPROM_GROUP_RECOVERY 1
 #define EEPROM_SIZE     32768
 
 #define U_ID_0 0

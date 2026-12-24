@@ -34,6 +34,7 @@
 #include "common/sensor_alignment.h"
 
 #include "config/config_eeprom.h"
+#include "config/config_eeprom_impl.h"
 #include "config/feature.h"
 
 #include "drivers/dshot.h"
@@ -834,6 +835,9 @@ void resetEEPROMOnLoadFault(void)
         reason = CONFIG_RESET_BOARD;
     }
 
+#if ENABLE_EEPROM_GROUP_RECOVERY
+    reportEEPROMReset(reason);
+#endif
     resetEEPROM(reason, detail);
 }
 

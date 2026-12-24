@@ -435,11 +435,17 @@ bool loadEEPROM(void)
         if (rec) {
             // config from EEPROM is available, use it to initialize PG. pgLoad will handle version mismatch
             if (!pgLoad(reg, rec->pg, rec->size - offsetof(configRecord_t, pg), rec->version)) {
+#if ENABLE_EEPROM_GROUP_RECOVERY
+                reportEEPROMGroupReset(reg, rec->version, rec->size - offsetof(configRecord_t, pg));
+#endif
                 success = false;
             }
         } else {
             pgReset(reg);
 
+#if ENABLE_EEPROM_GROUP_RECOVERY
+            reportEEPROMGroupMissing(pgN(reg));
+#endif
             success = false;
         }
         *reg->fnv_hash = fnv_update(FNV_OFFSET_BASIS, reg->address, pgSize(reg));
@@ -502,6 +508,14 @@ static bool writeSettingsToEEPROM(void)
             dirtyConfig = true;
         }
     }
+
+#if ENABLE_EEPROM_GROUP_RECOVERY
+    // loadEEPROM hashes the defaults too. The stored groups can still need repair.
+    if (!dirtyConfig) {
+        uint16_t detail;
+        dirtyConfig = diagnoseEEPROM(&detail) != CONFIG_RESET_NONE;
+    }
+#endif
 
     // Only write the config if it has changed
     if (dirtyConfig) {

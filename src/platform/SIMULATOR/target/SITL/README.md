@@ -59,6 +59,10 @@ To make this the default, build with `make TARGET=SITL EXTRA_FLAGS=-DSITL_LOCALH
 
 For QGroundControl, run `set telemetry_1_uart = UART2` and `set telemetry_1_protocol = MAVLINK` in the CLI, save, restart SITL (`save` exits it), then add a TCP link to `127.0.0.1:5762` in QGroundControl.
 
+SITL saves settings to `eeprom.bin` in the working directory. Use a separate directory per instance.
+Back up the file before changing builds. SITL keeps compatible groups and rewrites the file with defaults for missing or incompatible groups. The console prints the number of each of those groups (listed in `src/main/pg/pg_ids.h`) and says why when it resets the full configuration.
+A corrupt file, a different EEPROM version or a different board identifier resets the full configuration.
+
 ### OSD
 Build with `OPTIONS=ENABLE_SITL_OSD=1` to send the OSD over MSP DisplayPort. Example for UART2 (`tcp://127.0.0.1:5762`):
 ```
@@ -76,6 +80,3 @@ SITL emulates a DShot ESC that obeys the spin direction commands. PWM stays the 
 set motor_pwm_protocol = DSHOT600
 save
 ```
-
-`eeprom.bin`, size 8192 Byte, is for config saving.
-size can be changed in `src/platform/SITL/link/SITL.ld` >> `__FLASH_CONFIG_Size`

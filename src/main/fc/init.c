@@ -419,9 +419,16 @@ void initPhase1(void)
     initBoardInformation();
 #endif
 
-    if (!readSuccess || !isEEPROMVersionValid() || strncasecmp(systemConfig()->boardIdentifier, TARGET_BOARD_IDENTIFIER, sizeof(TARGET_BOARD_IDENTIFIER))) {
+    if ((!ENABLE_EEPROM_GROUP_RECOVERY && !readSuccess) || !isEEPROMVersionValid()
+        || strncasecmp(systemConfig()->boardIdentifier, TARGET_BOARD_IDENTIFIER, sizeof(TARGET_BOARD_IDENTIFIER))) {
         resetEEPROMOnLoadFault();
     }
+#if ENABLE_EEPROM_GROUP_RECOVERY
+    else if (!readSuccess) {
+        // The loader has reset only the missing or incompatible groups.
+        writeUnmodifiedConfigToEEPROM();
+    }
+#endif
 
     systemState |= SYSTEM_STATE_CONFIG_LOADED;
 

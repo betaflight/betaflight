@@ -1175,6 +1175,27 @@ char _Min_Stack_Size;
 // virtual EEPROM
 static FILE *eepromFd = NULL;
 
+#if ENABLE_EEPROM_GROUP_RECOVERY
+void reportEEPROMReset(configResetReason_e reason)
+{
+    printf("[CONFIG] all settings set to defaults: %s\n",
+        reason == CONFIG_RESET_EMPTY || reason == CONFIG_RESET_CORRUPT ? "no valid stored configuration (new or damaged file)"
+        : reason == CONFIG_RESET_VERSION ? "stored by another EEPROM version"
+        : "stored for another board");
+}
+
+void reportEEPROMGroupReset(const pgRegistry_t *reg, uint8_t version, uint16_t size)
+{
+    printf("[CONFIG] group %d reset to defaults (stored version %d size %d, this build version %d size %d)\n",
+        pgN(reg), version, size, pgVersion(reg), (int)pgSize(reg));
+}
+
+void reportEEPROMGroupMissing(uint16_t pgn)
+{
+    printf("[CONFIG] group %d set to defaults (not stored)\n", pgn);
+}
+#endif
+
 bool loadEEPROMFromFile(void)
 {
     if (eepromFd != NULL) {
