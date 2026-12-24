@@ -63,6 +63,13 @@ SITL saves settings to `eeprom.bin` in the working directory. Use a separate dir
 Back up the file before changing builds. SITL keeps compatible groups and rewrites the file with defaults for missing or incompatible groups. The console prints the number of each of those groups (listed in `src/main/pg/pg_ids.h`) and says why when it resets the full configuration.
 A corrupt file, a different EEPROM version or a different board identifier resets the full configuration.
 
+### Test clock replay
+Build with `EXTRA_FLAGS="-DSITL_REPLAY_WALLCLOCK"` and run with `--replay-clock` to let a local test script control time.
+SITL starts at zero. Send the next absolute time in nanoseconds (one native-endian uint64) to localhost UDP port 9008.
+SITL replies on localhost port 9009 with two uint64 values, either (1, time reached) or (2, input port).
+Wait for the clock to stop, send one state or RC packet at a time and wait for its acknowledgement before advancing time.
+`--instance n` adds `10 * n` to both ports.
+
 ### OSD
 Build with `OPTIONS=ENABLE_SITL_OSD=1` to send the OSD over MSP DisplayPort. Example for UART2 (`tcp://127.0.0.1:5762`):
 ```
