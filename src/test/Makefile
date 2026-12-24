@@ -1327,6 +1327,12 @@ um32_adc_unittest_INCLUDE_DIRS := \
         $(TEST_DIR)/um32_adc \
         ../platform/common/stm32
 
+um32_sdio_unittest_SRC := \
+        $(TEST_DIR)/um32_sdio_test.c
+
+um32_sdio_unittest_INCLUDE_DIRS := \
+        $(TEST_DIR)/um32_sdio
+
 pwl_unittest_SRC := \
 		$(USER_DIR)/common/pwl.c
 
