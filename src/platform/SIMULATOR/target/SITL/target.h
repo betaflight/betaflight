@@ -160,8 +160,10 @@
 #define USE_BLACKBOX
 #define USE_BLACKBOX_VIRTUAL
 
-// Inactive at the default 1 kHz virtual gyro rate (dyn notch needs >= 2 kHz).
-// Build with EXTRA_FLAGS=-DVIRTUAL_GYRO_SAMPLE_RATE_HZ=4000 to exercise it.
+// The dynamic notch needs a PID loop rate of 2 kHz or more.
+// The default 1 kHz virtual gyro rate gives a 1 kHz PID loop, so the filter is inactive.
+// To use the filter, build with EXTRA_FLAGS=-DVIRTUAL_GYRO_SAMPLE_RATE_HZ=4000
+// and set pid_process_denom to 1 or 2.
 #define USE_DYN_NOTCH_FILTER
 
 #undef USE_STACK_CHECK // I think SITL don't need this
