@@ -57,3 +57,4 @@ void psasTrimmingClearOutputIfOff(void);
 void psasTrimmingResetStickFilters(void);
 void psasTrimmingApplyEntryOffset(const float offsets[XYZ_AXIS_COUNT], const float pidPassDeflection[XYZ_AXIS_COUNT]);
 psasTrimEntryMode_e getPsasTrimmingEntryMode(void);
+uint8_t getPsasTrimmingRequestedState(void);
