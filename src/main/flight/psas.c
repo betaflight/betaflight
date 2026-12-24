@@ -79,11 +79,24 @@ static uint32_t lastStickDeflectedTimeUs[XYZ_AXIS_COUNT];
 static bool stickDeflected[XYZ_AXIS_COUNT];
 static float trimDeadband;
 
-// Quantized speedRelation (x1000) used to compute the speed-curve gains.
-// Quantization lets the cache hit for float speed sources (pitot, TPA) whose
-// value jitters below the 0.1% step. speedRelation is always positive, so
-// INT32_MIN is a safe "not computed yet" sentinel.
-static int32_t lastSpeedRelationQ = INT32_MIN;
+// Quantized speedRelation (x1000) and the curve settings the cached gains
+// were computed with. Quantization lets the cache hit for float speed sources
+// (pitot, TPA) whose value jitters below the 0.1% step. The curve settings
+// are part of the key so CLI `set` changes (which do not call psasInit())
+// invalidate the cache without touching the CLI. speedRelation is always
+// positive, so INT32_MIN is a safe "not computed yet" sentinel.
+typedef struct {
+    int32_t speedRelationQ;
+    uint8_t mainCurvePower;
+    uint8_t rollStickCurvePower;
+    uint8_t mainCurveMin;
+    uint8_t mainCurveMax;
+    uint8_t stickCurveMin;
+    uint8_t stickCurveMax;
+    uint8_t enabledMask;
+} psasSpeedCacheKey_t;
+
+static psasSpeedCacheKey_t lastSpeedCacheKey = { .speedRelationQ = INT32_MIN };
 
 PG_REGISTER_ARRAY_WITH_RESET_FN(psasProfile_t, PSAS_PROFILE_COUNT, psasProfiles, PG_PSAS_PROFILE, 1);
 void resetPsasProfile(psasProfile_t *psasProfile)
@@ -179,7 +192,7 @@ static void psasFiltersReset(void)
 void psasInit(const psasProfile_t *psasProfile)
 {
     psasFiltersInit(psasProfile);
-    lastSpeedRelationQ = INT32_MIN;  // force recompute of speed-curve gains
+    lastSpeedCacheKey.speedRelationQ = INT32_MIN;  // force recompute of speed-curve gains
     for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         psasRuntime.stick_gain[axis] = psasProfile->psas_stick_gain[axis];
         psasRuntime.damping_gain[axis] = psasProfile->psas_damping_gain[axis] * 0.001f;
@@ -442,6 +455,15 @@ static float FAST_CODE_NOINLINE computePower(float speedRelation, uint8_t power)
 static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psasProfile)
 {
     if (psasProfile->psas_speed_curve_enabled_mask == 0) {
+        // Curve disabled: neutral gains. Reset the cache key so re-enabling
+        // the curve recomputes instead of hitting a stale entry.
+        if (lastSpeedCacheKey.speedRelationQ != INT32_MIN) {
+            for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+                psasRuntime.speed_gains.main[axis] = 1.0f;
+                psasRuntime.speed_gains.stick[axis] = 1.0f;
+            }
+            lastSpeedCacheKey.speedRelationQ = INT32_MIN;
+        }
         return;
     }
 
@@ -508,10 +530,19 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
     // cached gains stay valid. The 0.1% step bounds the gain step to
     // (1.001^(power/10) - 1), i.e. ~0.2% at the default power of 20.
     const int32_t speedRelationQ = lrintf(speedRelation * 1000.0f);
-    if (speedRelationQ == lastSpeedRelationQ) {
+    psasSpeedCacheKey_t key = {0};
+    key.speedRelationQ = speedRelationQ;
+    key.mainCurvePower = psasProfile->psas_speed_main_curve_power;
+    key.rollStickCurvePower = psasProfile->psas_speed_roll_stick_curve_power;
+    key.mainCurveMin = psasProfile->psas_speed_main_curve_min;
+    key.mainCurveMax = psasProfile->psas_speed_main_curve_max;
+    key.stickCurveMin = psasProfile->psas_speed_stick_curve_min;
+    key.stickCurveMax = psasProfile->psas_speed_stick_curve_max;
+    key.enabledMask = psasProfile->psas_speed_curve_enabled_mask;
+    if (memcmp(&key, &lastSpeedCacheKey, sizeof(key)) == 0) {
         return;
     }
-    lastSpeedRelationQ = speedRelationQ;
+    lastSpeedCacheKey = key;
 
     float curve = computePower(speedRelation, psasProfile->psas_speed_main_curve_power);
     float mainCurve = constrainf(curve, psasProfile->psas_speed_main_curve_min * 0.01f, psasProfile->psas_speed_main_curve_max * 0.01f);
