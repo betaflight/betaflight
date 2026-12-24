@@ -219,3 +219,4 @@ void psasCopyProfile(uint8_t dstPsasProfileIndex, uint8_t srcPsasProfileIndex);
 // centered" for the gate, without counting autopilot setpoints (the raw
 // stick is zero for yaw under autopilot, so the timer is not started).
 void psasNotifyPidPassStick(int axis, float stickPercent, timeUs_t now);
+bool isPsasOutputActive(void);

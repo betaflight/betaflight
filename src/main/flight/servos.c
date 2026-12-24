@@ -458,7 +458,7 @@ void servoMixer(void)
         input[INPUT_STABILIZED_YAW] = lrintf(rcCommand[YAW] * SERVO_MIXER_INPUT_RANGE);
     }
 #if ENABLE_PSAS
-    else if (FLIGHT_MODE(PSAS_MODE)) {
+    else if (isPsasOutputActive()) {
         input[INPUT_STABILIZED_ROLL] = lrintf(psasData.roll.Sum * (SERVO_MIXER_INPUT_RANGE / PSAS_OUTPUT_RANGE));
         input[INPUT_STABILIZED_PITCH] = lrintf(psasData.pitch.Sum * (SERVO_MIXER_INPUT_RANGE / PSAS_OUTPUT_RANGE));
         input[INPUT_STABILIZED_YAW] = lrintf(psasData.yaw.Sum * (SERVO_MIXER_INPUT_RANGE / PSAS_OUTPUT_RANGE));
