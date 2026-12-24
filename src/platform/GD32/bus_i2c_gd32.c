@@ -92,6 +92,7 @@ const i2cHardware_t i2cHardware[I2CDEV_COUNT] = {
          },
          .sdaPins = {
              I2CPINDEF(PC9, GPIO_AF_4),
+             I2CPINDEF(PB4, GPIO_AF_9),
          },
          .rcc = RCC_APB1(I2C2),
          .ev_irq = I2C2_EV_IRQn,
