@@ -569,6 +569,11 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
     }
 }
 
+bool isPsasOutputActive(void)
+{
+    return FLIGHT_MODE(PSAS_MODE) && !FLIGHT_MODE(FAILSAFE_MODE);
+}
+
 static void FAST_CODE_NOINLINE psasUpdate(const psasProfile_t *psasProfile)
 {
     psasComputeAirspeedGains(psasProfile);

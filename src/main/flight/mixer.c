@@ -737,7 +737,7 @@ FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
 
     float scaledAxisPidYaw = 0.0f;
 #if ENABLE_PSAS
-    if (FLIGHT_MODE(PSAS_MODE)) {
+    if (isPsasOutputActive()) {
         scaledAxisPidYaw = psasData.yaw.Sum / 100.0f * 0.5f; // PSAS Yaw output [-100 ... +100], PIDs Yaw output is around 0.5
     } else {
         scaledAxisPidYaw = constrainf(pidData[FD_YAW].Sum, -yawPidSumLimit, yawPidSumLimit) / PID_MIXER_SCALING;
