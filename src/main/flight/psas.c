@@ -67,6 +67,7 @@ static pt1Filter_t psasAccelZLowpass;
 static pt1Filter_t psasAccelYLowpass;
 
 static bool hasEnteredPsasOnce = false;
+static int lastPsasProfileIndex = -1;
 
 // Entry-gate eligibility per axis, updated from pid.c via
 // psasNotifyPidPassStick(). 100.0f means "not centered": the stick was above
@@ -212,8 +213,21 @@ void psasInit(const psasProfile_t *psasProfile)
     isLiftCoefValid = false;
     validLiftCoefTime = 0.0f;
 
+    const uint8_t prevTrimState = getPsasTrimmingState();
     psasTrimmingInit(psasProfile);
-    hasEnteredPsasOnce = false;
+
+    // Same-profile config refresh with a held trim (FIX/ADJUSTMENT) is not a new trim session:
+    // preserve completed FIRST-entry history so the held trim is not replaced by a PID-derived offset on the next PSAS entry.
+    // A different profile or a neutral/OFF trim allows entry capture again.
+    const uint8_t profileIndex = getCurrentPsasProfileIndex();
+    const bool heldTrim = prevTrimState != TRIMMING_OFF;
+    if ((int)profileIndex != lastPsasProfileIndex || !heldTrim) {
+        hasEnteredPsasOnce = false;
+    }
+    lastPsasProfileIndex = profileIndex;
+
+
+
     trimDeadband = psasProfile->psas_trim_deadband * 0.1f;
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         // No PID pass has recorded eligibility since this init; treat the axis
