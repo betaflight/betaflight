@@ -32,6 +32,12 @@
 #define UART_TRAIT_BIDIR_PP_PREPEND 0
 #endif
 
+// Send a leading 0x00 start byte on hardware UARTs for noncompliant SmartAudio 2.0 VTXs.
+#if defined(USE_NONCOMPLIANT_SMARTAUDIO) && !UART_TRAIT_BIDIR_PP_PREPEND
+#undef UART_TRAIT_BIDIR_PP_PREPEND
+#define UART_TRAIT_BIDIR_PP_PREPEND 1
+#endif
+
 #if defined(USE_VTX_SMARTAUDIO) && defined(USE_VTX_CONTROL)
 
 #include "build/debug.h"
@@ -718,6 +724,11 @@ bool vtxSmartAudioInit(void)
 
     if (!smartAudioSerialPort) {
         return false;
+    }
+
+    // Discard stale bytes in the receive buffer before autobauding.
+    while (serialRxBytesWaiting(smartAudioSerialPort) > 0) {
+        serialRead(smartAudioSerialPort);
     }
 
     for (int8_t i = 0; i < VTX_SMARTAUDIO_POWER_COUNT; i++) {
