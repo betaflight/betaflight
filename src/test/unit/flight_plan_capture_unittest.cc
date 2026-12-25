@@ -45,6 +45,10 @@ extern "C" {
 namespace {
 timeUs_t g_stubMicros;
 bool g_stubNavActive;
+bool g_stubMissionStartPending;
+bool g_stubGroundStartPending;
+uint8_t g_stubMissionIndex;
+int g_missionChangedCount;
 } // namespace
 
 extern "C" {
@@ -59,6 +63,27 @@ bool flightPlanNavIsActive(void)
     return g_stubNavActive;
 }
 
+bool flightPlanNavIsFlyingMission(void)
+{
+    return g_stubNavActive || g_stubMissionStartPending;
+}
+
+bool mavlinkMissionStartPending(void)
+{
+    return g_stubGroundStartPending;
+}
+
+uint8_t flightPlanNavGetMissionIndex(void)
+{
+    return g_stubMissionIndex;
+}
+
+void flightPlanNavMissionChanged(void)
+{
+    g_missionChangedCount++;
+    g_stubMissionIndex = 0;
+}
+
 } // extern "C"
 
 class FlightPlanCaptureTest : public ::testing::Test {
@@ -69,6 +94,10 @@ protected:
         flightPlanConfigMutable()->waypointCount = 0;
         stateFlags = GPS_FIX;
         g_stubNavActive = false;
+        g_stubMissionStartPending = false;
+        g_stubGroundStartPending = false;
+        g_stubMissionIndex = 0;
+        g_missionChangedCount = 0;
         g_stubMicros = 1000000;
         setPosition(500000000, -1200000000, 3000);
     }
@@ -85,6 +114,14 @@ protected:
 
     void update(bool switchActive, bool channelsValid = true) {
         flightPlanCaptureUpdate(g_stubMicros, switchActive, channelsValid);
+    }
+
+    // hold past the delete threshold, then release
+    void holdDelete() {
+        update(true);
+        advanceMs(1600);
+        update(true);
+        update(false);
     }
 
     // press then release with the switch held for holdMs
@@ -184,6 +221,50 @@ TEST_F(FlightPlanCaptureTest, SwitchIsIgnoredWhileTheMissionFlies)
     update(false);
     EXPECT_EQ(2, flightPlanConfig()->waypointCount);
     EXPECT_TRUE(flightPlanCaptureOsdMessage() == NULL);
+}
+
+TEST_F(FlightPlanCaptureTest, SwitchIsIgnoredWhileAMissionStartIsPending)
+{
+    fillPlan(2);
+    g_stubMissionStartPending = true;
+
+    tap();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    holdDelete();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+}
+
+TEST_F(FlightPlanCaptureTest, SwitchIsIgnoredWhileAGroundStartWaitsForAPosition)
+{
+    fillPlan(2);
+    g_stubGroundStartPending = true;
+
+    tap();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    holdDelete();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+}
+
+TEST_F(FlightPlanCaptureTest, DeletingTheLegAPausedMissionResumesAtRestartsTheMission)
+{
+    fillPlan(3);
+    g_stubMissionIndex = 2;
+
+    holdDelete();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(1, g_missionChangedCount);
+}
+
+TEST_F(FlightPlanCaptureTest, EditsBehindTheResumeLegKeepThePausedMissionsPlace)
+{
+    fillPlan(3);
+    g_stubMissionIndex = 1;
+
+    holdDelete();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    tap();
+    EXPECT_EQ(3, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(0, g_missionChangedCount);
 }
 
 TEST_F(FlightPlanCaptureTest, SignalLossMidHoldFreezesTheGestureNotCommitsIt)

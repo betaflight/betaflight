@@ -582,6 +582,22 @@ TEST_F(FlightPlanRescueTest, StageThenEngageDispatchesRescuePlan)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, kDefaultReturnAltM, 0.1f);
 }
 
+// The rescue flies gps_rescue_ground_speed even above ap_max_velocity: the cap on a
+// waypoint's speed is for missions, not for the rescue.
+TEST_F(FlightPlanRescueTest, RescueKeepsItsGroundSpeedAboveMaxVelocity)
+{
+    autopilotConfigMutable()->maxVelocity = 500;
+    g_stubEstimate.position.v[ENU_N] = 100.0f * 100.0f;
+    attitude.values.yaw = 1800;                        // nose south, pointing home
+
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavEngage();
+    triggerReached();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 1);      // the return leg
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 7.5f, 0.01f);
+}
+
 TEST_F(FlightPlanRescueTest, StagedRescueBeatsStagedGuided)
 {
     addWaypoint(500000, 500000, 99999, WAYPOINT_TYPE_FLYOVER);
