@@ -253,6 +253,20 @@ void removeModeActivationCondition(const boxId_e modeId)
     }
 }
 
+// ARM must not be linked, and a mode must not link to a mode that is itself linked
+void removeInvalidLinkedModes(void)
+{
+    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        const modeActivationCondition_t *mac = modeActivationConditions(i);
+
+        if (mac->linkedTo && (mac->modeId == BOXARM || isModeActivationConditionLinked(mac->linkedTo))) {
+            removeModeActivationCondition(mac->modeId);
+            // the removal moves the other conditions, so start again
+            i = -1;
+        }
+    }
+}
+
 bool isModeActivationConditionConfigured(const modeActivationCondition_t *mac, const modeActivationCondition_t *emptyMac)
 {
     if (memcmp(mac, emptyMac, sizeof(*emptyMac))) {
