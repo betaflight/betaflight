@@ -111,14 +111,11 @@ static void altHoldProcessTransitions(void) {
 
 static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
 {
-    // User can adjust the target altitude with throttle, but only when
-    // - throttle is outside deadband, and
-    // - throttle is not low (zero), and
-    // - deadband is not configured to zero
-
+    // Throttle outside the hover deadband commands a climb or descent rate in [-1, 1] * maxClimbRate.
+    // Ignore rcCommand[THROTTLE] during failsafe or RX loss (Stage 1 substitutes rxfail values).
     float stickFactor = 0.0f;
 
-    if (altHold.allowStickAdjustment && !failsafeIsActive() && calculateThrottleStatus() != THROTTLE_LOW) {
+    if (altHold.allowStickAdjustment && !failsafeIsActive() && rxAreFlightChannelsValid()) {
         const float rcThrottle = rcCommand[THROTTLE];
         const float hoverThrottle = rcUsToThrottle(autopilotGetEffectiveHoverThrottlePwm());
         const float lowThreshold = hoverThrottle - altHold.deadband * hoverThrottle;
@@ -130,13 +127,6 @@ static void altHoldUpdateTargetAltitude(timeUs_t taskIntervalUs)
             stickFactor = scaleRangef(rcThrottle, highThreshold, 1.0f, 0.0f, 1.0f);
         }
     }
-    // StickFactor is a multiplier for maxClimbRate, based on throttle position, that sets the ascend or descend velocity
-    // is zero at zero throttle and within the deadband, meaning no requested change in altitude
-    // below the lower deadband limit, it is negative, changing from 0 to -1, or full descend speed, reached just above zero throttle
-    // conversely, as throttle moves above the upper deadband limit, StickFactor increased from 0 to 1 at full throttle
-    // when throttle is moved quickly upwards from being fully down, it passes through the maximum descent rate range, leading to a negative glitch.
-    // a similar downgoing glitch occurs when exiting upwards from zero throttle
-    // these glitches are minimised  when these transitions are quick
 
     const float maxClimbRate = altHold.maxClimbRate;
     altHold.targetVelocity = stickFactor * maxClimbRate;
