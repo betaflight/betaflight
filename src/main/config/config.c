@@ -569,12 +569,12 @@ static void validateAndFixConfig(void)
     validateAndFixRatesSettings();  // constrain the various rates settings to limits imposed by the rates type
 
 #if defined(USE_RX_MSP_OVERRIDE)
+    // MSP must not override the switches that control the override itself
+    rxConfigMutable()->msp_override_channels_mask &= ~rxMspOverrideGetSwitchChannelsMask(rxConfig());
+
     if (!rxConfig()->msp_override_channels_mask) {
         removeModeActivationCondition(BOXMSPOVERRIDE);
     }
-
-    // MSP must not override the switches that control the override itself
-    rxConfigMutable()->msp_override_channels_mask &= ~rxMspOverrideGetSwitchChannelsMask(rxConfig());
 #endif
 
     validateAndfixMotorOutputReordering(motorConfigMutable()->dev.motorOutputReordering, MAX_SUPPORTED_MOTORS);
