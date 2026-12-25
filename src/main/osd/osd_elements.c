@@ -177,6 +177,7 @@
 #ifdef USE_OSD_NAV_MAP
 #include "osd/osd_nav_map.h"
 #endif
+#include "osd/osd_radar.h"
 #include "osd/osd_warnings.h"
 
 #include "pg/flight_plan.h"
@@ -2392,6 +2393,10 @@ const osdElementDrawFn osdElementDrawFunction[OSD_ITEM_COUNT] = {
 #ifdef USE_PITOT
     [OSD_AIRSPEED]                = osdElementAirspeed,
 #endif
+#if ENABLE_RADAR
+    [OSD_RADAR_PEER]              = osdElementRadarPeer,
+    [OSD_RADAR_HUD]               = osdElementRadarHud,
+#endif
 };
 
 // Define the mapping between the OSD element id and the function to draw its background (static part)
@@ -2421,6 +2426,10 @@ static void osdAddActiveElement(osd_items_e element)
 void osdAddActiveElements(void)
 {
     activeOsdElementCount = 0;
+
+#if ENABLE_RADAR
+    osdResetRadarHud();
+#endif
 
 #ifdef USE_ACC
     if (sensors(SENSOR_ACC)) {
@@ -2456,6 +2465,10 @@ void osdAddActiveElements(void)
 #endif
 #ifdef USE_OSD_NAV_MAP
         osdAddActiveElement(OSD_NAV_MAP);
+#endif
+#if ENABLE_RADAR
+        osdAddActiveElement(OSD_RADAR_PEER);
+        osdAddActiveElement(OSD_RADAR_HUD);
 #endif
     }
 #endif // GPS
