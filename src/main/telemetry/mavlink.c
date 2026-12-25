@@ -1345,7 +1345,7 @@ static bool missionItemToWaypointIndex(uint16_t seq, uint8_t *index)
     return mavMissionItemToWaypointIndex(seq, index);
 #else
     // Without the mission protocol there are no speed items.
-    if (seq > UINT8_MAX) {
+    if (seq >= flightPlanConfig()->waypointCount) {
         return false;
     }
     *index = seq;

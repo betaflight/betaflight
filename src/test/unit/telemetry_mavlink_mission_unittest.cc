@@ -1296,6 +1296,22 @@ TEST_F(MavlinkMissionSpeedTest, DownloadThenUploadRestoresTheMission)
     EXPECT_EQ(current().mission_id, storedId);
 }
 
+// Turns that are not whole must not lose a decisecond, which would change the plan id.
+TEST_F(MavlinkMissionSpeedTest, PartialOrbitTurnsRoundTrip)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 2;
+    plan->waypoints[0] = makeWaypoint(100, 200, 12000, WAYPOINT_TYPE_HOLD, WAYPOINT_PATTERN_ORBIT, 253);
+    plan->waypoints[1] = withSpeed(makeWaypoint(300, 400, 12000, WAYPOINT_TYPE_HOLD, WAYPOINT_PATTERN_ORBIT, 175), 200);
+    const uint32_t storedId = current().mission_id;
+
+    const mavlink_mission_ack_t ack = upload(download());
+    EXPECT_EQ(ack.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(plan->waypoints[0].duration, 253);
+    EXPECT_EQ(plan->waypoints[1].duration, 175);
+    EXPECT_EQ(ack.opaque_id, storedId);
+}
+
 // The params of an RTL item are empty, so they are 0 and not NaN: an upload refuses a NaN there.
 TEST_F(MavlinkMissionSpeedTest, AReturnToLaunchRoundTripsAtTheSpeedInEffect)
 {

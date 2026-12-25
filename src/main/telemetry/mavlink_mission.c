@@ -738,7 +738,8 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
         wp->pattern = WAYPOINT_PATTERN_ORBIT;
         if (it->param1 > 0.0f) {
             const float ds = it->param1 * (float)flightPlanNavOrbitPeriodDs(wp->speed);
-            wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)ds;
+            // Rounded: the turns of a download can multiply back to just below the stored duration.
+            wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)lrintf(ds);
         }
         break;
     }
