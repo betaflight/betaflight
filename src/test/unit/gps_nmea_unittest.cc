@@ -27,6 +27,7 @@ extern "C" {
     #include "platform.h"
 
     #include "build/debug.h"
+    #include "common/time.h"
     #include "config/feature.h"
     #include "drivers/time.h"
     #include "fc/runtime_config.h"
@@ -195,4 +196,27 @@ TEST_F(GpsNmeaTest, StaleGsaModeExpiresWhenGsaStops)
     fakeMillis += 1500;
     feed(GGA_FIX);
     EXPECT_TRUE(STATE(GPS_FIX));
+}
+
+// The RTC is set by the first RMC with a date and a time while it is unset.
+TEST_F(GpsNmeaTest, RmcSetsTheRtcWithHundredthsAsMilliseconds)
+{
+    // rtcSet() stores the offset from millis(), so the current time clears it
+    const rtcTime_t none = fakeMillis;
+    rtcSet(&none);
+    ASSERT_FALSE(rtcHasTime());
+
+    // hhmmss.ss and ddmmyy: 12:35:19.47 on 4 November 2026
+    feed("GNRMC,123519.47,A,4807.03800,N,01131.00000,E,022.4,084.4,041126,003.1,W");
+
+    ASSERT_TRUE(rtcHasTime());
+    dateTime_t dt;
+    ASSERT_TRUE(rtcGetDateTime(&dt));
+    EXPECT_EQ(dt.year, 2026);
+    EXPECT_EQ(dt.month, 11);
+    EXPECT_EQ(dt.day, 4);
+    EXPECT_EQ(dt.hours, 12);
+    EXPECT_EQ(dt.minutes, 35);
+    EXPECT_EQ(dt.seconds, 19);
+    EXPECT_EQ(dt.millis, 470) << "the last two digits of the time field are hundredths";
 }
