@@ -1222,10 +1222,11 @@ static void handleSetCurrent(const mavlink_message_t *msg)
     mavMissionSendCurrent();
 }
 
+// Runs each time the telemetry link comes up. It ends a transfer; the kept
+// upload numbering belongs to the stored plan, so it stays.
 void mavMissionInit(void)
 {
     memset(&m, 0, sizeof(m));
-    memset(&uploadNumbering, 0, sizeof(uploadNumbering));
     m.state = MISSION_IDLE;
     m.pendingReachedSeq = -1;
     flightPlanNavSetReachedListener(onWaypointReached);

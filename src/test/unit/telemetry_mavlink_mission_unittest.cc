@@ -139,7 +139,19 @@ protected:
         sent.clear();
         s_sent = &sent;
 
+        reboot();
+        sent.clear();
+        s_saveCalls = 0;
+    }
+
+    // A reboot loads the stored plan, but forgets the numbering of its upload, as a clear does.
+    void reboot() {
+        const flightPlanConfig_t stored = *flightPlanConfig();
         mavMissionInit();
+        mavlink_message_t clear;
+        mavlink_msg_mission_clear_all_pack(GCS_SYS, GCS_COMP, &clear, 1, 0, MAV_MISSION_TYPE_MISSION);
+        feed(clear);
+        *flightPlanConfigMutable() = stored;
     }
 
     void feed(const mavlink_message_t &msg) {
@@ -1383,8 +1395,8 @@ TEST_F(MavlinkMissionSpeedTest, AReturnToLaunchRoundTripsAtTheSpeedInEffect)
     const mavlink_mission_ack_t first = upload(uploaded);
     ASSERT_EQ(first.type, MAV_MISSION_ACCEPTED);
 
-    // As after a reboot: the canonical numbering must be the same
-    mavMissionInit();
+    // The canonical numbering must be the same
+    reboot();
     const auto items = download();
     ASSERT_EQ(items.size(), 3u);
     EXPECT_EQ(items[0].command, MAV_CMD_DO_CHANGE_SPEED);
@@ -1806,10 +1818,21 @@ TEST_F(MavlinkMissionNumberingTest, TheNumberingGoesWithThePlan)
     EXPECT_EQ(current().total, 8);
     EXPECT_EQ(current().mission_id, id);
 
-    mavMissionInit();
+    reboot();
     EXPECT_EQ(current().total, 5);
     EXPECT_NE(current().mission_id, id);
     EXPECT_NE(current().mission_id, 0u);
+}
+
+// On a shared port, the telemetry link closes and opens again with the telemetry switch or an arm.
+TEST_F(MavlinkMissionNumberingTest, TheNumberingOutlastsALinkThatOpensAgain)
+{
+    const uint32_t id = upload(nonCanonicalItems()).opaque_id;
+
+    mavMissionInit();
+    EXPECT_EQ(current().total, 8);
+    EXPECT_EQ(current().mission_id, id);
+    EXPECT_EQ(setCurrent(4), 2);
 }
 
 TEST_F(MavlinkMissionNumberingTest, AFailedUploadKeepsTheNumbering)
@@ -1830,7 +1853,7 @@ TEST_F(MavlinkMissionNumberingTest, ACanonicalUploadKeepsThePlanId)
     const uint32_t storedId = current().mission_id;
     const auto items = download();
     EXPECT_EQ(upload(items).opaque_id, storedId);
-    mavMissionInit();
+    reboot();
     EXPECT_EQ(current().mission_id, storedId);
 }
 
