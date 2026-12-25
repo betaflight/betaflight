@@ -61,7 +61,7 @@ uint32_t rxMspOverrideGetSwitchChannelsMask(const rxConfig_t *rxConfig)
     for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         const modeActivationCondition_t *mac = modeActivationConditions(i);
         // auxChannelIndex is not used by linked conditions
-        if (!mac->linkedTo && bitArrayGet(&controllingModes, mac->modeId)) {
+        if (!mac->linkedTo && IS_RANGE_USABLE(&mac->range) && bitArrayGet(&controllingModes, mac->modeId)) {
             const unsigned channel = mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT;
             const unsigned rawChannel = channel < RX_MAPPABLE_CHANNEL_COUNT ? rxConfig->rcmap[channel] : channel;
             channelsMask |= 1U << rawChannel;

@@ -152,3 +152,13 @@ TEST_F(MspOverrideSwitchTest, LinkedMode)
     setCondition(1, BOXANGLE, 1);
     EXPECT_EQ(1U << 5, rxMspOverrideGetSwitchChannelsMask(&rxConfig));
 }
+
+TEST_F(MspOverrideSwitchTest, UnusableRange)
+{
+    // A condition with an empty range cannot set the mode on, so its channel stays available
+    setCondition(0, BOXMSPOVERRIDE, 0, BOXANGLE);
+    setCondition(1, BOXANGLE, 1);
+    setCondition(2, BOXANGLE, 2);
+    modeActivationConditionsMutable(2)->range.endStep = modeActivationConditions(2)->range.startStep;
+    EXPECT_EQ(1U << 5, rxMspOverrideGetSwitchChannelsMask(&rxConfig));
+}
