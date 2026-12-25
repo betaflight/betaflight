@@ -46,6 +46,7 @@ namespace {
 timeUs_t g_stubMicros;
 bool g_stubNavActive;
 bool g_stubMissionStartPending;
+bool g_stubGroundStartPending;
 uint8_t g_stubMissionIndex;
 int g_missionChangedCount;
 } // namespace
@@ -65,6 +66,11 @@ bool flightPlanNavIsActive(void)
 bool flightPlanNavIsFlyingMission(void)
 {
     return g_stubNavActive || g_stubMissionStartPending;
+}
+
+bool mavlinkMissionStartPending(void)
+{
+    return g_stubGroundStartPending;
 }
 
 uint8_t flightPlanNavGetMissionIndex(void)
@@ -89,6 +95,7 @@ protected:
         stateFlags = GPS_FIX;
         g_stubNavActive = false;
         g_stubMissionStartPending = false;
+        g_stubGroundStartPending = false;
         g_stubMissionIndex = 0;
         g_missionChangedCount = 0;
         g_stubMicros = 1000000;
@@ -220,6 +227,17 @@ TEST_F(FlightPlanCaptureTest, SwitchIsIgnoredWhileAMissionStartIsPending)
 {
     fillPlan(2);
     g_stubMissionStartPending = true;
+
+    tap();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    holdDelete();
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+}
+
+TEST_F(FlightPlanCaptureTest, SwitchIsIgnoredWhileAGroundStartWaitsForAPosition)
+{
+    fillPlan(2);
+    g_stubGroundStartPending = true;
 
     tap();
     EXPECT_EQ(2, flightPlanConfig()->waypointCount);

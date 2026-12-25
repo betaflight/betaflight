@@ -39,7 +39,11 @@ bool mavlinkGcsIsFresh(timeMs_t currentTimeMs);
 bool mavlinkGcsLostFor(timeMs_t currentTimeMs, timeMs_t periodMs);
 timeMs_t mavlinkGcsLastSeenMs(void);
 bool mavlinkIsGcsSysid(uint32_t sysid);
+#ifdef USE_TELEMETRY_MAVLINK
 bool mavlinkMissionStartPending(void);
+#else
+static inline bool mavlinkMissionStartPending(void) { return false; }
+#endif
 void mavlinkRxPortRadioStatus(uint8_t txbuf);
 
 // Forward-typedef so consumers can hold pointers without dragging in

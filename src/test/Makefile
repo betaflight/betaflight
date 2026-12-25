@@ -300,6 +300,7 @@ cli_unittest_DEFINES := \
 		USE_OSD= \
 		USE_CLI= \
 		USE_MSP_CLI_COMMAND= \
+		USE_TELEMETRY_MAVLINK= \
 		ENABLE_FLIGHT_PLAN=1 \
 		SystemCoreClock=1000000
 
@@ -1153,6 +1154,7 @@ flight_plan_capture_unittest_SRC := \
 
 flight_plan_capture_unittest_DEFINES := \
 		USE_GPS= \
+		USE_TELEMETRY_MAVLINK= \
 		USE_FLIGHT_PLAN= \
 		ENABLE_FLIGHT_PLAN=1
 

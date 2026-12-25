@@ -252,6 +252,8 @@ uint32_t micros(void) {return 0;}
 static bool navFlyingMission;
 static int navMissionChangedCalls;
 bool flightPlanNavIsFlyingMission(void) { return navFlyingMission; }
+static bool groundStartPending;
+bool mavlinkMissionStartPending(void) { return groundStartPending; }
 void flightPlanNavMissionChanged(void) { navMissionChangedCalls++; }
 bool flightPlanNavIsActive(void) { return false; }
 flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_IDLE; }
@@ -702,7 +704,6 @@ TEST(CLIUnittest, TestCliWaypointRefusesEditsWhileTheMissionIsFlown)
     cliExecuteCommand("waypoint insert 1 1.5 2.5 1000 0 FLYBY 0 NONE", buf, sizeof(buf));
     const flightPlanConfig_t before = *flightPlanConfig();
 
-    navFlyingMission = true;
     navMissionChangedCalls = 0;
 
     static const char * const edits[] = {
@@ -711,10 +712,16 @@ TEST(CLIUnittest, TestCliWaypointRefusesEditsWhileTheMissionIsFlown)
         "waypoint insert 0 3.0 4.0 1000 0 FLYOVER 0 NONE",
         "waypoint update 0 3.0 4.0 1000 0 FLYOVER 0 NONE",
     };
-    for (const char *edit : edits) {
-        cliOutputReset();
-        cliExecuteCommand(edit, buf, sizeof(buf));
-        EXPECT_NE(nullptr, strstr(cliOutput, "MISSION IS BEING FLOWN")) << edit;
+    // Either on its own refuses: the mission flies, or its ground start waits for a position
+    for (bool *reason : { &groundStartPending, &navFlyingMission }) {
+        navFlyingMission = false;
+        groundStartPending = false;
+        *reason = true;
+        for (const char *edit : edits) {
+            cliOutputReset();
+            cliExecuteCommand(edit, buf, sizeof(buf));
+            EXPECT_NE(nullptr, strstr(cliOutput, "MISSION IS BEING FLOWN")) << edit;
+        }
     }
     EXPECT_EQ(0, memcmp(&before, flightPlanConfig(), sizeof(before)));
     EXPECT_EQ(0, navMissionChangedCalls);

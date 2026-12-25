@@ -184,6 +184,7 @@ bool cliMode = false;
 #include "sensors/sensors.h"
 
 #include "telemetry/frsky_hub.h"
+#include "telemetry/mavlink.h"
 #include "telemetry/telemetry.h"
 
 #include "cli.h"
@@ -2877,9 +2878,10 @@ static void printWaypoint(dumpFlags_t dumpMask, const flightPlanConfig_t *flight
 
 // The executor flies the stored mission straight from the waypoint table, so it
 // must not change under it (MAVLink mission uploads are refused the same way).
+// A ground start that waits for a position holds an index into the table too.
 static bool waypointMissionInFlight(const char *cmdName)
 {
-    if (flightPlanNavIsFlyingMission()) {
+    if (flightPlanNavIsFlyingMission() || mavlinkMissionStartPending()) {
         cliPrintErrorLinef(cmdName, "MISSION IS BEING FLOWN");
         return true;
     }

@@ -38,6 +38,8 @@
 
 #include "pg/flight_plan.h"
 
+#include "telemetry/mavlink.h"
+
 #include "flight_plan_capture.h"
 
 // The gesture commits on RELEASE so a hold can mean delete; the position is
@@ -66,10 +68,11 @@ static void setMessage(timeUs_t currentTimeUs, const char *fmt, int index)
 
 // Edits are refused while the executor owns the plan: appending behind a
 // flying mission or deleting the leg being flown would corrupt its index.
-// A mission start that waits for the executor to engage owns the plan too.
+// A mission start that waits for a position or for the executor to engage owns
+// the plan too.
 static bool editsAllowed(void)
 {
-    return !flightPlanNavIsActive() && !flightPlanNavIsFlyingMission();
+    return !flightPlanNavIsActive() && !flightPlanNavIsFlyingMission() && !mavlinkMissionStartPending();
 }
 
 void flightPlanCaptureUpdate(timeUs_t currentTimeUs, bool switchActive, bool channelsValid)
