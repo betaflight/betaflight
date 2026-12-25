@@ -185,11 +185,17 @@ int cdc_usb_read(uint8_t *buf, unsigned length)
     // tud_task will complete running and we will check the right values the next time.
     //
     int rc = PICO_ERROR_NO_DATA;
-    if (cdc_usb_connected() && tud_cdc_available()) {
+    // Do not gate this on cdc_usb_connected(): data already in the RX FIFO came
+    // from the host and must be consumable even when DTR is low or the bus is
+    // suspended. serialRxBytesWaiting() reports the FIFO count without those
+    // checks, so if the read refuses the bytes, callers that loop while bytes
+    // are waiting (checkUsbLinkLost, mspSerialProcess, cliProcess) spin forever
+    // without consuming anything: the serial task never returns to the scheduler.
+    if (tud_cdc_available()) {
         if (!mutex_try_enter_block_until(&cdc_usb_mutex, make_timeout_time_ms(CDC_DEADLOCK_TIMEOUT_MS))) {
             return PICO_ERROR_NO_DATA; // would deadlock otherwise
         }
-        if (cdc_usb_connected() && tud_cdc_available()) {
+        if (tud_cdc_available()) {
             uint32_t count = tud_cdc_read(buf, length);
             rc = count ? (int)count : PICO_ERROR_NO_DATA;
         } else {
