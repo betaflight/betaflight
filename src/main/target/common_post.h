@@ -1004,6 +1004,28 @@ extern struct linker_symbol __fontdata_end;
 #define USE_OSD_NAV_MAP
 #endif
 
+// Peer radar (FormationFlight / INAV-Radar over MSP) positions peers relative to
+// our own GPS fix and only shows them on the OSD, so it needs GPS and OSD.
+// USE_RADAR selects it: the cloud build option, or the TARGET_FLASH_SIZE >= 1024 block
+// of common_pre.h for generic and board-config builds. ENABLE_RADAR=0 removes it.
+#if !defined(ENABLE_RADAR)
+#if defined(USE_RADAR) && defined(USE_GPS) && defined(USE_OSD)
+#define ENABLE_RADAR 1
+#else
+#define ENABLE_RADAR 0
+#endif
+#elif ENABLE_RADAR && !(defined(USE_GPS) && defined(USE_OSD))
+#error "ENABLE_RADAR requires USE_GPS and USE_OSD"
+#endif
+// The code tests ENABLE_RADAR only. USE_RADAR stays as the build option name that the
+// generated msp_build_info.c tests, so keep it equal to ENABLE_RADAR. Then the build
+// options that the firmware reports agree with the code that it contains.
+#if ENABLE_RADAR && !defined(USE_RADAR)
+#define USE_RADAR
+#elif !ENABLE_RADAR
+#undef USE_RADAR
+#endif
+
 #if defined(USE_POSITION_HOLD) && !(defined(USE_GPS) || defined(USE_OPTICALFLOW))
 #error "USE_POSITION_HOLD requires USE_GPS and/or USE_OPTICALFLOW to be defined"
 #endif

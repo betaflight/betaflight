@@ -3040,15 +3040,31 @@ void GPS_reset_home_position(void)
     GPS_calculateDistanceFlown(true); // Initialize
 }
 
+// Longitude difference from one point to another, the short way round the 180 degree meridian.
+// 64-bit, because the raw difference can be 360 degrees, which overflows int32_t.
+static int64_t GPS_deltaLon(const gpsLocation_t *from, const gpsLocation_t *to)
+{
+    int64_t deltaLon = (int64_t)to->lon - from->lon;
+    const int64_t deg180 = 180LL * GPS_DEGREES_DIVIDER; // number of integer longitude steps in 180 degrees
+
+    if (deltaLon > deg180) {
+        deltaLon -= 2 * deg180;
+    } else if (deltaLon <= -deg180) {
+        deltaLon += 2 * deg180;
+    }
+
+    return deltaLon;
+}
+
 ////////////////////////////////////////////////////////////////////////////////////
 // Get distance between two points in cm using spherical to Cartesian transform
 // One one latitude unit, or one longitude unit at the equator, equals 1.113195 cm.
 // Get bearing from pos1 to pos2, returns values with 0.01 degree precision
-void GPS_distance_cm_bearing(const gpsLocation_t *from, const gpsLocation_t *to, bool dist3d, uint32_t *pDist, int32_t *pBearing)
+// cosLat scales the longitude difference to a local distance. Use the cosine of a latitude near both points.
+void GPS_distance_cm_bearing_cosLat(const gpsLocation_t *from, const gpsLocation_t *to, float cosLat, bool dist3d, uint32_t *pDist, int32_t *pBearing)
 {
-    // TO DO : handle crossing the 180 degree meridian, as in `GPS_distance2d()`
-    float dLat = (to->lat - from->lat) * EARTH_ANGLE_TO_CM;
-    float dLon = (to->lon - from->lon) * GPS_cosLat * EARTH_ANGLE_TO_CM; // convert to local angle
+    float dLat = (float)((int64_t)to->lat - from->lat) * EARTH_ANGLE_TO_CM;
+    float dLon = (float)GPS_deltaLon(from, to) * cosLat * EARTH_ANGLE_TO_CM; // convert to local angle
     float dAlt = dist3d ? to->altCm - from->altCm : 0;
 
     if (pDist)
@@ -3060,6 +3076,12 @@ void GPS_distance_cm_bearing(const gpsLocation_t *from, const gpsLocation_t *to,
             bearing += 36000;
         *pBearing = bearing;
     }
+}
+
+// GPS_cosLat is the cosine of the home latitude. It is set when the home position is reset.
+void GPS_distance_cm_bearing(const gpsLocation_t *from, const gpsLocation_t *to, bool dist3d, uint32_t *pDist, int32_t *pBearing)
+{
+    GPS_distance_cm_bearing_cosLat(from, to, GPS_cosLat, dist3d, pDist, pBearing);
 }
 
 static void GPS_calculateDistanceAndDirectionToHome(void)
@@ -3083,17 +3105,7 @@ static void GPS_calculateDistanceAndDirectionToHome(void)
 // note that parameter order is from, to
 void GPS_distance2d(const gpsLocation_t *from, const gpsLocation_t *to, vector2_t *distance)
 {
-    int32_t deltaLon = to->lon - from->lon;
-    // In case we crossed the 180° meridian
-    const int32_t deg180 = 180 * GPS_DEGREES_DIVIDER; // number of integer longitude steps in 180 degrees
-    if (deltaLon > deg180) {
-        deltaLon -= deg180;  // 360 * GPS_DEGREES_DIVIDER overflows int32_t, so use 180 twice
-        deltaLon -= deg180;
-    } else if (deltaLon <= -deg180) {
-        deltaLon += deg180;
-        deltaLon += deg180;
-    }
-    distance->x = deltaLon * GPS_cosLat * EARTH_ANGLE_TO_CM; // East-West distance, positive East
+    distance->x = (float)GPS_deltaLon(from, to) * GPS_cosLat * EARTH_ANGLE_TO_CM; // East-West distance, positive East
     distance->y = (float)(to->lat - from->lat) * EARTH_ANGLE_TO_CM;  // North-South distance, positive North
 }
 
