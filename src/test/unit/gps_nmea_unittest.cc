@@ -196,3 +196,21 @@ TEST_F(GpsNmeaTest, StaleGsaModeExpiresWhenGsaStops)
     feed(GGA_FIX);
     EXPECT_TRUE(STATE(GPS_FIX));
 }
+
+TEST_F(GpsNmeaTest, GsvMessageNumberPastTheLimitIsIgnored)
+{
+    memset(GPS_svinfo, 0, sizeof(GPS_svinfo));
+
+    // Message 1 fills satellite 1.
+    feed("GPGSV,3,1,12,07,40,060,45");
+    EXPECT_EQ(1, GPS_svinfo[0].chn);
+    EXPECT_EQ(7, GPS_svinfo[0].svid);
+    EXPECT_EQ(45, GPS_svinfo[0].cno);
+
+    // Message 65 gives satellite 1 + 4 * 64 = 257. The parser must ignore it.
+    // A uint8_t index wraps 257 to 1 and overwrites satellite 1.
+    feed("GPGSV,3,65,12,99,40,060,11");
+    EXPECT_EQ(1, GPS_svinfo[0].chn);
+    EXPECT_EQ(7, GPS_svinfo[0].svid);
+    EXPECT_EQ(45, GPS_svinfo[0].cno);
+}
