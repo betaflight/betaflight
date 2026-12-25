@@ -465,6 +465,16 @@ static inline ErrorStatus LL_USART_Init(USART_TypeDef *USARTx,
     LL_USART_SetOverSampling(USARTx, init->OverSampling);
     LL_USART_SetPrescaler(USARTx, init->PrescalerValue);
 
+#if defined(LPUART1)
+    if (USARTx == LPUART1) {
+        // LPUART uses BRR = 256 * fck / baud (no oversampling setting), so
+        // the USART divider below would program a wrong baud rate.
+        LL_LPUART_SetBaudRate(USARTx, HAL_RCC_LPUART1_GetKernelClkFreq(),
+                              init->PrescalerValue, init->BaudRate);
+        return (USARTx->BRR >= 0x300U) ? SUCCESS : ERROR;
+    }
+#endif
+
     uint32_t periphclk = ((uintptr_t)USARTx >= APB2PERIPH_BASE)
                          ? HAL_RCC_GetPCLK2Freq()
                          : HAL_RCC_GetPCLK1Freq();
@@ -707,10 +717,14 @@ static inline void LL_SPI_DeInit(SPI_TypeDef *SPIx)
 /* USB AF: C5 uses AF13 for USB (not AF10 like H5) */
 #define GPIO_AF10_USB    HAL_GPIO_AF13_USB
 
+#define GPIO_AF4_SPI3    HAL_GPIO_AF4_SPI3
 #define GPIO_AF5_SPI1    HAL_GPIO_AF5_SPI1
 #define GPIO_AF5_SPI2    HAL_GPIO_AF5_SPI2
 #define GPIO_AF5_SPI3    HAL_GPIO_AF5_SPI3
+#define GPIO_AF6_SPI1    HAL_GPIO_AF6_SPI1
+#define GPIO_AF6_SPI2    HAL_GPIO_AF6_SPI2
 #define GPIO_AF6_SPI3    HAL_GPIO_AF6_SPI3
+#define GPIO_AF7_SPI2    HAL_GPIO_AF7_SPI2
 #define GPIO_AF7_SPI3    HAL_GPIO_AF7_SPI3
 
 /* --------------------------------------------------------------------------

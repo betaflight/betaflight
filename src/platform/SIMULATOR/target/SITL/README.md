@@ -24,6 +24,16 @@ smaller mean more accurate, but need higher speed CPU to run as realtime.
 ### build betaflight
 run `make TARGET=SITL`
 
+#### Windows
+Build with MinGW-w64 (POSIX threads), from Linux or WSL:
+```
+sudo apt install gcc-mingw-w64-x86-64-posix
+make TARGET=SITL SITL_CROSS_PREFIX=x86_64-w64-mingw32-
+```
+or in an MSYS2 UCRT64 shell (`pacman -S make git python openssl mingw-w64-ucrt-x86_64-gcc`): `make TARGET=SITL`.
+
+Run `obj/betaflight_<version>_SITL.exe --ip 127.0.0.1` (static, no DLLs needed).
+
 ### settings
 to avoid simulation speed slow down, suggest to set some settings belows:
 
@@ -42,6 +52,8 @@ betaflight	->	gazebo	`udp://127.0.0.1:9002`
 gazebo	->	betaflight	`udp://127.0.0.1:9003`
 
 UARTx will bind on `tcp://127.0.0.1:576x` when port been open.
+
+For QGroundControl, run `set telemetry_1_uart = UART2` and `set telemetry_1_protocol = MAVLINK` in the CLI, save, restart SITL (`save` exits it), then add a TCP link to `127.0.0.1:5762` in QGroundControl.
 
 `eeprom.bin`, size 8192 Byte, is for config saving.
 size can be changed in `src/platform/SITL/link/SITL.ld` >> `__FLASH_CONFIG_Size`

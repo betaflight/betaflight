@@ -139,9 +139,8 @@ const char * const lookupTableMagHardware[MAG_HARDWARE_COUNT] = {
     [MAG_IST8310] = "IST8310",
     [MAG_MMC560X] = "MMC560X",
     [MAG_QMC5883P] = "QMC5883P",
-#if ENABLE_DRONECAN
+    // always listed: the Configurator takes a name's position in the list as its value
     [MAG_DRONECAN] = "DRONECAN",
-#endif
     [MAG_BMM350] = "BMM350",
     [MAG_AK9916] = "AK9916",
 };
@@ -163,14 +162,16 @@ const char * const lookupTableRangefinderHardware[RANGEFINDER_HARDWARE_COUNT] = 
     [RANGEFINDER_NOOPLOOP_F] = "NOOPLOOP_F",
     [RANGEFINDER_NOOPLOOP_FP] = "NOOPLOOP_FP",
     [RANGEFINDER_NOOPLOOP_F2MINI] = "NOOPLOOP_F2MINI",
-    [RANGEFINDER_UPT1] = "UPT1"
+    [RANGEFINDER_UPT1] = "UPT1",
+    [RANGEFINDER_PB04] = "PB04"
 };
 
 // sync with opticalflowType_e
 const char * const lookupTableOpticalflowHardware[OPTICALFLOW_HARDWARE_COUNT] = {
     [OPTICALFLOW_NONE] = "NONE",
     [OPTICALFLOW_MT] = "MT",
-    [OPTICALFLOW_UPT1] = "UPT1"
+    [OPTICALFLOW_UPT1] = "UPT1",
+    [OPTICALFLOW_PB04] = "PB04"
 };
 
 // sync with pitotSensor_e
@@ -178,8 +179,10 @@ const char * const lookupTablePitotHardware[PITOT_HARDWARE_COUNT] = {
     [PITOT_DEFAULT] = "AUTO",
     [PITOT_NONE] = "NONE",
     [PITOT_MS4525] = "MS4525",
-#if ENABLE_DRONECAN
+    // always listed: the Configurator takes a name's position in the list as its value
     [PITOT_DRONECAN] = "DRONECAN",
+#if ENABLE_VIRTUAL_PITOT
+    [PITOT_VIRTUAL] = "VIRTUAL",
 #endif
 };
 

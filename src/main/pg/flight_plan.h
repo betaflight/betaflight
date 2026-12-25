@@ -43,6 +43,8 @@ typedef enum {
     WAYPOINT_TYPE_ALT_CHANGE,
     WAYPOINT_TYPE_DELAY,
     WAYPOINT_TYPE_YAW_RATE,
+    // Positional, after the modifiers so stored values stay put. It flies home, so it has no coordinates.
+    WAYPOINT_TYPE_RTL,
     WAYPOINT_TYPE_COUNT
 } waypointType_e;
 

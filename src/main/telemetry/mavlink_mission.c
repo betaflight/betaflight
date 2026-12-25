@@ -28,6 +28,7 @@
 
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
 
+#include "common/maths.h"
 #include "common/time.h"
 
 #include "drivers/time.h"
@@ -46,28 +47,19 @@
 #include "pg/autopilot.h"
 #include "pg/flight_plan.h"
 
-// mavlink library uses unnamed unions that causes GCC to complain if -Wpedantic
-// is used - ignore -Wpedantic for mavlink code. Pull in the full MAVLink headers
-// before telemetry/mavlink.h so the latter's forward-typedef of
-// mavlink_message_t yields to the real (identical) one.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Waddress-of-packed-member"
-#include "common/mavlink.h"
-#pragma GCC diagnostic pop
-#pragma GCC diagnostic pop
+// Pull in the full MAVLink headers before telemetry/mavlink.h so the latter's
+// forward-typedef of mavlink_message_t yields to the real (identical) one.
+#include "telemetry/mavlink_lib.h"
 
 #include "telemetry/mavlink.h"
+#include "telemetry/mavlink_frame.h"
 #include "telemetry/mavlink_mission.h"
 
-#define MAVLINK_SYSTEM_ID 1
 #define MAVLINK_COMPONENT_ID MAV_COMP_ID_AUTOPILOT1
 
 #define MISSION_UPLOAD_RETRY_MS   1500
 #define MISSION_UPLOAD_MAX_RETRY  5
 #define MISSION_DOWNLOAD_IDLE_MS  5000
-#define MISSION_CURRENT_PERIOD_MS 1000
 
 typedef enum {
     MISSION_IDLE,
@@ -84,10 +76,11 @@ static struct {
     uint8_t  partnerComp;
     timeMs_t lastActivityMs;
     uint8_t  retries;
-    timeMs_t lastCurrentTxMs;
+    bool     uploadAccepted;
     int16_t  pendingReachedIndex;
-    bool     rtlTerminator;     // current upload ends with NAV_RETURN_TO_LAUNCH (last slot discarded)
 } m;
+
+static bool missionSavePending;
 
 // Geofence storage. Accepted and round-tripped to the GCS for display, but NOT
 // yet enforced or persisted across reboot — enforcement + a backing PG land in a
@@ -104,6 +97,11 @@ static struct {
     uint8_t count;
     fencePoint_t points[MAX_FENCE_POINTS];
 } fenceStore;
+
+// Mission upload staging. Received items are kept here and copied into
+// flightPlanConfig only when the full upload is accepted. A failed or
+// cancelled upload thus keeps the previous mission, as MAVLink requires.
+static waypoint_t stagedWaypoints[MAX_WAYPOINTS];
 
 static mavlink_message_t txMsg;
 
@@ -151,6 +149,37 @@ static void abortUpload(uint8_t result)
 {
     sendAck(m.partnerSys, m.partnerComp, m.missionType, result);
     m.state = MISSION_IDLE;
+}
+
+static void acceptUpload(void)
+{
+    sendAck(m.partnerSys, m.partnerComp, m.missionType, MAV_MISSION_ACCEPTED);
+    m.state = MISSION_IDLE;
+    m.uploadAccepted = true;
+}
+
+// A GCS that misses the final ACK sends the last item again
+static bool isRepeatOfAcceptedLastItem(const mavlink_message_t *msg, const mavlink_mission_item_int_t *it)
+{
+    return m.state == MISSION_IDLE && m.uploadAccepted && senderIsActivePartner(msg)
+        && it->mission_type == m.missionType && it->seq + 1 == m.totalCount;
+}
+
+// The stored mission flies unless the executor is off, an injected plan (guided, rescue,
+// geofence return) other than the return an RTL item flies has taken over, or the mission it
+// finished has been replaced; then the cursor is where the mission resumes.
+static bool missionFlying(void)
+{
+    return flightPlanNavIsActive() && (!flightPlanNavIsInjectedPlanActive() || flightPlanNavIsMissionReturning())
+        && (flightPlanNavGetState() != FP_NAV_COMPLETE || flightPlanNavIsMissionComplete());
+}
+
+static uint8_t missionCursor(void)
+{
+    if (missionFlying() && !flightPlanNavIsMissionReturning()) {
+        return flightPlanNavGetCurrentIndex();
+    }
+    return flightPlanNavGetMissionIndex();
 }
 
 static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq)
@@ -215,17 +244,19 @@ static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         param2 = (float)wp->speed;
         lat = 0; lon = 0; zM = 0.0f;
         break;
+    case WAYPOINT_TYPE_RTL:
+        command = MAV_CMD_NAV_RETURN_TO_LAUNCH;
+        lat = 0; lon = 0; zM = 0.0f;
+        break;
     case WAYPOINT_TYPE_FLYOVER:
     case WAYPOINT_TYPE_FLYBY:
     default:
         command = MAV_CMD_NAV_WAYPOINT;
+        param1 = wp->duration * 0.1f;
         break;
     }
 
-    // While an injected runtime plan flies, the executor index does not refer
-    // to the stored mission this download describes.
-    const uint8_t current = (flightPlanNavIsActive() && !flightPlanNavIsInjectedPlanActive()
-        && seq == flightPlanNavGetCurrentIndex()) ? 1 : 0;
+    const uint8_t current = (seq == missionCursor()) ? 1 : 0;
 
     mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
         partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL_INT, command, current, 1,
@@ -252,55 +283,56 @@ static bool isSupportedFenceCommand(uint16_t command)
 
 static bool decodeFrameAltCm(uint8_t frame, float z, int32_t *altCmOut, uint8_t *resultOut)
 {
-    if (!isfinite(z)) {
+    switch (mavlinkFrameAltToAmslCm(frame, z, altCmOut)) {
+    case MAVLINK_FRAME_ALT_OK:
+        return true;
+    case MAVLINK_FRAME_ALT_INVALID:
         *resultOut = MAV_MISSION_INVALID_PARAM7;
         return false;
-    }
-    // The _INT frame variants were superseded in MAVLink 2024-03 by their
-    // non-_INT counterparts as synonymous aliases; accept either form so a
-    // modern GCS using the post-2024-03 names still round-trips.
-    switch (frame) {
-    case MAV_FRAME_GLOBAL:
-    case MAV_FRAME_GLOBAL_INT:
-        *altCmOut = (int32_t)(z * 100.0f);
-        return true;
-    case MAV_FRAME_GLOBAL_RELATIVE_ALT:
-    case MAV_FRAME_GLOBAL_RELATIVE_ALT_INT:
-        if (!STATE(GPS_FIX_HOME)) {
-            *resultOut = MAV_MISSION_INVALID;
-            return false;
-        }
-        *altCmOut = (int32_t)(z * 100.0f) + GPS_home_llh.altCm;
-        return true;
+    case MAVLINK_FRAME_ALT_NO_HOME:
+        *resultOut = MAV_MISSION_INVALID;
+        return false;
+    case MAVLINK_FRAME_ALT_UNSUPPORTED:
     default:
         *resultOut = MAV_MISSION_UNSUPPORTED_FRAME;
         return false;
     }
 }
 
-static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t *wp,
-                                bool isLastSlot, bool *isRtlTerminator, uint8_t *resultOut)
+// MAVLink lets these commands send a NaN param4 (yaw or loiter exit track) to keep the system default.
+static bool param4MayBeNan(uint16_t command)
 {
-    *isRtlTerminator = false;
-
-    if (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH) {
-        if (!isLastSlot) {
-            *resultOut = MAV_MISSION_UNSUPPORTED;
-            return false;
-        }
-        *isRtlTerminator = true;
+    switch (command) {
+    case MAV_CMD_NAV_WAYPOINT:
+    case MAV_CMD_NAV_LOITER_UNLIM:
+    case MAV_CMD_NAV_LOITER_TURNS:
+    case MAV_CMD_NAV_LOITER_TIME:
+    case MAV_CMD_NAV_LOITER_TO_ALT:
+    case MAV_CMD_NAV_LAND:
+    case MAV_CMD_NAV_VTOL_LAND:
+    case MAV_CMD_NAV_LAND_LOCAL:
+    case MAV_CMD_NAV_TAKEOFF:
+    case MAV_CMD_NAV_VTOL_TAKEOFF:
+    case MAV_CMD_NAV_TAKEOFF_LOCAL:
         return true;
+    default:
+        return false;
     }
+}
 
-    // Modifier commands carry no horizontal position; the generic lat/lon range
+static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t *wp,
+                                uint8_t *resultOut)
+{
+    // Modifier commands and RTL carry no horizontal position; the generic lat/lon range
     // check and frame-based alt decode are skipped (with ALT_CHANGE pulling alt
-    // explicitly below). DELAY / SET_YAW_SPEED ignore all coord fields.
-    const bool isModifier = (it->command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT)
+    // explicitly below). DELAY / SET_YAW_SPEED / RTL ignore all coord fields.
+    const bool noPosition = (it->command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT)
                          || (it->command == MAV_CMD_NAV_DELAY)
-                         || (it->command == MAV_CMD_NAV_SET_YAW_SPEED);
+                         || (it->command == MAV_CMD_NAV_SET_YAW_SPEED)
+                         || (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH);
 
     int32_t altCm = 0;
-    if (!isModifier) {
+    if (!noPosition) {
         if (!decodeFrameAltCm(it->frame, it->z, &altCm, resultOut)) {
             return false;
         }
@@ -313,17 +345,15 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
             return false;
         }
     }
-    // NAV_WAYPOINT explicitly permits NaN yaw to select the current system
-    // heading.  Other non-finite values, including infinite yaw, are invalid.
-    const bool waypointUsesCurrentYaw = it->command == MAV_CMD_NAV_WAYPOINT && isnan(it->param4);
-    if (!isfinite(it->param1) || !isfinite(it->param2) || !isfinite(it->param3)
-        || (!isfinite(it->param4) && !waypointUsesCurrentYaw)) {
+    const bool param4Default = param4MayBeNan(it->command) && floatIsNan(it->param4);
+    if (!floatIsFinite(it->param1) || !floatIsFinite(it->param2) || !floatIsFinite(it->param3)
+        || (!floatIsFinite(it->param4) && !param4Default)) {
         *resultOut = MAV_MISSION_INVALID;
         return false;
     }
 
-    wp->latitude = isModifier ? 0 : it->x;
-    wp->longitude = isModifier ? 0 : it->y;
+    wp->latitude = noPosition ? 0 : it->x;
+    wp->longitude = noPosition ? 0 : it->y;
     wp->altitude = altCm;
     wp->speed = 0;
     wp->duration = 0;
@@ -428,6 +458,9 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
         wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)ds;
         break;
     }
+    case MAV_CMD_NAV_RETURN_TO_LAUNCH:
+        wp->type = WAYPOINT_TYPE_RTL;
+        break;
     case MAV_CMD_NAV_SET_YAW_SPEED:
         // Modifier: yaw-rate cap. Stored + round-tripped now; executor
         // consumption is gated on yaw control during AUTOPILOT_MODE landing,
@@ -454,6 +487,18 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
     return true;
 }
 
+// Writing flash stalls the loop, so a mission changed in flight is saved after disarm.
+static void missionStoreChanged(void)
+{
+    flightPlanNavMissionChanged();
+    if (ARMING_FLAG(ARMED)) {
+        missionSavePending = true;
+    } else {
+        missionSavePending = false;
+        saveConfigAndNotify();
+    }
+}
+
 static void handleRequestList(const mavlink_message_t *msg, uint8_t missionType)
 {
     const uint16_t count = (missionType == MAV_MISSION_TYPE_FENCE)
@@ -462,6 +507,7 @@ static void handleRequestList(const mavlink_message_t *msg, uint8_t missionType)
     m.partnerSys = msg->sysid;
     m.partnerComp = msg->compid;
     m.missionType = missionType;
+    m.uploadAccepted = false;
 
     if (count == 0) {
         sendCount(msg->sysid, msg->compid, missionType, 0);
@@ -529,6 +575,7 @@ static void handleCount(const mavlink_message_t *msg)
             sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_FENCE, MAV_MISSION_NO_SPACE);
             return;
         }
+        m.uploadAccepted = false;
         // MAVLink semantics: MISSION_COUNT begins a full replacement, so drop
         // the old fence up front (as the waypoint path does) rather than leave a
         // half-overwritten store visible mid-transfer. A partner that aborts must
@@ -548,7 +595,6 @@ static void handleCount(const mavlink_message_t *msg)
         m.partnerComp = msg->compid;
         m.lastActivityMs = millis();
         m.retries = 0;
-        m.rtlTerminator = false;
         sendRequestInt(msg->sysid, msg->compid, MAV_MISSION_TYPE_FENCE, 0);
         return;
     }
@@ -557,7 +603,7 @@ static void handleCount(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_UNSUPPORTED);
         return;
     }
-    if (FLIGHT_MODE(AUTOPILOT_MODE)) {
+    if (flightPlanNavIsFlyingMission()) {
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_DENIED);
         return;
     }
@@ -565,19 +611,17 @@ static void handleCount(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_NO_SPACE);
         return;
     }
+    m.uploadAccepted = false;
     if (mc.count == 0) {
         flightPlanConfigMutable()->waypointCount = 0;
-        saveConfigAndNotify();
+        missionStoreChanged();
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_ACCEPTED);
         m.state = MISSION_IDLE;
         return;
     }
 
-    // MAVLink semantics: a new upload replaces any existing mission. Zero the
-    // count immediately so any consumer (CLI dump, executor on next engage)
-    // doesn't see a half-overwritten waypoint table mid-transfer.
-    flightPlanConfigMutable()->waypointCount = 0;
-
+    // Items go to stagedWaypoints. The active mission stays unchanged
+    // until the upload is complete and accepted.
     m.state = MISSION_RECEIVING;
     m.missionType = MAV_MISSION_TYPE_MISSION;
     m.nextSeq = 0;
@@ -586,7 +630,6 @@ static void handleCount(const mavlink_message_t *msg)
     m.partnerComp = msg->compid;
     m.lastActivityMs = millis();
     m.retries = 0;
-    m.rtlTerminator = false;
     sendRequestInt(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, 0);
 }
 
@@ -596,6 +639,10 @@ static void handleItemInt(const mavlink_message_t *msg)
     mavlink_msg_mission_item_int_decode(msg, &it);
 
     if (!targetIsUs(it.target_system, it.target_component)) {
+        return;
+    }
+    if (isRepeatOfAcceptedLastItem(msg, &it)) {
+        sendAck(m.partnerSys, m.partnerComp, m.missionType, MAV_MISSION_ACCEPTED);
         return;
     }
     if (m.state != MISSION_RECEIVING || !senderIsActivePartner(msg)) {
@@ -629,26 +676,18 @@ static void handleItemInt(const mavlink_message_t *msg)
             return;
         }
         fenceStore.count = (uint8_t)m.totalCount;
-        sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_FENCE, MAV_MISSION_ACCEPTED);
-        m.state = MISSION_IDLE;
+        acceptUpload();
         return;
     }
 
     waypoint_t wp;
-    bool isRtl = false;
-    const bool isLastSlot = (it.seq == m.totalCount - 1);
     uint8_t result = MAV_MISSION_ACCEPTED;
-    if (!mapMavCmdToWaypoint(&it, &wp, isLastSlot, &isRtl, &result)) {
+    if (!mapMavCmdToWaypoint(&it, &wp, &result)) {
         abortUpload(result);
         return;
     }
 
-    if (isRtl) {
-        // RTL discards its own slot; mission count finalises at items received so far.
-        m.rtlTerminator = true;
-    } else {
-        flightPlanConfigMutable()->waypoints[it.seq] = wp;
-    }
+    stagedWaypoints[it.seq] = wp;
 
     m.nextSeq++;
     m.lastActivityMs = millis();
@@ -659,12 +698,19 @@ static void handleItemInt(const mavlink_message_t *msg)
         return;
     }
 
-    // Upload complete.
-    const uint16_t finalCount = m.rtlTerminator ? m.totalCount - 1 : m.totalCount;
-    flightPlanConfigMutable()->waypointCount = finalCount;
-    saveConfigAndNotify();
-    sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_ACCEPTED);
-    m.state = MISSION_IDLE;
+    // Upload complete. Do not replace the mission while the executor flies
+    // it: it reads the waypoint table directly.
+    if (flightPlanNavIsFlyingMission()) {
+        abortUpload(MAV_MISSION_DENIED);
+        return;
+    }
+
+    // Replace the active mission with the staged items.
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    memcpy(plan->waypoints, stagedWaypoints, m.totalCount * sizeof(stagedWaypoints[0]));
+    plan->waypointCount = m.totalCount;
+    missionStoreChanged();
+    acceptUpload();
 }
 
 static void handleClearAll(const mavlink_message_t *msg)
@@ -683,7 +729,7 @@ static void handleClearAll(const mavlink_message_t *msg)
         sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_UNSUPPORTED);
         return;
     }
-    if (clearMission && FLIGHT_MODE(AUTOPILOT_MODE)) {
+    if (clearMission && flightPlanNavIsFlyingMission()) {
         sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_DENIED);
         return;
     }
@@ -693,10 +739,11 @@ static void handleClearAll(const mavlink_message_t *msg)
     }
     if (clearMission) {
         flightPlanConfigMutable()->waypointCount = 0;
-        saveConfigAndNotify();
+        missionStoreChanged();
     }
     sendAck(msg->sysid, msg->compid, mc.mission_type, MAV_MISSION_ACCEPTED);
     m.state = MISSION_IDLE;
+    m.uploadAccepted = false;
 }
 
 static void handleMissionAck(const mavlink_message_t *msg)
@@ -716,24 +763,23 @@ static void onWaypointReached(uint8_t index)
     m.pendingReachedIndex = index;
 }
 
-// Pack and send MISSION_CURRENT from live executor state. Driven at 1 Hz by
-// mavMissionUpdate() and once immediately in response to MISSION_SET_CURRENT.
-static void sendMissionCurrent(void)
+// Pack and send MISSION_CURRENT from live executor state. Sent at 1 Hz from the
+// telemetry stream table and once immediately in response to MISSION_SET_CURRENT.
+void mavMissionSendCurrent(void)
 {
     const uint16_t total = flightPlanConfig()->waypointCount;
-    const bool active = flightPlanNavIsActive();
-    const uint16_t seq = (total && active && !flightPlanNavIsInjectedPlanActive())
-        ? flightPlanNavGetCurrentIndex() : 0;
-    const uint8_t missionMode = active ? 1 : 2;
+    const bool flying = missionFlying();
+    const uint16_t seq = total ? missionCursor() : 0;
+    const uint8_t missionMode = flying ? 1 : 2;
     uint8_t missionState;
     if (total == 0) {
         missionState = MISSION_STATE_NO_MISSION;
-    } else if (!active) {
-        missionState = MISSION_STATE_NOT_STARTED;
-    } else if (flightPlanNavGetState() == FP_NAV_COMPLETE) {
-        missionState = MISSION_STATE_COMPLETE;
+    } else if (flying) {
+        missionState = (flightPlanNavGetState() == FP_NAV_COMPLETE) ? MISSION_STATE_COMPLETE : MISSION_STATE_ACTIVE;
+    } else if (flightPlanNavIsMissionPaused()) {
+        missionState = MISSION_STATE_PAUSED;
     } else {
-        missionState = MISSION_STATE_ACTIVE;
+        missionState = MISSION_STATE_NOT_STARTED;
     }
     mavlink_msg_mission_current_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
         seq, total, missionState, missionMode, 0, 0, 0);
@@ -753,7 +799,7 @@ static void handleSetCurrent(const mavlink_message_t *msg)
         return;
     }
     // Acknowledge by broadcasting the new cursor.
-    sendMissionCurrent();
+    mavMissionSendCurrent();
 }
 
 void mavMissionInit(void)
@@ -806,6 +852,14 @@ bool mavMissionHandleMessage(const mavlink_message_t *msg)
     }
 }
 
+void mavMissionSaveIfDisarmed(void)
+{
+    if (missionSavePending && !ARMING_FLAG(ARMED)) {
+        missionSavePending = false;
+        saveConfigAndNotify();
+    }
+}
+
 void mavMissionUpdate(timeMs_t nowMs)
 {
     // RECEIVING timeout: retransmit REQUEST_INT, give up after MAX_RETRY.
@@ -830,13 +884,6 @@ void mavMissionUpdate(timeMs_t nowMs)
             (uint16_t)m.pendingReachedIndex);
         mavlinkSendMessage(&txMsg);
         m.pendingReachedIndex = -1;
-    }
-
-    // MISSION_CURRENT @ 1 Hz — lets QGC display the live cursor whether or not
-    // the mission is being executed.
-    if ((nowMs - m.lastCurrentTxMs) >= MISSION_CURRENT_PERIOD_MS) {
-        sendMissionCurrent();
-        m.lastCurrentTxMs = nowMs;
     }
 }
 
