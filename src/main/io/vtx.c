@@ -41,6 +41,7 @@
 
 #include "io/serial.h"
 #include "io/vtx_control.h"
+#include "io/vtx_msp.h"
 
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
@@ -65,6 +66,7 @@ void pgResetFn_vtxSettingsConfig(vtxSettingsConfig_t *vtxSettingsConfig)
     vtxSettingsConfig->pitModeFreq = VTX_TABLE_DEFAULT_PITMODE_FREQ;
     vtxSettingsConfig->lowPowerDisarm = VTX_LOW_POWER_DISARM_OFF;
     vtxSettingsConfig->softserialAlt = 0;
+    vtxSettingsConfig->mspDisarmDelay = 0;
 #if defined(USE_VTX_SMARTAUDIO) && defined(VTX_SMARTAUDIO_UART)
     vtxSettingsConfig->vtx_type = VTXDEV_SMARTAUDIO;
     vtxSettingsConfig->vtx_uart = VTX_SMARTAUDIO_UART;
@@ -123,6 +125,20 @@ void vtxInit(void)
     }
 }
 
+bool vtxIsLowPowerDisarmed(void)
+{
+#ifdef USE_VTX_MSP
+    if (vtxMspIsDisarmDelayActive() && vtxCommonGetDeviceType(vtxCommonDevice()) == VTXDEV_MSP) {
+        return false;
+    }
+#endif
+    const uint8_t mode = vtxSettingsConfig()->lowPowerDisarm;
+
+    return !ARMING_FLAG(ARMED) && !failsafeIsActive() &&
+        (mode == VTX_LOW_POWER_DISARM_ALWAYS ||
+            (mode == VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM && !ARMING_FLAG(WAS_EVER_ARMED)));
+}
+
 STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
 {
     vtxSettingsConfig_t settings = {
@@ -142,9 +158,7 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
     }
 #endif
 
-    if (!ARMING_FLAG(ARMED) && !failsafeIsActive() &&
-        (settings.lowPowerDisarm == VTX_LOW_POWER_DISARM_ALWAYS ||
-        (settings.lowPowerDisarm == VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM && !ARMING_FLAG(WAS_EVER_ARMED)))) {
+    if (vtxIsLowPowerDisarmed()) {
         settings.power = VTX_TABLE_DEFAULT_POWER;
     }
 
@@ -253,6 +267,11 @@ static bool vtxProcessStateUpdate(vtxDevice_t *vtxDevice)
 void vtxUpdate(timeUs_t currentTimeUs)
 {
     static uint8_t currentSchedule = 0;
+
+#ifdef USE_VTX_MSP
+    // Expire the delay even if the CLI stays open for a full timer wrap.
+    vtxMspUpdateDisarmDelay(currentTimeUs);
+#endif
 
     if (cliMode) {
         return;

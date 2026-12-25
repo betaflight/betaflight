@@ -93,6 +93,7 @@
 #include "io/statusindicator.h"
 #include "io/transponder_ir.h"
 #include "io/vtx_control.h"
+#include "io/vtx_msp.h"
 #include "io/vtx_rtc6705.h"
 
 #include "msp/msp_serial.h"
@@ -609,6 +610,9 @@ void disarm(flightLogDisarmReason_e reason)
         }
         DISABLE_ARMING_FLAG(ARMED); // disarm now
         lastDisarmTimeUs = micros();
+#ifdef USE_VTX_MSP
+        vtxMspOnDisarm();
+#endif
         launchWingDisarm();
 #if ENABLE_FLIGHT_PLAN
         flightPlanNavResetFlight();

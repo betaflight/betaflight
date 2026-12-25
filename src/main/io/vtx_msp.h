@@ -20,9 +20,10 @@
 
 #pragma once
 
-#include <stdint.h>
+#include <stdbool.h>
 
-#include "build/build_config.h"
+#include "common/time.h"
+#include "msp/msp.h"
 
 typedef enum {
     // Offline - device hasn't responded yet
@@ -32,4 +33,12 @@ typedef enum {
 
 bool vtxMspInit(void);
 void setMspVtxDeviceStatusReady(const int descriptor);
-void prepareMspFrame(uint8_t *mspFrame);
+
+void vtxMspOnDisarm(void);
+void vtxMspUpdateDisarmDelay(timeUs_t currentTimeUs);
+
+/** Call vtxMspUpdateDisarmDelay() before checking the delay. */
+bool vtxMspIsDisarmDelayActive(void);
+
+/** Only the direct VTX serial port can receive delayed BOXARM status. */
+bool vtxMspIsDirectPort(mspDescriptor_t descriptor);

@@ -1290,6 +1290,7 @@ rx_spi_expresslrs_telemetry_unittest_DEFINES := \
 		USE_MSP_OVER_TELEMETRY= \
 
 vtx_msp_unittest_SRC := \
+		$(USER_DIR)/pg/pg.c \
         $(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
         $(USER_DIR)/fc/runtime_config.c \
@@ -1301,6 +1302,7 @@ vtx_msp_unittest_SRC := \
 		$(USER_DIR)/io/vtx_msp.c \
 
 vtx_msp_unittest_DEFINES := \
+		USE_MSP_OVER_TELEMETRY= \
 		USE_VTX_COMMON= \
 		USE_VTX_CONTROL= \
 		USE_VTX_TABLE= \

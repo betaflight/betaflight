@@ -68,6 +68,7 @@
 #include "drivers/serial.h"
 #include "drivers/serial_escserial.h"
 #include "drivers/system.h"
+#include "drivers/time.h"
 #include "drivers/transponder_ir.h"
 #include "drivers/usb_msc.h"
 #include "drivers/vtx_common.h"
@@ -1196,6 +1197,18 @@ RAM_CODE static bool mspProcessOutCommand(mspDescriptor_t srcDesc, int16_t cmdMS
     case MSP_STATUS: {
         boxBitmask_t flightModeFlags;
         const int flagBits = packFlightModeFlags(&flightModeFlags);
+
+#if defined(USE_VTX_MSP)
+        // Keep the DVR recording by reporting ARM only to the VTX during the delay.
+        // BOXARM is always active and is the first bit in the MSP reply.
+        STATIC_ASSERT(BOXARM == 0, boxarm_must_be_first_msp_box);
+        if (vtxMspIsDirectPort(srcDesc)) {
+            vtxMspUpdateDisarmDelay(micros());
+            if (vtxMspIsDisarmDelayActive()) {
+                bitArraySet(&flightModeFlags, BOXARM);
+            }
+        }
+#endif
 
         sbufWriteU16(dst, getTaskDeltaTimeUs(TASK_PID));
 #ifdef USE_I2C
