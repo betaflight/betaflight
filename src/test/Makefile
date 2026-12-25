@@ -1004,6 +1004,14 @@ rcdevice_unittest_SRC := \
 		$(USER_DIR)/io/rcdevice_cam.c \
 		$(USER_DIR)/pg/pg.c \
 
+piniobox_unittest_SRC := \
+		$(USER_DIR)/drivers/pinio.c \
+		$(USER_DIR)/io/piniobox.c
+
+piniobox_unittest_DEFINES := \
+		USE_PINIO= \
+		USE_PINIOBOX=
+
 pid_unittest_SRC :=  \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/filter.c \
