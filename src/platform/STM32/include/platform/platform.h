@@ -86,6 +86,7 @@
 #ifndef STM32H7
 #define STM32H7
 #endif
+#define I2C_TRAIT_TRACKED_TRANSFER 1
 
 // M4 core on dual-core H7 (H745/H747/H755/H757) has no cache
 #if defined(CORE_CM4)
