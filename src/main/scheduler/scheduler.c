@@ -492,6 +492,17 @@ FAST_CODE timeUs_t schedulerExecuteTask(task_t *selectedTask, timeUs_t currentTi
     return taskExecutionTimeUs;
 }
 
+STATIC_UNIT_TESTED uint32_t gyroPeriodCycles(timeUs_t startUs, timeUs_t endUs, uint32_t cyclesPerUs)
+{
+    // Split the window before scaling. At 2 kHz and 480 MHz the full window
+    // spans 6 billion cycles, but the remainder is less than 25,000 us.
+    const uint32_t sampleUs = (uint32_t)cmpTimeUs(endUs, startUs);
+    const uint32_t wholeUs = sampleUs / GYRO_RATE_COUNT;
+    const uint32_t remUs = sampleUs % GYRO_RATE_COUNT;
+
+    return wholeUs * cyclesPerUs + (remUs * cyclesPerUs) / GYRO_RATE_COUNT;
+}
+
 FAST_CODE void scheduler(void)
 {
     static uint32_t checkCycles = 0;
@@ -625,20 +636,18 @@ FAST_CODE void scheduler(void)
 
             // Bring the scheduler into lock with the gyro
             if (gyro->gyroModeSPI != GYRO_EXTI_NO_INT) {
-                // Track the actual gyro rate over given number of cycle times and set the expected timebase
+                // Measure the average period over GYRO_RATE_COUNT gyro interrupts.
                 static uint32_t terminalGyroRateCount = 0;
-                static int32_t sampleRateStartCycles;
+                static timeUs_t sampleRateStartUs;
 
                 if (terminalGyroRateCount == 0) {
                     terminalGyroRateCount = gyro->detectedEXTI + GYRO_RATE_COUNT;
-                    sampleRateStartCycles = nowCycles;
+                    sampleRateStartUs = currentTimeUs;
                 }
 
                 if (gyro->detectedEXTI >= terminalGyroRateCount) {
-                    // Calculate the number of clock cycles on average between gyro interrupts
-                    uint32_t sampleCycles = nowCycles - sampleRateStartCycles;
-                    desiredPeriodCycles = sampleCycles / GYRO_RATE_COUNT;
-                    sampleRateStartCycles = nowCycles;
+                    desiredPeriodCycles = gyroPeriodCycles(sampleRateStartUs, currentTimeUs, clockMicrosToCycles(1));
+                    sampleRateStartUs = currentTimeUs;
                     terminalGyroRateCount += GYRO_RATE_COUNT;
                 }
 
