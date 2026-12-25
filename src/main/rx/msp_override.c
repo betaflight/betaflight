@@ -25,6 +25,7 @@
 #include "rx/msp_override.h"
 #include "rx/msp.h"
 #include "fc/rc_modes.h"
+#include "common/bitarray.h"
 #include "common/maths.h"
 
 uint16_t rxMspOverrideReadRawRc(const rxRuntimeState_t *rxRuntimeState, const rxConfig_t *rxConfig, uint8_t chan)
@@ -40,5 +41,33 @@ uint16_t rxMspOverrideReadRawRc(const rxRuntimeState_t *rxRuntimeState, const rx
     } else {
         return rxSample;
     }
+}
+
+// Radio channels of all switches that can activate BOXMSPOVERRIDE, directly or through a linked mode.
+// The bits match msp_override_channels_mask.
+uint32_t rxMspOverrideGetSwitchChannelsMask(const rxConfig_t *rxConfig)
+{
+    boxBitmask_t controllingModes = { 0 };
+    bitArraySet(&controllingModes, BOXMSPOVERRIDE);
+
+    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        const modeActivationCondition_t *mac = modeActivationConditions(i);
+        if (mac->modeId == BOXMSPOVERRIDE && mac->linkedTo) {
+            bitArraySet(&controllingModes, mac->linkedTo);
+        }
+    }
+
+    uint32_t channelsMask = 0;
+    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        const modeActivationCondition_t *mac = modeActivationConditions(i);
+        // auxChannelIndex is not used by linked conditions
+        if (!mac->linkedTo && bitArrayGet(&controllingModes, mac->modeId)) {
+            const unsigned channel = mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT;
+            const unsigned rawChannel = channel < RX_MAPPABLE_CHANNEL_COUNT ? rxConfig->rcmap[channel] : channel;
+            channelsMask |= 1U << rawChannel;
+        }
+    }
+
+    return channelsMask;
 }
 #endif

@@ -617,7 +617,10 @@ rx_mavlink_unittest_DEFINES := \
 		USE_RX_RSNR=
 
 rx_msp_override_unittest_SRC := \
-		$(USER_DIR)/rx/msp.c
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/rx/msp.c \
+		$(USER_DIR)/rx/msp_override.c
 
 rx_msp_override_unittest_DEFINES := \
 		USE_RX_MSP= \
