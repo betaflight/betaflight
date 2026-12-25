@@ -55,10 +55,9 @@
 #include "sensors/sensors.h"
 
 #if ENABLE_SIMULATOR_MULTITHREAD
-#include <stdio.h>
 #include <pthread.h>
 
-static pthread_mutex_t imuUpdateLock;
+static pthread_mutex_t imuUpdateLock = PTHREAD_MUTEX_INITIALIZER;
 
 #if ENABLE_SIMULATOR_IMU_SYNC
 static uint32_t imuDeltaT = 0;
@@ -205,13 +204,9 @@ void imuConfigure(uint16_t throttle_correction_angle, uint8_t throttle_correctio
 void imuInit(void)
 {
     canUseGPSHeading = false;
+    IMU_LOCK;
     imuComputeRotationMatrix();
-
-#if ENABLE_SIMULATOR_MULTITHREAD
-    if (pthread_mutex_init(&imuUpdateLock, NULL) != 0) {
-        printf("Create imuUpdateLock error!\n");
-    }
-#endif
+    IMU_UNLOCK;
 }
 
 bool imuIsHeadingValid(void)
