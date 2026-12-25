@@ -787,6 +787,8 @@ bool readEEPROM(void)
 void writeUnmodifiedConfigToEEPROM(void)
 {
     validateAndFixConfig();
+    // The validation can remove mode conditions, so update the state that depends on them
+    rcControlsInit();
 
     suspendRxSignal();
     eepromWriteInProgress = true;
