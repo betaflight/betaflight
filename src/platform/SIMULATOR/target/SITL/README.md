@@ -59,6 +59,10 @@ To make this the default, build with `make TARGET=SITL EXTRA_FLAGS=-DSITL_LOCALH
 
 For QGroundControl, run `set telemetry_1_uart = UART2` and `set telemetry_1_protocol = MAVLINK` in the CLI, save, restart SITL (`save` exits it), then add a TCP link to `127.0.0.1:5762` in QGroundControl.
 
+The virtual Blackbox device writes logs in the working directory. Numbering starts after the highest visible log, wraps at 99999 and skips existing files.
+A separate thread writes the data. If a disk operation fails or the 1 MiB queue fills, SITL reports the error and stops logging until restart.
+Normal exit drains the queue. Forcing the process to stop can lose pending data.
+
 SITL saves settings to `eeprom.bin` in the working directory. Use a separate directory per instance.
 Back up the file before changing builds. SITL keeps compatible groups and rewrites the file with defaults for missing or incompatible groups. The console prints the number of each of those groups (listed in `src/main/pg/pg_ids.h`) and says why when it resets the full configuration.
 A corrupt file, a different EEPROM version or a different board identifier resets the full configuration.

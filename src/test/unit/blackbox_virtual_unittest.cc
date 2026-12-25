@@ -25,6 +25,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <chrono>
+#include <thread>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -57,15 +59,27 @@ static std::string readLog(const char *name)
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
+static bool waitForWriter(bool (*ready)())
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (blackboxVirtualIsWorking() && std::chrono::steady_clock::now() < deadline) {
+        if (ready()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
 static bool writeLog()
 {
-    const bool started = blackboxVirtualOpen() && blackboxVirtualBeginLog();
+    const bool started = blackboxVirtualOpen() && waitForWriter(blackboxVirtualBeginLog);
     if (started) {
         const uint8_t contents[] = {'n', 'e', 'w'};
         blackboxVirtualWrite(contents, sizeof(contents));
     }
     blackboxVirtualClose();
-    return started;
+    return waitForWriter(blackboxVirtualFlush) && started;
 }
 
 class BlackboxVirtualTest : public ::testing::Test {
@@ -84,7 +98,7 @@ protected:
     void TearDown() override
     {
         if (enteredDir) {
-            for (const char *name : { "LOG00000.BFL", "LOG00001.BFL", "LOG00002.BFL", "LOG99999.BFL" }) {
+            for (const char *name : { "LOG00000.BFL", "LOG00001.BFL", "LOG00002.BFL", "LOG00003.BFL", "LOG99999.BFL" }) {
                 unlink(name);
             }
             EXPECT_EQ(0, fchdir(originalDir));
@@ -128,4 +142,31 @@ TEST_F(BlackboxVirtualTest, WrapsToFirstFreeNumber)
     EXPECT_EQ("new", readLog("LOG00002.BFL"));
     EXPECT_FALSE(std::ifstream("LOG00000.BFL").is_open());
     EXPECT_EQ(2, blackboxVirtualLogFileNumber());
+}
+
+TEST_F(BlackboxVirtualTest, StartsAfterHighestLogAndDrainsOnClose)
+{
+    ASSERT_NO_FATAL_FAILURE(seedLog("LOG00002.BFL", "old"));
+    ASSERT_TRUE(writeLog());
+
+    EXPECT_EQ("old", readLog("LOG00002.BFL"));
+    EXPECT_EQ("new", readLog("LOG00003.BFL"));
+    EXPECT_EQ(3, blackboxVirtualLogFileNumber());
+}
+
+TEST_F(BlackboxVirtualTest, PreservesWriteOrderAcrossFlushAndReopen)
+{
+    ASSERT_TRUE(blackboxVirtualOpen());
+    ASSERT_TRUE(waitForWriter(blackboxVirtualBeginLog));
+    for (uint8_t value = 'a'; value <= 'c'; ++value) {
+        blackboxVirtualPutChar(value);
+        blackboxVirtualFlush();
+    }
+    blackboxVirtualPutChar('d');
+    blackboxVirtualClose();
+    ASSERT_TRUE(waitForWriter(blackboxVirtualFlush));
+    ASSERT_TRUE(writeLog());
+
+    EXPECT_EQ("abcd", readLog("LOG00001.BFL"));
+    EXPECT_EQ("new", readLog("LOG00002.BFL"));
 }

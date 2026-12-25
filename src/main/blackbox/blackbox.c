@@ -2299,6 +2299,13 @@ void blackboxUpdate(timeUs_t currentTimeUs)
         break;
     }
 
+#ifdef USE_BLACKBOX_VIRTUAL
+    if (blackboxConfig()->device == BLACKBOX_DEVICE_VIRTUAL && !isBlackboxDeviceWorking()) {
+        blackboxSetState(BLACKBOX_STATE_DISABLED);
+        return;
+    }
+#endif
+
     // Did we run out of room on the device? Stop!
     if (isBlackboxDeviceFull()) {
 #ifdef USE_FLASHFS
