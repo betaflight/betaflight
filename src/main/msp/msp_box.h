@@ -32,6 +32,9 @@ typedef struct box_s {
 
 const box_t *findBoxByBoxId(boxId_e boxId);
 const box_t *findBoxByPermanentId(uint8_t permanentId);
+// Name shown for a box: the box_user_N_name of a USER mode when set, else its default name.
+// The returned name may not be null terminated, *len is its length.
+const char *getBoxName(const box_t *box, int *len);
 
 struct boxBitmask_s;
 int packFlightModeFlags(struct boxBitmask_s *mspFlightModeFlags);
