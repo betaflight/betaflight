@@ -435,15 +435,7 @@ static void validateAndFixConfig(void)
     }
 #endif
 
-    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        const modeActivationCondition_t *mac = modeActivationConditions(i);
-
-        if (mac->linkedTo) {
-            if (mac->modeId == BOXARM || isModeActivationConditionLinked(mac->linkedTo)) {
-                removeModeActivationCondition(mac->modeId);
-            }
-        }
-    }
+    removeInvalidLinkedModes();
 
 #if defined(USE_DSHOT_TELEMETRY) && defined(USE_DSHOT_BITBANG)
     if (motorConfig()->dev.motorProtocol == MOTOR_PROTOCOL_PROSHOT1000 && motorConfig()->dev.useDshotTelemetry &&
