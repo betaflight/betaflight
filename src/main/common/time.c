@@ -47,6 +47,8 @@
 #define EPOCH_2000_OFFSET 946684800
 
 #define MILLIS_PER_SECOND 1000
+// 2000-01-01 00:00:00.000 as rtcTime_t: the earliest time the conversions support
+#define RTC_TIME_2000 ((rtcTime_t)EPOCH_2000_OFFSET * MILLIS_PER_SECOND)
 
 // rtcTime_t when the system was started.
 // Calculated in rtcSet().
@@ -74,40 +76,52 @@ static rtcTime_t dateTimeToRtcTime(dateTime_t *dt)
     unsigned int day = dt->day - 1;     // 0-30
     unsigned int month = dt->month - 1; // 0-11
     unsigned int year = dt->year - REFERENCE_YEAR; // 0-99
-    int32_t unixTime = (((year / 4 * (365 * 4 + 1) + days[year % 4][month] + day) * 24 + hour) * 60 + minute) * 60 + second + EPOCH_2000_OFFSET;
-    return rtcTimeMake(unixTime, dt->millis);
+    // seconds since 2000-01-01 fit in 32 bits unsigned for the whole 2000..2099 range
+    const uint32_t secondsSince2000 = (((year / 4 * (365 * 4 + 1) + days[year % 4][month] + day) * 24 + hour) * 60 + minute) * 60 + second;
+    // Unix seconds do not fit in 32 bits signed after 2038-01-19 03:14:07 UTC,
+    // so add the epoch offset in 64-bit milliseconds
+    return (rtcTime_t)secondsSince2000 * MILLIS_PER_SECOND + RTC_TIME_2000 + dt->millis;
 }
+
+static void rtcGetDefaultDateTime(dateTime_t *dateTime);
 
 static void rtcTimeToDateTime(dateTime_t *dt, rtcTime_t t)
 {
-    int32_t unixTime = t / MILLIS_PER_SECOND - EPOCH_2000_OFFSET;
-    dt->seconds = unixTime % 60;
-    unixTime /= 60;
-    dt->minutes = unixTime % 60;
-    unixTime /= 60;
-    dt->hours = unixTime % 24;
-    unixTime /= 24;
+    // a time before 2000-01-01 has no date in the supported range: give the
+    // default (invalid) date instead of wrapping the unsigned seconds below
+    if (t < RTC_TIME_2000) {
+        rtcGetDefaultDateTime(dt);
+        return;
+    }
+    // seconds since 2000-01-01, kept in 32 bits unsigned so the divisions below stay 32-bit
+    uint32_t secondsSince2000 = (uint32_t)(t / MILLIS_PER_SECOND - EPOCH_2000_OFFSET);
+    dt->seconds = secondsSince2000 % 60;
+    secondsSince2000 /= 60;
+    dt->minutes = secondsSince2000 % 60;
+    secondsSince2000 /= 60;
+    dt->hours = secondsSince2000 % 24;
+    secondsSince2000 /= 24;
 
-    unsigned int years = unixTime / (365 * 4 + 1) * 4;
-    unixTime %= 365 * 4 + 1;
+    unsigned int years = secondsSince2000 / (365 * 4 + 1) * 4;
+    secondsSince2000 %= 365 * 4 + 1;
 
     unsigned int year;
     for (year = 3; year > 0; year--) {
-        if (unixTime >= days[year][0]) {
+        if (secondsSince2000 >= days[year][0]) {
             break;
         }
     }
 
     unsigned int month;
     for (month = 11; month > 0; month--) {
-        if (unixTime >= days[year][month]) {
+        if (secondsSince2000 >= days[year][month]) {
             break;
         }
     }
 
     dt->year = years + year + REFERENCE_YEAR;
     dt->month = month + 1;
-    dt->day = unixTime - days[year][month] + 1;
+    dt->day = secondsSince2000 - days[year][month] + 1;
     dt->millis = t % MILLIS_PER_SECOND;
 }
 
@@ -136,7 +150,7 @@ static bool rtcIsDateTimeValid(dateTime_t *dateTime)
 static void dateTimeWithOffset(dateTime_t *dateTimeOffset, dateTime_t *dateTimeInitial, int16_t minutes)
 {
     rtcTime_t initialTime = dateTimeToRtcTime(dateTimeInitial);
-    rtcTime_t offsetTime = rtcTimeMake(rtcTimeGetSeconds(&initialTime) + minutes * 60, rtcTimeGetMillis(&initialTime));
+    rtcTime_t offsetTime = initialTime + (int32_t)minutes * 60 * MILLIS_PER_SECOND;
     rtcTimeToDateTime(dateTimeOffset, offsetTime);
 }
 
@@ -179,12 +193,12 @@ static bool dateTimeFormat(char *buf, dateTime_t *dateTime, int16_t offsetMinute
     return retVal;
 }
 
-rtcTime_t rtcTimeMake(int32_t secs, uint16_t millis)
+rtcTime_t rtcTimeMake(int64_t secs, uint16_t millis)
 {
-    return ((rtcTime_t)secs) * MILLIS_PER_SECOND + millis;
+    return secs * MILLIS_PER_SECOND + millis;
 }
 
-int32_t rtcTimeGetSeconds(const rtcTime_t *t)
+int64_t rtcTimeGetSeconds(const rtcTime_t *t)
 {
     return *t / MILLIS_PER_SECOND;
 }
@@ -246,6 +260,11 @@ bool rtcGet(rtcTime_t *t)
 
 bool rtcSet(const rtcTime_t *t)
 {
+    // a time before 2000-01-01 (for example MSP_SET_RTC with 0 seconds from a
+    // radio with no clock) is not a time: leave the RTC as it is
+    if (*t < RTC_TIME_2000) {
+        return false;
+    }
     started = *t - millis();
     return true;
 }
