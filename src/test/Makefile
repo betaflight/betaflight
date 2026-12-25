@@ -1246,6 +1246,13 @@ rx_spi_spektrum_unittest_DEFINES := \
 		USE_RX_SPI= \
 		USE_RX_SPEKTRUM=
 
+rx_spi_flysky_unittest_SRC := \
+		$(USER_DIR)/rx/a7105_flysky.c
+
+rx_spi_flysky_unittest_DEFINES := \
+		USE_RX_SPI= \
+		USE_RX_FLYSKY=
+
 rx_spi_expresslrs_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
