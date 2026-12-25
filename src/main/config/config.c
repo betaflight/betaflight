@@ -85,6 +85,7 @@
 #include "pg/flight_plan.h"
 #endif
 
+#include "rx/msp_override.h"
 #include "rx/rx.h"
 #include "rx/rx_spi.h"
 
@@ -435,15 +436,7 @@ static void validateAndFixConfig(void)
     }
 #endif
 
-    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        const modeActivationCondition_t *mac = modeActivationConditions(i);
-
-        if (mac->linkedTo) {
-            if (mac->modeId == BOXARM || isModeActivationConditionLinked(mac->linkedTo)) {
-                removeModeActivationCondition(mac->modeId);
-            }
-        }
-    }
+    removeInvalidLinkedModes();
 
 #if defined(USE_DSHOT_TELEMETRY) && defined(USE_DSHOT_BITBANG)
     if (motorConfig()->dev.motorProtocol == MOTOR_PROTOCOL_PROSHOT1000 && motorConfig()->dev.useDshotTelemetry &&
@@ -568,15 +561,11 @@ static void validateAndFixConfig(void)
     validateAndFixRatesSettings();  // constrain the various rates settings to limits imposed by the rates type
 
 #if defined(USE_RX_MSP_OVERRIDE)
+    // MSP must not override the switches that control the override itself
+    rxConfigMutable()->msp_override_channels_mask &= ~rxMspOverrideGetSwitchChannelsMask(rxConfig());
+
     if (!rxConfig()->msp_override_channels_mask) {
         removeModeActivationCondition(BOXMSPOVERRIDE);
-    }
-
-    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        const modeActivationCondition_t *mac = modeActivationConditions(i);
-        if (mac->modeId == BOXMSPOVERRIDE && ((1 << (mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT) & (rxConfig()->msp_override_channels_mask)))) {
-            rxConfigMutable()->msp_override_channels_mask &= ~(1 << (mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT));
-        }
     }
 #endif
 
@@ -795,6 +784,8 @@ bool readEEPROM(void)
 void writeUnmodifiedConfigToEEPROM(void)
 {
     validateAndFixConfig();
+    // The validation can remove mode conditions, so update the state that depends on them
+    rcControlsInit();
 
     suspendRxSignal();
     eepromWriteInProgress = true;
