@@ -1296,6 +1296,52 @@ TEST_F(MavlinkMissionSpeedTest, DownloadThenUploadRestoresTheMission)
     EXPECT_EQ(current().mission_id, storedId);
 }
 
+// The params of an RTL item are empty, so they are 0 and not NaN: an upload refuses a NaN there.
+TEST_F(MavlinkMissionSpeedTest, AReturnToLaunchRoundTripsAtTheSpeedInEffect)
+{
+    mavlink_mission_item_int_t rtl = {};
+    rtl.frame = MAV_FRAME_MISSION;
+    rtl.command = MAV_CMD_NAV_RETURN_TO_LAUNCH;
+    rtl.autocontinue = 1;
+    rtl.mission_type = MAV_MISSION_TYPE_MISSION;
+    std::vector<mavlink_mission_item_int_t> uploaded = { speedItem(5.0f), waypointItem(100, 200), rtl };
+    for (unsigned i = 0; i < uploaded.size(); i++) {
+        uploaded[i].seq = i;
+    }
+    const mavlink_mission_ack_t first = upload(uploaded);
+    ASSERT_EQ(first.type, MAV_MISSION_ACCEPTED);
+
+    // As after a reboot: the canonical numbering must be the same
+    mavMissionInit();
+    const auto items = download();
+    ASSERT_EQ(items.size(), 3u);
+    EXPECT_EQ(items[0].command, MAV_CMD_DO_CHANGE_SPEED);
+    EXPECT_EQ(items[1].command, MAV_CMD_NAV_WAYPOINT);
+    EXPECT_EQ(items[2].command, MAV_CMD_NAV_RETURN_TO_LAUNCH);
+    EXPECT_FLOAT_EQ(items[2].param4, 0.0f);
+
+    const mavlink_mission_ack_t second = upload(items);
+    EXPECT_EQ(second.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(second.opaque_id, first.opaque_id);
+}
+
+// MAV_FRAME_GLOBAL supersedes MAV_FRAME_GLOBAL_INT; items without coordinates have no such frame.
+TEST_F(MavlinkMissionSpeedTest, DownloadGivesTheFrameOfEachItem)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 4;
+    plan->waypoints[0] = makeWaypoint(100, 200, 12000, WAYPOINT_TYPE_FLYOVER);
+    plan->waypoints[1] = makeWaypoint(0, 0, 13000, WAYPOINT_TYPE_ALT_CHANGE, 1);
+    plan->waypoints[2] = makeWaypoint(0, 0, 0, WAYPOINT_TYPE_DELAY, WAYPOINT_PATTERN_NONE, 50);
+    plan->waypoints[3] = makeWaypoint(0, 0, 0, WAYPOINT_TYPE_RTL);
+    const auto items = download();
+    ASSERT_EQ(items.size(), 4u);
+    EXPECT_EQ(items[0].frame, MAV_FRAME_GLOBAL);
+    EXPECT_EQ(items[1].frame, MAV_FRAME_GLOBAL);    // its altitude is above mean sea level
+    EXPECT_EQ(items[2].frame, MAV_FRAME_MISSION);
+    EXPECT_EQ(items[3].frame, MAV_FRAME_MISSION);
+}
+
 TEST_F(MavlinkMissionSpeedTest, UploadAppliesASpeedToTheWaypointsThatFollow)
 {
     std::vector<mavlink_mission_item_int_t> items = {

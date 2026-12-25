@@ -470,7 +470,7 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     if (m.missionType == MAV_MISSION_TYPE_FENCE) {
         const fencePoint_t *fpt = &fenceStore.points[seq];
         mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-            partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL_INT, fpt->command, 0, 1,
+            partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL, fpt->command, 0, 1,
             fpt->param1, 0.0f, 0.0f, 0.0f,
             fpt->lat, fpt->lon, 0.0f,
             MAV_MISSION_TYPE_FENCE);
@@ -492,6 +492,9 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     const waypoint_t *wp = &plan->waypoints[index];
 
     uint16_t command;
+    // MAV_FRAME_GLOBAL supersedes MAV_FRAME_GLOBAL_INT. An item without a
+    // position or an altitude has no coordinate frame: MAV_FRAME_MISSION.
+    uint8_t frame = MAV_FRAME_GLOBAL;
     float param1 = 0.0f;
     float param2 = 0.0f;
     float param3 = 0.0f;
@@ -534,6 +537,7 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     case WAYPOINT_TYPE_DELAY:
         // Hour, minute and second -1: a delay in seconds, not a time of day.
         command = MAV_CMD_NAV_DELAY;
+        frame = MAV_FRAME_MISSION;
         param1 = wp->duration * 0.1f;
         param2 = -1.0f;
         param3 = -1.0f;
@@ -550,6 +554,7 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     case WAYPOINT_TYPE_RTL:
         // All params are empty: 0, not the NaN of a yaw.
         command = MAV_CMD_NAV_RETURN_TO_LAUNCH;
+        frame = MAV_FRAME_MISSION;
         param4 = 0.0f;
         lat = 0; lon = 0; zM = 0.0f;
         break;
@@ -565,7 +570,7 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     const uint8_t current = (seq == missionItemSeq(plan, missionCursor())) ? 1 : 0;
 
     mavlink_msg_mission_item_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &txMsg,
-        partnerSys, partnerComp, seq, MAV_FRAME_GLOBAL_INT, command, current, 1,
+        partnerSys, partnerComp, seq, frame, command, current, 1,
         param1, param2, param3, param4,
         lat, lon, zM,
         MAV_MISSION_TYPE_MISSION);
