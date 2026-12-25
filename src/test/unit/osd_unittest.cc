@@ -67,6 +67,7 @@ extern "C" {
     #include "rx/rx.h"
 
     void osdUpdate(timeUs_t currentTimeUs);
+    uint16_t osdGetAuxValue(uint8_t channel, uint16_t scale);
     void osdFormatTime(char * buff, osd_timer_precision_e precision, timeUs_t time);
     int osdConvertTemperatureToSelectedUnit(int tempInDegreesCelcius);
 
@@ -395,6 +396,21 @@ TEST_F(OsdTest, TestInit)
     displayPortTestPrint();
 #endif
     displayPortTestBufferIsEmpty();
+}
+
+TEST(OsdAuxValueTest, AuxChannelMapsToRcChannelAfterMainChannels)
+{
+    // Give AUX1 and the last AUX channel distinct values to check which one is read.
+    const float firstValue = rcData[NON_AUX_CHANNEL_COUNT];
+    const float lastValue = rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT - 1];
+    rcData[NON_AUX_CHANNEL_COUNT] = -1.0f;
+    rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT - 1] = 1.0f;
+
+    EXPECT_EQ(0, osdGetAuxValue(1, 200));
+    EXPECT_EQ(200, osdGetAuxValue(MAX_AUX_CHANNEL_COUNT, 200));
+
+    rcData[NON_AUX_CHANNEL_COUNT] = firstValue;
+    rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT - 1] = lastValue;
 }
 
 /*
