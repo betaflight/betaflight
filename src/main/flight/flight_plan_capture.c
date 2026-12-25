@@ -66,9 +66,10 @@ static void setMessage(timeUs_t currentTimeUs, const char *fmt, int index)
 
 // Edits are refused while the executor owns the plan: appending behind a
 // flying mission or deleting the leg being flown would corrupt its index.
+// A mission start that waits for the executor to engage owns the plan too.
 static bool editsAllowed(void)
 {
-    return !flightPlanNavIsActive();
+    return !flightPlanNavIsActive() && !flightPlanNavIsFlyingMission();
 }
 
 void flightPlanCaptureUpdate(timeUs_t currentTimeUs, bool switchActive, bool channelsValid)
@@ -112,6 +113,11 @@ void flightPlanCaptureUpdate(timeUs_t currentTimeUs, bool switchActive, bool cha
         pendingValid = false;
         if (pressAccepted && editsAllowed() && plan->waypointCount > 0) {
             plan->waypointCount--;
+            // A paused mission keeps its place unless the leg it resumes at is
+            // gone: then the altitude and yaw limit staged for it must go too.
+            if (flightPlanNavGetMissionIndex() >= plan->waypointCount) {
+                flightPlanNavMissionChanged();
+            }
             setMessage(currentTimeUs, "WP%d DELETED", plan->waypointCount + 1);
         }
     } else if (!switchActive && switchWas && !deleteFired && pressAccepted) {
