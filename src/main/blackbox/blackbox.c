@@ -1741,6 +1741,26 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_DYN_NOTCH_COUNT, "%d",        dynNotchConfig()->dyn_notch_count);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_DYN_NOTCH_Q, "%d",            dynNotchConfig()->dyn_notch_q);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_DYN_NOTCH_MIN_HZ, "%d",       dynNotchConfig()->dyn_notch_min_hz);
+#ifdef USE_DYN_NOTCH_CUSTOM
+        // CUSTOM only, so STANDARD logs keep the stock header. Group: count,min_hz,max_hz,q (as configured)
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (dynNotchConfig()->dyn_notch_mode == DYN_NOTCH_MODE_CUSTOM) {
+                blackboxPrintfHeaderLine(PARAM_NAME_DYN_NOTCH_MODE, "%d", dynNotchConfig()->dyn_notch_mode);
+            }
+        );
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (dynNotchConfig()->dyn_notch_mode == DYN_NOTCH_MODE_CUSTOM) {
+                const dynNotchGroupConfig_t *g = &dynNotchConfig()->dyn_notch_group[0];
+                blackboxPrintfHeaderLine("dyn_notch_g1", "%d,%d,%d,%d", g->count, g->min_hz, g->max_hz, g->q);
+            }
+        );
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (dynNotchConfig()->dyn_notch_mode == DYN_NOTCH_MODE_CUSTOM) {
+                const dynNotchGroupConfig_t *g = &dynNotchConfig()->dyn_notch_group[1];
+                blackboxPrintfHeaderLine("dyn_notch_g2", "%d,%d,%d,%d", g->count, g->min_hz, g->max_hz, g->q);
+            }
+        );
+#endif
 #endif
 #ifdef USE_DSHOT_TELEMETRY
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_DSHOT_BIDIR, "%d",            useDshotTelemetry);

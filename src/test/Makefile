@@ -562,6 +562,39 @@ pg_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/pg/pg.c
 
+DYN_NOTCH_PG_TEST_SRC := \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/dyn_notch.c \
+		$(TEST_DIR)/dyn_notch_config_eeprom_wrap.c
+
+DYN_NOTCH_PG_TEST_DEFINES := \
+		USE_DYN_NOTCH_FILTER= \
+		CONFIG_IN_RAM= \
+		EEPROM_SIZE=4096
+
+dyn_notch_custom_pg_unittest_SRC := $(DYN_NOTCH_PG_TEST_SRC)
+
+dyn_notch_custom_pg_unittest_DEFINES := \
+		$(DYN_NOTCH_PG_TEST_DEFINES) \
+		USE_DYN_NOTCH_CUSTOM=
+
+dyn_notch_stock_pg_unittest_SRC := $(DYN_NOTCH_PG_TEST_SRC)
+
+dyn_notch_stock_pg_unittest_DEFINES := $(DYN_NOTCH_PG_TEST_DEFINES)
+
+dyn_notch_custom_filter_unittest_SRC := \
+		$(USER_DIR)/flight/dyn_notch_filter.c \
+		$(USER_DIR)/common/sdft.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(TEST_DIR)/dyn_notch_filter_stock_ref.c
+
+dyn_notch_custom_filter_unittest_DEFINES := \
+		USE_DYN_NOTCH_FILTER= \
+		USE_DYN_NOTCH_CUSTOM=
+
 
 rc_unittest_SRC := \
 		$(USER_DIR)/fc/rc.c \
