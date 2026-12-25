@@ -297,6 +297,21 @@ typedef struct clivalue_s {
 } PTR_PACKING clivalue_t;
 
 extern const lookupTableEntry_t lookupTables[];
+
+// An extra name accepted when a lookup setting is written by name (CLI `set`,
+// MSP2_CLI_SETTING), e.g. an old name kept so that older CLI dumps still load.
+// Never printed.
+typedef struct lookupAlias_s {
+    uint8_t tableIndex;
+    uint8_t value;
+    const char *name;
+} lookupAlias_t;
+
+#ifdef DSHOT_BITBANGED_TIMER_NAMES
+#define USE_LOOKUP_ALIASES
+extern const lookupAlias_t lookupAliases[];
+extern const uint8_t lookupAliasCount;
+#endif
 extern const uint16_t valueTableEntryCount;
 
 extern const clivalue_t valueTable[];

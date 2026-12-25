@@ -313,6 +313,52 @@ TEST_F(MavlinkGuidedTest, HeartbeatReportsGuidedTakeoffAndLand)
     EXPECT_TRUE(hb.base_mode & MAV_MODE_FLAG_GUIDED_ENABLED);
 }
 
+TEST_F(MavlinkGuidedTest, PauseReportsHoldUntilAnotherGuidedCommand)
+{
+    flyGuided();
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_GUIDED);
+
+    EXPECT_EQ(command(MAV_CMD_DO_PAUSE_CONTINUE, 0), MAV_RESULT_ACCEPTED);
+    mavlink_heartbeat_t hb = heartbeat();
+    EXPECT_EQ(hb.custom_mode, (uint32_t)MODE_HOLD);
+    EXPECT_TRUE(hb.base_mode & MAV_MODE_FLAG_GUIDED_ENABLED);
+    EXPECT_FALSE(hb.base_mode & MAV_MODE_FLAG_AUTO_ENABLED);
+
+    EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, -1, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, -33.6f, 151.3f, 60.0f), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_GUIDED);
+}
+
+TEST_F(MavlinkGuidedTest, HoldModeHoldsWhereTheCraftIs)
+{
+    setMode(MODE_HOLD);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    expectGuided(WAYPOINT_TYPE_HOLD, HERE_LAT, HERE_LON, HERE_ALT_CM);
+    flyGuided();
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_HOLD);
+
+    setMode(MODE_GUIDED);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_GUIDED);
+}
+
+TEST_F(MavlinkGuidedTest, HoldNeedsTheCraftAirborne)
+{
+    throttleRaised = false;
+    setMode(MODE_HOLD);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(command(MAV_CMD_DO_PAUSE_CONTINUE, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_TRUE(guidedPlan.empty());
+}
+
+TEST_F(MavlinkGuidedTest, RejectedGuidedCommandKeepsHold)
+{
+    flyGuided();
+    EXPECT_EQ(command(MAV_CMD_DO_PAUSE_CONTINUE, 0), MAV_RESULT_ACCEPTED);
+    guidedAccepted = false;
+    EXPECT_EQ(command(MAV_CMD_DO_REPOSITION, -1, MAV_DO_REPOSITION_FLAGS_CHANGE_MODE, 0, NAN, -33.6f, 151.3f, 60.0f), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_HOLD);
+}
+
 TEST_F(MavlinkGuidedTest, NavLandFliesToThePointAtItsHeightAndLands)
 {
     EXPECT_EQ(command(MAV_CMD_NAV_LAND, 0, 0, 0, NAN, -33.6f, 151.3f, 10.0f), MAV_RESULT_ACCEPTED);

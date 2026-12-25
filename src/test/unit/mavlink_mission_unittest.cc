@@ -78,6 +78,7 @@ extern "C" {
         return navSetResult;
     }
     bool flightPlanNavIsInjectedPlanActive(void) { return false; }
+    bool flightPlanNavIsMissionReturning(void) { return false; }
     uint16_t flightPlanNavOrbitPeriodDs(uint16_t) { return 0; }
     void flightPlanNavMissionChanged(void) {}
 

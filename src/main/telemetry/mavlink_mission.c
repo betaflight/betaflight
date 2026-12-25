@@ -271,17 +271,20 @@ static bool isRepeatOfAcceptedLastItem(const mavlink_message_t *msg, const mavli
 }
 
 // The stored mission flies unless the executor is off, an injected plan (guided, rescue,
-// geofence return) has taken over, or the mission it finished has been replaced; then the
-// cursor is where the mission resumes.
+// geofence return) other than the return an RTL item flies has taken over, or the mission it
+// finished has been replaced; then the cursor is where the mission resumes.
 static bool missionFlying(void)
 {
-    return flightPlanNavIsActive() && !flightPlanNavIsInjectedPlanActive()
+    return flightPlanNavIsActive() && (!flightPlanNavIsInjectedPlanActive() || flightPlanNavIsMissionReturning())
         && (flightPlanNavGetState() != FP_NAV_COMPLETE || flightPlanNavIsMissionComplete());
 }
 
 static uint8_t missionCursor(void)
 {
-    return missionFlying() ? flightPlanNavGetCurrentIndex() : flightPlanNavGetMissionIndex();
+    if (missionFlying() && !flightPlanNavIsMissionReturning()) {
+        return flightPlanNavGetCurrentIndex();
+    }
+    return flightPlanNavGetMissionIndex();
 }
 
 // Mission items vs stored waypoints. The stored waypoints carry their own
@@ -544,6 +547,12 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         param1 = wp->duration * 0.1f;
         param3 = flybyPassRadiusM();
         break;
+    case WAYPOINT_TYPE_RTL:
+        // All params are empty: 0, not the NaN of a yaw.
+        command = MAV_CMD_NAV_RETURN_TO_LAUNCH;
+        param4 = 0.0f;
+        lat = 0; lon = 0; zM = 0.0f;
+        break;
     case WAYPOINT_TYPE_FLYOVER:
     default:
         // Pass radius 0: pass through the waypoint.
@@ -646,13 +655,6 @@ static bool decodeChangeSpeed(const mavlink_mission_item_int_t *it, uint16_t *sp
 static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t speedCmS, waypoint_t *wp,
                                 uint8_t *resultOut)
 {
-    if (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH) {
-        // The flight-plan executor has no RTL waypoint.  Accepting and then
-        // discarding this item makes the uploaded mission silently stop at the
-        // preceding waypoint instead of returning home.
-        *resultOut = MAV_MISSION_UNSUPPORTED;
-        return false;
-    }
     if (it->command == MAV_CMD_NAV_SET_YAW_SPEED) {
         // A turn angle at a vehicle speed. The CLI's YAW_RATE, a yaw rate
         // limit, is not that, and the executor has nothing else to map it to.
@@ -660,14 +662,15 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
         return false;
     }
 
-    // Modifier commands carry no horizontal position; the generic lat/lon range
+    // Modifier commands and RTL carry no horizontal position; the generic lat/lon range
     // check and frame-based alt decode are skipped (with ALT_CHANGE pulling alt
-    // explicitly below). DELAY ignores all coord fields.
+    // explicitly below). DELAY and RTL ignore all coord fields.
     const bool isModifier = (it->command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT)
                          || (it->command == MAV_CMD_NAV_DELAY);
+    const bool noPosition = isModifier || (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH);
 
     int32_t altCm = 0;
-    if (!isModifier) {
+    if (!noPosition) {
         if (!decodeFrameAltCm(it->frame, it->z, &altCm, resultOut)) {
             return false;
         }
@@ -687,8 +690,8 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
         return false;
     }
 
-    wp->latitude = isModifier ? 0 : it->x;
-    wp->longitude = isModifier ? 0 : it->y;
+    wp->latitude = noPosition ? 0 : it->x;
+    wp->longitude = noPosition ? 0 : it->y;
     wp->altitude = altCm;
     wp->speed = isModifier ? 0 : speedCmS;
     wp->duration = 0;
@@ -798,6 +801,11 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
         wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)ds;
         break;
     }
+    case MAV_CMD_NAV_RETURN_TO_LAUNCH:
+        // Keeps the speed in effect, so that a download needs no extra speed
+        // item; the return itself flies at RTL mode's speed.
+        wp->type = WAYPOINT_TYPE_RTL;
+        break;
     // Still rejected — no positional or modifier mapping that's safe to fit:
     //   NAV_ROI               — camera target; mapping to HOLD would fly the
     //                           vehicle to the camera point
