@@ -430,6 +430,62 @@ TEST_F(MavlinkMissionTest, UploadWaypointRejectsInfiniteYaw)
     EXPECT_EQ(flightPlanConfig()->waypointCount, 0);
 }
 
+// Reserved params default to NaN (INT32_MAX in x and y); a NaN in any other param must be one the
+// command gives a meaning to.
+TEST_F(MavlinkMissionTest, UploadAcceptsNanOnlyInParamsThatMayBeNan)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const struct {
+        uint16_t command;
+        bool mayBeNan[4];
+        bool hasPosition;
+    } cases[] = {
+        { MAV_CMD_NAV_WAYPOINT,                { false, false, false, true }, true },
+        { MAV_CMD_NAV_SPLINE_WAYPOINT,         { false, true,  true,  true }, true },
+        { MAV_CMD_NAV_LOITER_UNLIM,            { true,  true,  false, true }, true },
+        { MAV_CMD_NAV_LOITER_TURNS,            { false, false, false, true }, true },
+        { MAV_CMD_NAV_LOITER_TIME,             { false, false, false, true }, true },
+        { MAV_CMD_NAV_LOITER_TO_ALT,           { false, false, true,  true }, true },
+        { MAV_CMD_NAV_LAND,                    { false, false, true,  true }, true },
+        { MAV_CMD_NAV_VTOL_LAND,               { false, true,  true,  true }, true },
+        { MAV_CMD_NAV_PAYLOAD_PLACE,           { false, true,  true,  true }, true },
+        { MAV_CMD_NAV_TAKEOFF,                 { false, true,  false, true }, true },
+        { MAV_CMD_NAV_VTOL_TAKEOFF,            { true,  false, true,  true }, true },
+        { MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT, { false, true,  true,  true }, false },
+        { MAV_CMD_NAV_DELAY,                   { false, false, false, false }, false },
+        { MAV_CMD_NAV_RETURN_TO_LAUNCH,        { true,  true,  true,  true }, false },
+    };
+
+    for (const auto &c : cases) {
+        const int32_t lat = c.hasPosition ? 300 : INT32_MAX;
+        const int32_t lon = c.hasPosition ? 400 : INT32_MAX;
+        // The altitude is reserved too in the commands that have none
+        const bool hasAlt = c.hasPosition || c.command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT;
+        const float alt = hasAlt ? 20.0f : nan;
+
+        // Pass 0 sends every allowed NaN at once, pass n only a NaN in param n
+        for (int pass = 0; pass <= 4; pass++) {
+            SCOPED_TRACE(testing::Message() << "command " << c.command << ", pass " << pass);
+            float params[4];
+            for (int i = 0; i < 4; i++) {
+                params[i] = (pass == 0 ? c.mayBeNan[i] : pass == i + 1) ? nan : 0.0f;
+            }
+            const bool accepted = pass == 0 || c.mayBeNan[pass - 1];
+
+            sendCount(0);
+            sendCount(1);
+            sendItem(0, c.command, 1, params[0], lat, lon, alt, params[3], params[1], params[2]);
+
+            const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+            ASSERT_NE(ack, nullptr);
+            mavlink_mission_ack_t result;
+            mavlink_msg_mission_ack_decode(ack, &result);
+            EXPECT_EQ(result.type, accepted ? MAV_MISSION_ACCEPTED : MAV_MISSION_INVALID);
+            EXPECT_EQ(flightPlanConfig()->waypointCount, accepted ? 1 : 0);
+        }
+    }
+}
+
 TEST_F(MavlinkMissionTest, UploadWaypointStillRejectsOtherNanParameters)
 {
     sendCount(1);

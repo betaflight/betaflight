@@ -552,7 +552,8 @@ static bool sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
         param3 = flybyPassRadiusM();
         break;
     case WAYPOINT_TYPE_RTL:
-        // All params are empty: 0, not the NaN of a yaw.
+        // All params are reserved. Their default is NaN, but not every ground station
+        // and autopilot accepts that yet: 0, as in the reserved params of the other items.
         command = MAV_CMD_NAV_RETURN_TO_LAUNCH;
         frame = MAV_FRAME_MISSION;
         param4 = 0.0f;
@@ -611,25 +612,51 @@ static bool decodeFrameAltCm(uint8_t frame, float z, int32_t *altCmOut, uint8_t 
     }
 }
 
-// MAVLink lets these commands send a NaN param4 (yaw or loiter exit track) to keep the system default.
-static bool param4MayBeNan(uint16_t command)
+#define NAN_PARAM(n) (1U << ((n) - 1))
+
+// The params 1 to 4 that MAVLink lets a command send as NaN, one bit each. These are the reserved
+// params, whose default is NaN (older senders use 0), and the params where NaN keeps the system
+// default: param4 (yaw or loiter exit track) and the approach altitude of a VTOL landing.
+static uint8_t paramsThatMayBeNan(uint16_t command)
 {
     switch (command) {
     case MAV_CMD_NAV_WAYPOINT:
-    case MAV_CMD_NAV_LOITER_UNLIM:
     case MAV_CMD_NAV_LOITER_TURNS:
     case MAV_CMD_NAV_LOITER_TIME:
+    case MAV_CMD_NAV_LAND_LOCAL:
+        return NAN_PARAM(4);
+    case MAV_CMD_NAV_LOITER_UNLIM:
+        return NAN_PARAM(1) | NAN_PARAM(2) | NAN_PARAM(4);
     case MAV_CMD_NAV_LOITER_TO_ALT:
     case MAV_CMD_NAV_LAND:
+        return NAN_PARAM(3) | NAN_PARAM(4);
     case MAV_CMD_NAV_VTOL_LAND:
-    case MAV_CMD_NAV_LAND_LOCAL:
+    case MAV_CMD_NAV_SPLINE_WAYPOINT:
+    case MAV_CMD_NAV_PAYLOAD_PLACE:
+    case MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT:
+        return NAN_PARAM(2) | NAN_PARAM(3) | NAN_PARAM(4);
     case MAV_CMD_NAV_TAKEOFF:
-    case MAV_CMD_NAV_VTOL_TAKEOFF:
     case MAV_CMD_NAV_TAKEOFF_LOCAL:
-        return true;
+        return NAN_PARAM(2) | NAN_PARAM(4);
+    case MAV_CMD_NAV_VTOL_TAKEOFF:
+        return NAN_PARAM(1) | NAN_PARAM(3) | NAN_PARAM(4);
+    case MAV_CMD_NAV_RETURN_TO_LAUNCH:
+        return NAN_PARAM(1) | NAN_PARAM(2) | NAN_PARAM(3) | NAN_PARAM(4);
     default:
-        return false;
+        return 0;
     }
+}
+
+static bool paramsAreValid(const mavlink_mission_item_int_t *it)
+{
+    const float params[] = { it->param1, it->param2, it->param3, it->param4 };
+    const uint8_t mayBeNan = paramsThatMayBeNan(it->command);
+    for (unsigned i = 0; i < ARRAYLEN(params); i++) {
+        if (!floatIsFinite(params[i]) && !((mayBeNan & (1U << i)) && floatIsNan(params[i]))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // MAV_CMD_DO_CHANGE_SPEED in an upload sets the speed of the positional
@@ -688,9 +715,7 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, uint16_t s
             return false;
         }
     }
-    const bool param4Default = param4MayBeNan(it->command) && floatIsNan(it->param4);
-    if (!floatIsFinite(it->param1) || !floatIsFinite(it->param2) || !floatIsFinite(it->param3)
-        || (!floatIsFinite(it->param4) && !param4Default)) {
+    if (!paramsAreValid(it)) {
         *resultOut = MAV_MISSION_INVALID;
         return false;
     }
