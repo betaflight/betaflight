@@ -373,11 +373,16 @@ static FAST_CODE_NOINLINE_CRITICAL void dynNotchProcess(void)
         {
             // Approximate noise floor (= average power spectral density in dyn notch range, excluding peaks)
             int peakCount = 0;
+            int prevUpperBin = -1; // upper neighbour already taken out of the sum by the previous peak
             for (int p = 0; p < dynNotch.count; p++) {
                 if (peaks[p].bin > sdftFloorStartBin) { // a peak on the first floor bin has its lower neighbour outside the sum
-                    sdftNoiseThreshold -= 0.75f * sdftData[peaks[p].bin - 1];
+                    // Peaks two bins apart share a neighbour: subtract it only once
+                    if (peaks[p].bin - 1 != prevUpperBin) {
+                        sdftNoiseThreshold -= 0.75f * sdftData[peaks[p].bin - 1];
+                    }
                     sdftNoiseThreshold -= sdftData[peaks[p].bin];
                     sdftNoiseThreshold -= 0.75f * sdftData[peaks[p].bin + 1];
+                    prevUpperBin = peaks[p].bin + 1;
                     peakCount++;
                 }
             }

@@ -327,6 +327,15 @@ dyn_notch_filter_unittest_SRC := \
 dyn_notch_filter_unittest_DEFINES := \
         USE_DYN_NOTCH_FILTER=
 
+dyn_notch_filter_noise_floor_unittest_SRC := \
+        $(TEST_DIR)/dyn_notch_filter_noise_floor_unittest_c.c \
+        $(USER_DIR)/common/filter.c \
+        $(USER_DIR)/common/maths.c \
+        $(USER_DIR)/common/sdft.c
+
+dyn_notch_filter_noise_floor_unittest_DEFINES := \
+        USE_DYN_NOTCH_FILTER=
+
 encoding_unittest_SRC := \
 		$(USER_DIR)/common/encoding.c
 
