@@ -347,7 +347,7 @@ void initActiveBoxIds(void)
     BME(BOXPARALYZE);
 
 #ifdef USE_PINIOBOX
-    // Turn BOXUSERx only if pinioBox facility monitors them, as the facility is the only BOXUSERx observer.
+    // Offer BOXUSERx only if the pinioBox facility monitors them. The OSD USER modes element only shows their state.
     // Note that pinioBoxConfig can be set to monitor any box.
     for (int i = 0; i < PINIO_COUNT; i++) {
         if (pinioBoxConfig()->permanentId[i] != PERMANENT_ID_NONE) {
