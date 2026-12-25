@@ -18,8 +18,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#include <limits.h>
-
 extern "C" {
     #include "platform.h"
 
@@ -30,6 +28,8 @@ extern "C" {
     #include "io/serial.h"
     #include "io/vtx.h"
     #include "io/vtx_msp.h"
+    #include "msp/msp.h"
+    #include "pg/pg.h"
     #include "pg/pg_ids.h"
     #include "pg/vtx_table.h"
     #include "rx/rx.h"
@@ -37,7 +37,7 @@ extern "C" {
     static uint8_t mspFrame[15];
     bool cliMode;
     extern mspVtxStatus_e mspVtxStatus;
-    void prepareMspFrame(uint8_t *mspFrame, const timeUs_t currentTimeUs);
+    void prepareMspFrame(uint8_t *mspFrame);
 }
 
 #include "unittest_macros.h"
@@ -48,6 +48,7 @@ static bool sharedCrsf;
 static bool failsafe;
 static uint8_t sentPower;
 static const mspDescriptor_t vtxDescriptor = 0;
+static const mspDescriptor_t secondPortDescriptor = 1;
 static const mspDescriptor_t telemetryDescriptor = 2;
 
 class VtxMspUnitTest : public ::testing::Test {
@@ -55,6 +56,7 @@ protected:
     void SetUp() override
     {
         pgResetAll();
+        vtxTableInit();
         cliMode = false;
         armingFlags = 0;
         vtxMspOnDisarm();
@@ -81,6 +83,7 @@ TEST_F(VtxMspUnitTest, LoadsVersionOneWithoutDelay)
     // Original v1 layout, including the padding byte before the frequency.
     const uint8_t stored[] = {1, 2, 3, 0, 0xa8, 0x16, 0xb4, 0x14, 1, 1, VTXDEV_MSP, SERIAL_PORT_UART2};
     const pgRegistry_t *reg = pgFind(PG_VTX_SETTINGS_CONFIG);
+
     ASSERT_NE(nullptr, reg);
     vtxSettingsConfigMutable()->mspDisarmDelay = 10;
     ASSERT_TRUE(pgLoad(reg, stored, sizeof(stored), 1));
@@ -99,8 +102,9 @@ TEST_F(VtxMspUnitTest, ConfiguredDelayDoesNotStartAtBoot)
     vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
     ASSERT_TRUE(vtxMspInit());
 
-    EXPECT_FALSE(isMspArmedDelayActive(0));
-    prepareMspFrame(mspFrame, 200000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
+    vtxMspUpdateDisarmDelay(200000);
+    prepareMspFrame(mspFrame);
     EXPECT_EQ(1, mspFrame[3]);
 }
 
@@ -112,11 +116,13 @@ TEST_F(VtxMspUnitTest, FirstCrashFlipDisarmStartsDelay)
         vtxSettingsConfigMutable()->lowPowerDisarm = mode;
         // A crash flip clears ARMED without setting WAS_EVER_ARMED.
         disarmAt(3000000, 0);
-        EXPECT_TRUE(isMspArmedDelayActive(disarmTimeUs));
-        prepareMspFrame(mspFrame, disarmTimeUs + 9999999);
+        EXPECT_TRUE(vtxMspIsDisarmDelayActive());
+        vtxMspUpdateDisarmDelay(disarmTimeUs + 9999999);
+        prepareMspFrame(mspFrame);
         EXPECT_EQ(3, mspFrame[3]);
-        EXPECT_FALSE(isMspArmedDelayActive(disarmTimeUs + 10000000));
-        prepareMspFrame(mspFrame, disarmTimeUs + 10000000);
+        vtxMspUpdateDisarmDelay(disarmTimeUs + 10000000);
+        EXPECT_FALSE(vtxMspIsDisarmDelayActive());
+        prepareMspFrame(mspFrame);
         EXPECT_EQ(1, mspFrame[3]);
     }
 }
@@ -125,16 +131,21 @@ TEST_F(VtxMspUnitTest, DelayStartsAtDisarmEvenWithoutPolling)
 {
     vtxSettingsConfigMutable()->mspDisarmDelay = 10;
     disarmAt(1000000);
-    EXPECT_FALSE(isMspArmedDelayActive(15000000));
+    vtxMspUpdateDisarmDelay(15000000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
 
     // No status request or VTX task ran during the next flight.
     disarmAt(16000000);
-    EXPECT_TRUE(isMspArmedDelayActive(25999999));
-    EXPECT_FALSE(isMspArmedDelayActive(26000000));
+    vtxMspUpdateDisarmDelay(25999999);
+    EXPECT_TRUE(vtxMspIsDisarmDelayActive());
+    vtxMspUpdateDisarmDelay(26000000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
     disarmAt(26100000);
-    EXPECT_TRUE(isMspArmedDelayActive(26200000));
+    vtxMspUpdateDisarmDelay(26200000);
+    EXPECT_TRUE(vtxMspIsDisarmDelayActive());
     armingFlags |= ARMED;
-    EXPECT_FALSE(isMspArmedDelayActive(26300000));
+    vtxMspUpdateDisarmDelay(26300000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
 }
 
 TEST_F(VtxMspUnitTest, ExpirySurvivesLongIdleAndTimerWrap)
@@ -143,31 +154,41 @@ TEST_F(VtxMspUnitTest, ExpirySurvivesLongIdleAndTimerWrap)
     vtxSettingsConfigMutable()->power = 3;
     vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
     disarmAt(900000);
-    prepareMspFrame(mspFrame, 10899999);
+    vtxMspUpdateDisarmDelay(10899999);
+    prepareMspFrame(mspFrame);
     EXPECT_EQ(3, mspFrame[3]);
-    prepareMspFrame(mspFrame, 10900000);
+    vtxMspUpdateDisarmDelay(10900000);
+    prepareMspFrame(mspFrame);
     EXPECT_EQ(1, mspFrame[3]);
-    EXPECT_FALSE(isMspArmedDelayActive(disarmTimeUs + (1u << 31)));
-    EXPECT_FALSE(isMspArmedDelayActive(disarmTimeUs + 1));
-    prepareMspFrame(mspFrame, disarmTimeUs + 2);
+    vtxMspUpdateDisarmDelay(disarmTimeUs + (1u << 31));
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
+    vtxMspUpdateDisarmDelay(disarmTimeUs + 1);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
+    vtxMspUpdateDisarmDelay(disarmTimeUs + 2);
+    prepareMspFrame(mspFrame);
     EXPECT_EQ(1, mspFrame[3]);
 
     disarmAt(TIMEUS_MAX - 4999999);
-    EXPECT_TRUE(isMspArmedDelayActive(4999999));
-    EXPECT_FALSE(isMspArmedDelayActive(5000000));
+    vtxMspUpdateDisarmDelay(4999999);
+    EXPECT_TRUE(vtxMspIsDisarmDelayActive());
+    vtxMspUpdateDisarmDelay(5000000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
     disarmAt(0);
-    EXPECT_TRUE(isMspArmedDelayActive(0));
+    vtxMspUpdateDisarmDelay(0);
+    EXPECT_TRUE(vtxMspIsDisarmDelayActive());
 }
 
 TEST_F(VtxMspUnitTest, OfflineTaskExpiresDelayWithoutStatusRequests)
 {
     vtxSettingsConfigMutable()->mspDisarmDelay = 1;
     disarmAt(3000000);
-    vtxCommonProcess(vtxCommonDevice(), 4000000);
+    vtxUpdate(4000000);
     // The next status request arrives one full timer cycle after disarm.
-    EXPECT_FALSE(isMspArmedDelayActive(3000000));
+    vtxMspUpdateDisarmDelay(3000000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
     disarmAt(3000000);
-    EXPECT_TRUE(isMspArmedDelayActive(3000000));
+    vtxMspUpdateDisarmDelay(3000000);
+    EXPECT_TRUE(vtxMspIsDisarmDelayActive());
 }
 
 TEST_F(VtxMspUnitTest, CliExpiresDelayWithoutSendingVtxCommands)
@@ -182,7 +203,8 @@ TEST_F(VtxMspUnitTest, CliExpiresDelayWithoutSendingVtxCommands)
     cliMode = false;
 
     // The first status request after CLI exit arrives one timer wrap later.
-    EXPECT_FALSE(isMspArmedDelayActive(2000000));
+    vtxMspUpdateDisarmDelay(2000000);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
 }
 
 TEST_F(VtxMspUnitTest, PowerIndexMatchesMspPowerDuringAndAfterDelay)
@@ -204,6 +226,7 @@ TEST_F(VtxMspUnitTest, PowerIndexMatchesMspPowerDuringAndAfterDelay)
     vtxUpdate(1000000);
     vtxUpdate(1200000);
     uint8_t power = 0;
+
     ASSERT_TRUE(vtxCommonGetPowerIndex(vtxCommonDevice(), &power));
     ASSERT_EQ(3, power);
     ASSERT_EQ(3, sentPower);
@@ -225,14 +248,17 @@ TEST_F(VtxMspUnitTest, PowerIndexMatchesMspPowerDuringAndAfterDelay)
 TEST_F(VtxMspUnitTest, MspDelayDoesNotDeferSmartAudioLowPower)
 {
     vtxVTable_t table = {};
-    table.getDeviceType = [](const vtxDevice_t *) { return VTXDEV_SMARTAUDIO; };
+    table.getDeviceType = [](const vtxDevice_t *) {
+        return VTXDEV_SMARTAUDIO;
+    };
     vtxDevice_t smartAudio = { &table };
     vtxDevice_t *msp = vtxCommonDevice();
+
     vtxCommonSetDevice(&smartAudio);
     vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
     vtxSettingsConfigMutable()->mspDisarmDelay = 10;
     disarmAt(1000000);
-    EXPECT_TRUE(vtxIsLowPowerDisarmed(1200000));
+    EXPECT_TRUE(vtxIsLowPowerDisarmed());
     vtxCommonSetDevice(msp);
 }
 
@@ -250,12 +276,12 @@ TEST_F(VtxMspUnitTest, ReadyTaskSendsLowPowerOnlyAtExpiry)
 
     // The last power update was more than half a timer cycle ago.
     disarmAt(2200000000u);
-    vtxCommonProcess(vtxCommonDevice(), disarmTimeUs + 999999);
+    vtxUpdate(disarmTimeUs + 999999);
     EXPECT_EQ(0, sentPower);
-    vtxCommonProcess(vtxCommonDevice(), disarmTimeUs + 1000000);
+    vtxUpdate(disarmTimeUs + 1000000);
     EXPECT_EQ(1, sentPower);
     sentPower = 0;
-    vtxCommonProcess(vtxCommonDevice(), disarmTimeUs + (1u << 31));
+    vtxUpdate(disarmTimeUs + (1u << 31));
     EXPECT_EQ(0, sentPower);
 }
 
@@ -264,31 +290,42 @@ TEST_F(VtxMspUnitTest, RespectsPowerModesAndFailsafe)
     disarmAt(2000000);
     vtxSettingsConfigMutable()->power = 3;
     vtxSettingsConfigMutable()->lowPowerDisarm = VTX_LOW_POWER_DISARM_ALWAYS;
-    EXPECT_FALSE(isMspArmedDelayActive(disarmTimeUs));
-    prepareMspFrame(mspFrame, disarmTimeUs);
+    EXPECT_FALSE(vtxMspIsDisarmDelayActive());
+    prepareMspFrame(mspFrame);
     EXPECT_EQ(1, mspFrame[3]);
     failsafe = true;
-    prepareMspFrame(mspFrame, disarmTimeUs);
+    prepareMspFrame(mspFrame);
     EXPECT_EQ(3, mspFrame[3]);
     failsafe = false;
     vtxSettingsConfigMutable()->mspDisarmDelay = 60;
     for (auto mode : {VTX_LOW_POWER_DISARM_OFF, VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM}) {
         vtxSettingsConfigMutable()->lowPowerDisarm = mode;
         disarmAt(disarmTimeUs + 61000000);
-        EXPECT_TRUE(isMspArmedDelayActive(disarmTimeUs + 59999999));
-        prepareMspFrame(mspFrame, disarmTimeUs + 60000000);
+        vtxMspUpdateDisarmDelay(disarmTimeUs + 59999999);
+        EXPECT_TRUE(vtxMspIsDisarmDelayActive());
+        vtxMspUpdateDisarmDelay(disarmTimeUs + 60000000);
+        prepareMspFrame(mspFrame);
         EXPECT_EQ(3, mspFrame[3]);
     }
 }
 
 TEST_F(VtxMspUnitTest, OnlyDirectVtxPortCanOverrideArm)
 {
-    EXPECT_TRUE(isVtxMspDescriptor(vtxDescriptor));
-    EXPECT_FALSE(isVtxMspDescriptor(1));
-    EXPECT_FALSE(isVtxMspDescriptor(telemetryDescriptor));
+    EXPECT_TRUE(vtxMspIsDirectPort(vtxDescriptor));
+    EXPECT_FALSE(vtxMspIsDirectPort(secondPortDescriptor));
+    EXPECT_FALSE(vtxMspIsDirectPort(telemetryDescriptor));
     sharedCrsf = true;
-    EXPECT_FALSE(isVtxMspDescriptor(telemetryDescriptor));
-    EXPECT_FALSE(isVtxMspDescriptor(-1));
+    EXPECT_FALSE(vtxMspIsDirectPort(telemetryDescriptor));
+    EXPECT_FALSE(vtxMspIsDirectPort(-1));
+}
+
+TEST_F(VtxMspUnitTest, DirectPortFollowsConfiguredVtxUart)
+{
+    vtxSettingsConfigMutable()->vtx_uart = SERIAL_PORT_UART2;
+    ASSERT_TRUE(vtxMspInit());
+
+    EXPECT_TRUE(vtxMspIsDirectPort(secondPortDescriptor));
+    EXPECT_FALSE(vtxMspIsDirectPort(vtxDescriptor));
 }
 
 TEST_F(VtxMspUnitTest, TestVtxMspPacket)
@@ -306,7 +343,7 @@ TEST_F(VtxMspUnitTest, TestVtxMspPacket)
 
     uint8_t expectedFrame[15] = {5, 1, 2, 1, 0, 168, 22, 0, 1, 180, 20, 1, 4, 5, 6};
 
-    prepareMspFrame(mspFrame, 0);
+    prepareMspFrame(mspFrame);
 
     for (int i = 0; i < 15; i++) {
         EXPECT_EQ(expectedFrame[i], mspFrame[i]);
@@ -354,19 +391,44 @@ extern "C" {
     void saveConfigAndNotify(void) {}
     void crsfRxSendTelemetryData(void) {}
     void crsfRxWriteTelemetryData(const void *, int) {}
-    timeUs_t getLastDisarmTimeUs(void) {return disarmTimeUs;}
-    bool failsafeIsActive(void) {return failsafe;}
-    bool isSerialPortShared(serialPortIdentifier_e, uint16_t, serialPortFunction_e) {return sharedCrsf;}
+
+    timeUs_t getLastDisarmTimeUs(void)
+    {
+        return disarmTimeUs;
+    }
+
+    bool failsafeIsActive(void)
+    {
+        return failsafe;
+    }
+
+    bool isSerialPortShared(serialPortIdentifier_e, uint16_t, serialPortFunction_e)
+    {
+        return sharedCrsf;
+    }
+
     bool isRangeActive(uint8_t , const channelRange_t *) {return true;}
+
     int mspSerialPush(serialPortIdentifier_e, uint8_t, uint8_t *data, int, mspDirection_e, mspVersion_e)
     {
         sentPower = data[3];
         return 0;
     }
+
     void tfp_sprintf(char *, char*, ...) {}
 
-    mspDescriptor_t getMspSerialPortDescriptor(serialPortIdentifier_e port) {return port == SERIAL_PORT_UART1 && !sharedCrsf ? vtxDescriptor : -1;}
-    mspDescriptor_t getMspTelemetryDescriptor(void) {return telemetryDescriptor;}
+    mspDescriptor_t getMspSerialPortDescriptor(serialPortIdentifier_e port)
+    {
+        if (port == SERIAL_PORT_UART2) {
+            return secondPortDescriptor;
+        }
+        return (port == SERIAL_PORT_UART1 && !sharedCrsf) ? vtxDescriptor : -1;
+    }
+
+    mspDescriptor_t getMspTelemetryDescriptor(void)
+    {
+        return telemetryDescriptor;
+    }
 
     void mspCmsUpdateStatusString(void) {}
 }

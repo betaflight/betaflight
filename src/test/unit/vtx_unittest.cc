@@ -58,7 +58,7 @@ extern "C" {
     #include "sensors/gyro.h"
     #include "telemetry/telemetry.h"
 
-    vtxSettingsConfig_t vtxGetSettings(timeUs_t currentTimeUs);
+    vtxSettingsConfig_t vtxGetSettings(void);
 
     PG_REGISTER(accelerometerConfig_t, accelerometerConfig, PG_ACCELEROMETER_CONFIG, 0);
     PG_REGISTER(blackboxConfig_t, blackboxConfig, PG_BLACKBOX_CONFIG, 0);
@@ -114,7 +114,7 @@ TEST(VtxTest, PitMode)
     vtxSettingsConfigMutable()->pitModeFreq = 5300;
 
     // expect
-    EXPECT_EQ(5800, vtxGetSettings(0).freq);
+    EXPECT_EQ(5800, vtxGetSettings().freq);
 
     // and
     // enable vtx pit mode
@@ -125,7 +125,7 @@ TEST(VtxTest, PitMode)
 
     // expect
     EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
-    EXPECT_EQ(5300, vtxGetSettings(0).freq);
+    EXPECT_EQ(5300, vtxGetSettings().freq);
 }
 
 // vtxUpdateActivatedChannel() only checks that a device is present; it never calls into the

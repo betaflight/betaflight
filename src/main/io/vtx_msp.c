@@ -30,10 +30,12 @@
 
 #if defined(USE_VTX_MSP) && defined(USE_VTX_CONTROL) && defined(USE_VTX_COMMON)
 
+#include "build/build_config.h"
 #include "build/debug.h"
 
 #include "cms/cms_menu_vtx_msp.h"
 #include "common/crc.h"
+#include "common/time.h"
 #include "config/feature.h"
 
 #include "drivers/vtx_common.h"
@@ -107,22 +109,29 @@ void vtxMspOnDisarm(void)
     disarmDelayPending = vtxSettingsConfig()->mspDisarmDelay > 0;
 }
 
-bool isMspArmedDelayActive(timeUs_t currentTimeUs)
+void vtxMspUpdateDisarmDelay(timeUs_t currentTimeUs)
 {
-    if (!disarmDelayPending || ARMING_FLAG(ARMED)) {
-        return false;
+    if (!disarmDelayPending) {
+        return;
     }
 
     // Only a new disarm can restart the delay after the counter wraps.
     const timeDelta_t elapsedUs = cmpTimeUs(currentTimeUs, getLastDisarmTimeUs());
+
     if (elapsedUs < 0 || elapsedUs >= vtxSettingsConfig()->mspDisarmDelay * 1000000) {
         disarmDelayPending = false;
     }
-    return disarmDelayPending;
 }
 
-bool isVtxMspDescriptor(mspDescriptor_t descriptor)
+bool vtxMspIsDisarmDelayActive(void)
 {
+    return disarmDelayPending && !ARMING_FLAG(ARMED);
+}
+
+bool vtxMspIsDirectPort(mspDescriptor_t descriptor)
+{
+    // mspSrcIsVtxPort() checks the DisplayPort UART, which can differ from vtx_uart.
+    // Use the UART that the MSP VTX driver selected.
     // The shared telemetry descriptor cannot distinguish a radio from a VTX.
     return descriptor >= 0 && mspVtxPortIdentifier != SERIAL_PORT_NONE
         && getMspSerialPortDescriptor(mspVtxPortIdentifier) == descriptor;
@@ -141,12 +150,12 @@ void setMspVtxDeviceStatusReady(const int descriptor)
     }
 }
 
-STATIC_UNIT_TESTED void prepareMspFrame(uint8_t *mspFrame, const timeUs_t currentTimeUs)
+STATIC_UNIT_TESTED void prepareMspFrame(uint8_t *mspFrame)
 {
     mspFrame[0] = VTXDEV_MSP;
     mspFrame[1] = vtxSettingsConfig()->band;
     mspFrame[2] = vtxSettingsConfig()->channel;
-    mspFrame[3] = vtxIsLowPowerDisarmed(currentTimeUs) ? VTX_TABLE_DEFAULT_POWER : vtxSettingsConfig()->power;
+    mspFrame[3] = (vtxIsLowPowerDisarmed()) ? VTX_TABLE_DEFAULT_POWER : vtxSettingsConfig()->power;
     mspFrame[4] = mspConfPitMode;
     mspFrame[5] = vtxSettingsConfig()->freq & 0xFF;
     mspFrame[6] = (vtxSettingsConfig()->freq >> 8) & 0xFF;
@@ -217,7 +226,8 @@ static void vtxMspProcess(vtxDevice_t *vtxDevice, timeUs_t currentTimeUs)
     const serialPortIdentifier_e port = mspVtxPort();
     uint8_t frame[15];
 
-    const bool currLowPowerDisarmed = vtxIsLowPowerDisarmed(currentTimeUs);
+    const bool currLowPowerDisarmed = vtxIsLowPowerDisarmed();
+
     switch (mspVtxStatus) {
     case MSP_VTX_STATUS_OFFLINE:
         // wait for MSP communication from the VTX
@@ -234,7 +244,7 @@ static void vtxMspProcess(vtxDevice_t *vtxDevice, timeUs_t currentTimeUs)
         // send an update if stuff has changed with 200ms period
         if (mspVtxConfigChanged && (uint32_t)cmpTimeUs(currentTimeUs, mspVtxLastTimeUs) >= MSP_VTX_REQUEST_PERIOD_US) {
 
-            prepareMspFrame(frame, currentTimeUs);
+            prepareMspFrame(frame);
 
             if (isCrsfPort(port)) {
                 mspCrsfPush(MSP_VTX_CONFIG, frame, sizeof(frame));

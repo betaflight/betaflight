@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "platform.h"
@@ -48,5 +49,5 @@ typedef struct vtxSettingsConfig_s {
 PG_DECLARE(vtxSettingsConfig_t, vtxSettingsConfig);
 
 void vtxInit(void);
-bool vtxIsLowPowerDisarmed(timeUs_t currentTimeUs);
+bool vtxIsLowPowerDisarmed(void);
 void vtxUpdate(timeUs_t currentTimeUs);

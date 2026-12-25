@@ -125,22 +125,21 @@ void vtxInit(void)
     }
 }
 
-bool vtxIsLowPowerDisarmed(timeUs_t currentTimeUs)
+bool vtxIsLowPowerDisarmed(void)
 {
 #ifdef USE_VTX_MSP
-    // Check expiry even when low power mode is off.
-    if (isMspArmedDelayActive(currentTimeUs) && vtxCommonGetDeviceType(vtxCommonDevice()) == VTXDEV_MSP) {
+    if (vtxMspIsDisarmDelayActive() && vtxCommonGetDeviceType(vtxCommonDevice()) == VTXDEV_MSP) {
         return false;
     }
-#else
-    UNUSED(currentTimeUs);
 #endif
+    const uint8_t mode = vtxSettingsConfig()->lowPowerDisarm;
+
     return !ARMING_FLAG(ARMED) && !failsafeIsActive() &&
-        (vtxSettingsConfig()->lowPowerDisarm == VTX_LOW_POWER_DISARM_ALWAYS ||
-        (vtxSettingsConfig()->lowPowerDisarm == VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM && !ARMING_FLAG(WAS_EVER_ARMED)));
+        (mode == VTX_LOW_POWER_DISARM_ALWAYS ||
+            (mode == VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM && !ARMING_FLAG(WAS_EVER_ARMED)));
 }
 
-STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(timeUs_t currentTimeUs)
+STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
 {
     vtxSettingsConfig_t settings = {
         .band = vtxSettingsConfig()->band,
@@ -159,21 +158,22 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(timeUs_t currentTimeUs)
     }
 #endif
 
-    if (vtxIsLowPowerDisarmed(currentTimeUs)) {
+    if (vtxIsLowPowerDisarmed()) {
         settings.power = VTX_TABLE_DEFAULT_POWER;
     }
 
     return settings;
 }
 
-static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice, const vtxSettingsConfig_t *settings)
+static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice)
 {
     if (!ARMING_FLAG(ARMED)) {
         uint8_t vtxBand;
         uint8_t vtxChan;
         if (vtxCommonGetBandAndChannel(vtxDevice, &vtxBand, &vtxChan)) {
-            if (vtxBand != settings->band || vtxChan != settings->channel) {
-                vtxCommonSetBandAndChannel(vtxDevice, settings->band, settings->channel);
+            const vtxSettingsConfig_t settings = vtxGetSettings();
+            if (vtxBand != settings.band || vtxChan != settings.channel) {
+                vtxCommonSetBandAndChannel(vtxDevice, settings.band, settings.channel);
                 return true;
             }
         }
@@ -182,13 +182,14 @@ static bool vtxProcessBandAndChannel(vtxDevice_t *vtxDevice, const vtxSettingsCo
 }
 
 #if defined(VTX_SETTINGS_FREQCMD)
-static bool vtxProcessFrequency(vtxDevice_t *vtxDevice, uint16_t freq)
+static bool vtxProcessFrequency(vtxDevice_t *vtxDevice)
 {
     if (!ARMING_FLAG(ARMED)) {
         uint16_t vtxFreq;
         if (vtxCommonGetFrequency(vtxDevice, &vtxFreq)) {
-            if (vtxFreq != freq) {
-                vtxCommonSetFrequency(vtxDevice, freq);
+            const vtxSettingsConfig_t settings = vtxGetSettings();
+            if (vtxFreq != settings.freq) {
+                vtxCommonSetFrequency(vtxDevice, settings.freq);
                 return true;
             }
         }
@@ -197,12 +198,13 @@ static bool vtxProcessFrequency(vtxDevice_t *vtxDevice, uint16_t freq)
 }
 #endif
 
-static bool vtxProcessPower(vtxDevice_t *vtxDevice, uint8_t power)
+static bool vtxProcessPower(vtxDevice_t *vtxDevice)
 {
     uint8_t vtxPower;
     if (vtxCommonGetPowerIndex(vtxDevice, &vtxPower)) {
-        if (vtxPower != power) {
-            vtxCommonSetPowerByIndex(vtxDevice, power);
+        const vtxSettingsConfig_t settings = vtxGetSettings();
+        if (vtxPower != settings.power) {
+            vtxCommonSetPowerByIndex(vtxDevice, settings.power);
             return true;
         }
     }
@@ -244,11 +246,12 @@ static bool vtxProcessPitMode(vtxDevice_t *vtxDevice)
     return false;
 }
 
-static bool vtxProcessStateUpdate(vtxDevice_t *vtxDevice, const vtxSettingsConfig_t *settings)
+static bool vtxProcessStateUpdate(vtxDevice_t *vtxDevice)
 {
-    vtxSettingsConfig_t vtxState = *settings;
+    const vtxSettingsConfig_t vtxSettingsState = vtxGetSettings();
+    vtxSettingsConfig_t vtxState = vtxSettingsState;
 
-    if (settings->band) {
+    if (vtxSettingsState.band) {
         vtxCommonGetBandAndChannel(vtxDevice, &vtxState.band, &vtxState.channel);
 #if defined(VTX_SETTINGS_FREQCMD)
     } else {
@@ -258,18 +261,19 @@ static bool vtxProcessStateUpdate(vtxDevice_t *vtxDevice, const vtxSettingsConfi
 
     vtxCommonGetPowerIndex(vtxDevice, &vtxState.power);
 
-    return (bool)memcmp(settings, &vtxState, sizeof(vtxSettingsConfig_t));
+    return (bool)memcmp(&vtxSettingsState, &vtxState, sizeof(vtxSettingsConfig_t));
 }
 
 void vtxUpdate(timeUs_t currentTimeUs)
 {
     static uint8_t currentSchedule = 0;
 
-    if (cliMode) {
 #ifdef USE_VTX_MSP
-        // Expire the delay even if the CLI stays open for a full timer wrap.
-        isMspArmedDelayActive(currentTimeUs);
+    // Expire the delay even if the CLI stays open for a full timer wrap.
+    vtxMspUpdateDisarmDelay(currentTimeUs);
 #endif
+
+    if (cliMode) {
         return;
     }
 
@@ -277,21 +281,20 @@ void vtxUpdate(timeUs_t currentTimeUs)
     if (vtxDevice) {
         // Check input sources for config updates
         vtxControlInputPoll();
-        const vtxSettingsConfig_t settings = vtxGetSettings(currentTimeUs);
 
         const uint8_t startingSchedule = currentSchedule;
         bool vtxUpdatePending = false;
         do {
             switch (currentSchedule) {
                 case VTX_PARAM_POWER:
-                    vtxUpdatePending = vtxProcessPower(vtxDevice, settings.power);
+                    vtxUpdatePending = vtxProcessPower(vtxDevice);
                     break;
                 case VTX_PARAM_BANDCHAN:
-                    if (settings.band) {
-                        vtxUpdatePending = vtxProcessBandAndChannel(vtxDevice, &settings);
+                    if (vtxGetSettings().band) {
+                        vtxUpdatePending = vtxProcessBandAndChannel(vtxDevice);
 #if defined(VTX_SETTINGS_FREQCMD)
                     } else {
-                        vtxUpdatePending = vtxProcessFrequency(vtxDevice, settings.freq);
+                        vtxUpdatePending = vtxProcessFrequency(vtxDevice);
 #endif
                     }
                     break;
@@ -299,7 +302,7 @@ void vtxUpdate(timeUs_t currentTimeUs)
                     vtxUpdatePending = vtxProcessPitMode(vtxDevice);
                     break;
                 case VTX_PARAM_CONFIRM:
-                    vtxUpdatePending = vtxProcessStateUpdate(vtxDevice, &settings);
+                    vtxUpdatePending = vtxProcessStateUpdate(vtxDevice);
                     break;
                 default:
                     break;

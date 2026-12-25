@@ -21,9 +21,7 @@
 #pragma once
 
 #include <stdbool.h>
-#include <stdint.h>
 
-#include "build/build_config.h"
 #include "common/time.h"
 #include "msp/msp.h"
 
@@ -34,11 +32,13 @@ typedef enum {
 } mspVtxStatus_e;
 
 bool vtxMspInit(void);
-void vtxMspOnDisarm(void);
 void setMspVtxDeviceStatusReady(const int descriptor);
 
-/** Returns true while the MSP disarm delay is active, keeping VTX armed status reported. */
-bool isMspArmedDelayActive(timeUs_t currentTimeUs);
+void vtxMspOnDisarm(void);
+void vtxMspUpdateDisarmDelay(timeUs_t currentTimeUs);
+
+/** Call vtxMspUpdateDisarmDelay() before checking the delay. */
+bool vtxMspIsDisarmDelayActive(void);
 
 /** Only the direct VTX serial port can receive delayed BOXARM status. */
-bool isVtxMspDescriptor(mspDescriptor_t descriptor);
+bool vtxMspIsDirectPort(mspDescriptor_t descriptor);
