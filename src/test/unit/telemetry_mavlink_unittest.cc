@@ -316,6 +316,7 @@ enum {
     MODE_GUIDED,
     MODE_TAKEOFF,
     MODE_LAND,
+    MODE_HOLD,
     MODE_COUNT,
 };
 
@@ -1336,6 +1337,8 @@ TEST_F(MavlinkTelemetryTest, SetModeRejectsFailsafeAndUnknownWithoutTouchingOver
     EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
     setMode(MODE_LAND);
     EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
+    setMode(MODE_HOLD);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
     EXPECT_EQ(overrideMask, before);
 #endif
 
@@ -1783,6 +1786,7 @@ TEST_F(MavlinkTelemetryTest, AvailableModesDescribeEveryMode)
         { "Guided", MAV_STANDARD_MODE_NON_STANDARD, GUIDED_MODE_PROPERTIES },
         { "Takeoff", MAV_STANDARD_MODE_TAKEOFF, MAV_MODE_PROPERTY_NOT_USER_SELECTABLE },
         { "Land", MAV_STANDARD_MODE_LAND, GUIDED_MODE_PROPERTIES },
+        { "Hold", MAV_STANDARD_MODE_NON_STANDARD, GUIDED_MODE_PROPERTIES },
     };
 
     for (uint8_t index = 1; index <= MODE_COUNT; index++) {

@@ -1,19 +1,37 @@
 name: Auto close bad PR
-env:
-  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+# Runs after the PR workflow, which every pull request to master or a
+# maintenance branch triggers. pull_request can't close a fork's pull request
+# (read-only token), and pull_request_target is blocked on public repositories
+# by default, so this uses workflow_run. It reads only the event payload and
+# never checks out pull request code.
 on:
-  pull_request_target:
+  workflow_run:
+    workflows: [PR]
+    types: [requested, completed]
 
 permissions:
   pull-requests: write
-  issues: write
 
 jobs:
   close-pr:
     runs-on: ubuntu-latest
+    # A pull request from a branch named master can only come from a fork.
+    # A deleted fork has no head repository, so there is no owner to look up.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository != null &&
+      github.event.workflow_run.head_repository.full_name != github.repository
     steps:
       - name: autoclose
         shell: bash
-        if: github.head_ref == 'master'
-        run: gh pr close ${{github.event.pull_request.number}} --comment "Auto-closing pull request because the source branch is named 'master'. Please create a feature branch instead. https://betaflight.com/docs/development#using-git-and-github"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+        run: |
+          # Assign first, so a failed lookup fails the step instead of closing nothing.
+          PRS=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$HEAD_OWNER:master" --jq '.[].number')
+          for PR in $PRS; do
+            gh pr close "$PR" --repo "$GITHUB_REPOSITORY" --comment "Auto-closing pull request because the source branch is named 'master'. Please create a feature branch instead. https://betaflight.com/docs/development#using-git-and-github"
+          done

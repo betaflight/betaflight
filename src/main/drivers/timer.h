@@ -180,6 +180,10 @@ const timerHardware_t *timerGetByTagAndIndex(ioTag_t ioTag, unsigned timerIndex)
 int8_t timerGetNumberByIndex(uint8_t index);
 int8_t timerGetIndexByNumber(uint8_t number);
 int8_t timerGetTIMNumber(const timerHardware_t *timHw);
+#ifdef USE_TIMER_NAMES
+// Timer name as the MCU manufacturer uses it, e.g. "ATIM2" on X32
+const char *timerGetNameByNumber(int8_t number);
+#endif
 
 void timerReset(const timerHardware_t *timHw);
 void timerSetPeriod(const timerHardware_t *timHw, uint32_t period);
