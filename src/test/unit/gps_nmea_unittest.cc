@@ -34,6 +34,7 @@ extern "C" {
     #include "io/dashboard.h"
     #include "io/gps.h"
     #include "io/serial.h"
+    #include "pg/gps.h"
     #include "scheduler/scheduler.h"
 
     bool gpsNewFrameNMEA(char c);
@@ -56,10 +57,14 @@ extern "C" {
     void rescheduleTask(taskId_e, timeDelta_t) {}
     void schedulerSetNextStateTime(timeDelta_t) {}
 
+    static serialPort_t fakeGpsPort;
+    static char transmitted[256];
+    static int transmittedLen;
+
     bool isSerialTransmitBufferEmpty(const serialPort_t *) { return true; }
     baudRate_e lookupBaudRateIndex(uint32_t) { return BAUD_AUTO; }
     serialPort_t *openSerialPort(serialPortIdentifier_e, serialPortFunction_e, serialReceiveCallbackPtr,
-        void *, uint32_t, portMode_e, portOptions_e) { return NULL; }
+        void *, uint32_t, portMode_e, portOptions_e) { return &fakeGpsPort; }
     uint32_t serialGetBaudRate(serialPort_t *) { return 0; }
     void serialPassthrough(serialPort_t *, serialPort_t *, serialConsumer *, serialConsumer *) {}
     void serialPrint(serialPort_t *, const char *) {}
@@ -69,7 +74,12 @@ extern "C" {
     void serialSetMode(serialPort_t *, portMode_e) {}
     serialType_e serialType(serialPortIdentifier_e) { return SERIALTYPE_INVALID; }
     void serialWrite(serialPort_t *, uint8_t) {}
-    void serialWriteBuf(serialPort_t *, const uint8_t *, int) {}
+    void serialWriteBuf(serialPort_t *, const uint8_t *data, int len)
+    {
+        memcpy(transmitted + transmittedLen, data, len);
+        transmittedLen += len;
+        transmitted[transmittedLen] = '\0';
+    }
     void waitForSerialPortToFinishTransmitting(serialPort_t *) {}
 }
 
@@ -82,6 +92,12 @@ protected:
     {
         stateFlags = 0;
         memset(&gpsSol, 0, sizeof(gpsSol));
+        memset(&gpsData, 0, sizeof(gpsData));
+        gpsConfigMutable()->provider = GPS_NMEA;
+        gpsConfigMutable()->gps_uart = SERIAL_PORT_NONE;
+        gpsConfigMutable()->nmeaCustomCommands[0] = '\0';
+        transmittedLen = 0;
+        transmitted[0] = '\0';
         nmeaFixMode = 0;
         fakeMillis += 10000;
     }
@@ -195,4 +211,59 @@ TEST_F(GpsNmeaTest, StaleGsaModeExpiresWhenGsaStops)
     fakeMillis += 1500;
     feed(GGA_FIX);
     EXPECT_TRUE(STATE(GPS_FIX));
+}
+
+TEST_F(GpsNmeaTest, AllCustomCommandsAreSentInOrderAndReplayedAfterReconnect)
+{
+    gpsConfigMutable()->gps_uart = SERIAL_PORT_USART1;
+    gpsConfigMutable()->gps_baud = BAUD_57600;
+    strcpy(gpsConfigMutable()->nmeaCustomCommands, "CMD1 CMD2 CMD3");
+
+    gpsInit();
+    gpsUpdate(0); // DETECT_BAUD to CHANGE_BAUD
+    EXPECT_EQ(gpsData.state, GPS_STATE_CHANGE_BAUD);
+
+    fakeMillis += 500;
+    gpsUpdate(0); // set the baud rate
+    EXPECT_STREQ(transmitted, "");
+
+    fakeMillis += 499;
+    gpsUpdate(0); // the 500 ms wait has not elapsed yet
+    EXPECT_STREQ(transmitted, "");
+
+    fakeMillis += 1;
+    gpsUpdate(0);
+    EXPECT_STREQ(transmitted, "CMD1\r\n");
+    EXPECT_EQ(gpsData.state, GPS_STATE_CHANGE_BAUD);
+
+    fakeMillis += 500;
+    gpsUpdate(0);
+    EXPECT_STREQ(transmitted, "CMD1\r\nCMD2\r\n");
+    EXPECT_EQ(gpsData.state, GPS_STATE_CHANGE_BAUD);
+
+    fakeMillis += 500;
+    gpsUpdate(0);
+    EXPECT_STREQ(transmitted, "CMD1\r\nCMD2\r\nCMD3\r\n");
+    EXPECT_EQ(gpsData.state, GPS_STATE_RECEIVING_DATA);
+
+    // Lose the link, then reconnect. The full list must be sent again.
+    fakeMillis += 2501;
+    gpsUpdate(0);
+    EXPECT_EQ(gpsData.state, GPS_STATE_LOST_COMMUNICATION);
+
+    gpsUpdate(0);
+    EXPECT_EQ(gpsData.state, GPS_STATE_DETECT_BAUD);
+
+    fakeMillis += 500;
+    gpsUpdate(0); // DETECT_BAUD to CHANGE_BAUD
+    fakeMillis += 500;
+    gpsUpdate(0); // set the baud rate
+
+    for (int i = 0; i < 3; i++) {
+        fakeMillis += 500;
+        gpsUpdate(0);
+    }
+    EXPECT_STREQ(transmitted,
+        "CMD1\r\nCMD2\r\nCMD3\r\nCMD1\r\nCMD2\r\nCMD3\r\n");
+    EXPECT_EQ(gpsData.state, GPS_STATE_RECEIVING_DATA);
 }
