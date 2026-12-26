@@ -341,8 +341,7 @@ void i2c_ev_handler(i2cDevice_e device)
         }
         else {                                                                // direction is Tx, or we havent sent the sub and rep start
             I2C_Send7bitAddress(I2Cx, state->addr, I2C_Direction_Transmitter);   // send the address and set hardware mode
-            if (state->writing || state->reg != 0xFF)                            // 0xFF as subaddress means no register in Rx mode only
-                ev_state->index = -1;                                                     // send a subaddress
+            ev_state->index = -1;                                                // send the register byte first
         }
     }
     else if (SReg_1 & I2C_SR1_ADDR) {                                         // we just sent the address - EV6 in ref manual
