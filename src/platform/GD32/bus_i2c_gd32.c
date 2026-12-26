@@ -356,7 +356,7 @@ void i2c_ev_handler(i2cDevice_e device)
             i2c_master_addressing(I2Cx, state->addr, I2C_RECEIVER);                             // send the address and set hardware mode
         } else {                                                                                // direction is TB, or we havent sent the sub and rep start
             i2c_master_addressing(I2Cx, state->addr, I2C_TRANSMITTER);                          // send the address and set hardware mode
-            if (state->reg != 0xFF)                                                             // 0xFF as subaddress means it will be ignored, in TB or RB mode
+            if (state->writing || state->reg != 0xFF)                                           // 0xFF as subaddress means no register in Rx mode only
                 ev_state->index = -1;                                                           // send a subaddress
          }
     } else if (SReg_1 & I2C_STAT0_ADDSEND) {                                                    // we just sent the address
