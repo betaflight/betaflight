@@ -227,7 +227,7 @@ TEST_F(OsdRadarTest, ClashingPeerMovesDown)
 TEST_F(OsdRadarTest, StackedPeersStayOutOfTheVerticalMargins)
 {
     // Four peers straight ahead at the same height all project to the same place. The second and
-    // third stack to rows 5 and 11. The fourth would stack to row 13, with its detail line on row 14,
+    // third stack to rows 5 and 10. The fourth would stack to row 12, with its detail line on row 13,
     // which is inside the 3 rows that radar_hud_margin_v keeps clear at the bottom, so it is not drawn.
     addPeer(1, 100, 0, 0);
     addPeer(2, 200, 0, 0);
@@ -241,6 +241,25 @@ TEST_F(OsdRadarTest, StackedPeersStayOutOfTheVerticalMargins)
         EXPECT_GE(text.row, 3) << "'" << text.text << "'";
         EXPECT_LT(text.row, SCREEN_ROWS - 3) << "'" << text.text << "'";
     }
+    expectNoOverlap(texts);
+}
+
+TEST_F(OsdRadarTest, ThreeStackedPeersFitOnAnNtscCanvas)
+{
+    // 13 rows with 3 row margins leave rows 3 to 9. The first two peers use rows 6 and 7, and
+    // rows 3 and 4. The third peer must use rows 8 and 9.
+    displayPort.rows = 13;
+    addPeer(1, 100, 0, 0);
+    addPeer(2, 200, 0, 0);
+    addPeer(3, 300, 0, 0);
+
+    const std::vector<HudText> texts = drawHud();
+
+    ASSERT_EQ(6u, texts.size());
+    EXPECT_EQ(6, texts[0].row);
+    EXPECT_EQ(3, texts[2].row);
+    EXPECT_EQ('C', texts[4].text[0]);
+    EXPECT_EQ(8, texts[4].row);
     expectNoOverlap(texts);
 }
 
@@ -337,11 +356,11 @@ TEST_F(OsdRadarTest, CanvasWithOneRowDrawsNothing)
     EXPECT_TRUE(drawHud().empty());
 }
 
-TEST_F(OsdRadarTest, PeerWithNoFreeRowIsNotDrawn)
+TEST_F(OsdRadarTest, ClashingPeerUsesAFreeRowBetweenMarkers)
 {
     // A tall canvas with peers in one column. Five peers 1000 m ahead at different heights occupy
-    // marker rows 13, 17, 21, 25 and 27. A sixth peer projected to row 13 finds no free row before the
-    // stacking loop ends, so it is not drawn, instead of over the fifth peer.
+    // marker rows 13, 17, 21, 25 and 27. A sixth peer projected to row 13 moves down to the free
+    // rows 15 and 16, between the first and the second peer.
     displayPort.cols = 50;
     displayPort.rows = 31;
     radarConfigMutable()->hudMarginV = 1;
@@ -355,12 +374,13 @@ TEST_F(OsdRadarTest, PeerWithNoFreeRowIsNotDrawn)
 
     const std::vector<HudText> texts = drawHud();
 
-    ASSERT_EQ(10u, texts.size());
+    ASSERT_EQ(12u, texts.size());
     EXPECT_EQ(13, texts[0].row);
     EXPECT_EQ(17, texts[2].row);
     EXPECT_EQ(21, texts[4].row);
     EXPECT_EQ(25, texts[6].row);
     EXPECT_EQ(27, texts[8].row);
+    EXPECT_EQ(15, texts[10].row);
     expectNoOverlap(texts);
 }
 
