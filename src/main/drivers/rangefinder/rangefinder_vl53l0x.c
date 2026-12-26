@@ -808,15 +808,13 @@ static void vl53l0xUpdate(rangefinderDev_t *rangefinder)
 
 static int32_t vl53l0xGetDistance(rangefinderDev_t *dev)
 {
-    UNUSED(dev);
-
     if (!isInitialized) {
         return RANGEFINDER_HARDWARE_FAILURE;
     }
 
     if (lastMeasurementIsNew) {
         lastMeasurementIsNew = false;
-        return (lastMeasurementCm <= VL53L0X_MAX_RANGE_CM) ? lastMeasurementCm : RANGEFINDER_OUT_OF_RANGE;
+        return (lastMeasurementCm <= dev->maxRangeCm) ? lastMeasurementCm : RANGEFINDER_OUT_OF_RANGE;
     }
 
     if (lastMeasurementCm == RANGEFINDER_HARDWARE_FAILURE) {
