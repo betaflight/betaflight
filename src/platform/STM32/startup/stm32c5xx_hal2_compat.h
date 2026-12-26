@@ -537,7 +537,11 @@ static inline void HAL_GPIO_Init_stub_(void *a __attribute__((unused)), void *b 
  * ADC calibration constants: map generic names to C5 LL_ADC_* addresses.
  * -------------------------------------------------------------------------- */
 #define VREFINT_CAL_ADDR            ((const uint16_t *)(0x08FFF810UL))
-#define VREFINT_CAL_VREF            (3300UL)
+// The datasheets and stm32c5xx_ll_adc.h say that VREFINT_CAL is acquired at 3.3 V,
+// but the value only fits 3.0 V: a C591 holds 1664, which is 1.219 V at 3.0 V
+// (VREFINT is 1.180 to 1.250 V, typ. 1.217 V) and 1.341 V at 3.3 V.
+// TS_CAL1 and TS_CAL2 do match 3.3 V.
+#define VREFINT_CAL_VREF            (3000UL)
 #define TEMPSENSOR_CAL1_ADDR        ((const uint16_t *)(0x08FFF814UL))
 #define TEMPSENSOR_CAL2_ADDR        ((const uint16_t *)(0x08FFF818UL))
 #define TEMPSENSOR_CAL1_TEMP        ((int32_t) 30)
