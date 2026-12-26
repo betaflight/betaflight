@@ -99,24 +99,25 @@
 #include "drivers/rangefinder/rangefinder.h"
 #include "drivers/rangefinder/rangefinder_vl53l0x.h"
 
-#define VL53L0X_I2C_ADDR                                0x29
-#define VL53L0X_MODEL_ID                                0xEE
+// Device identity and limits (VL53L0X datasheet DS11555)
+#define VL53L0X_I2C_ADDR                                0x29 // Default 7-bit I2C address (8-bit 0x52/0x53)
+#define VL53L0X_MODEL_ID                                0xEE // Reference register 0xC0 value (DS11555 Table 10)
+#define VL53L0X_MAX_RANGE_CM                            200  // Maximum range in long-range mode (DS11555: 2 m)
+#define VL53L0X_DETECTION_CONE_DECIDEGREES              900  // 45 deg max tilt, matching other Betaflight laser rangefinders
 
-#define VL53L0X_MAX_RANGE_CM                            200
-#define VL53L0X_DETECTION_CONE_DECIDEGREES              900
-
+// Boot and calibration timeouts (DS11555 max t_boot is 1.2 ms; retries tolerate slow power rails)
 #define VL53L0X_DETECT_RETRIES                          5
 #define VL53L0X_DETECT_RETRY_DELAY_MS                   10
 #define VL53L0X_INIT_TIMEOUT_MS                         500
 
-// Long-range profile parameters (ST UM2039 / DS11555)
-#define VL53L0X_TIMING_BUDGET_US                        33000
-#define VL53L0X_MIN_TIMING_BUDGET_US                    20000
-#define VL53L0X_SIGNAL_RATE_LIMIT_Q9_7                  32   // 0.25 MCPS in Q9.7 fixed point
-#define VL53L0X_VCSEL_PRE_RANGE_PCLKS                   18
-#define VL53L0X_VCSEL_FINAL_RANGE_PCLKS                 14
+// Long-range profile parameters (STSW-IMG005 vl53l0x_SingleRanging_Long_Range_Example.c and Pololu/INAV)
+#define VL53L0X_TIMING_BUDGET_US                        33000 // 33 ms timing budget (~30 Hz)
+#define VL53L0X_MIN_TIMING_BUDGET_US                    20000 // Minimum supported timing budget (STSW-IMG005)
+#define VL53L0X_SIGNAL_RATE_LIMIT_Q9_7                  32    // 0.25 MCPS default limit in Q9.7 fixed point (0.25 * 128)
+#define VL53L0X_VCSEL_PRE_RANGE_PCLKS                   18    // Long-range pre-range VCSEL pulse period
+#define VL53L0X_VCSEL_FINAL_RANGE_PCLKS                 14    // Long-range final-range VCSEL pulse period
 
-// Registers (ST VL53L0X API vl53l0x_device.h)
+// Registers (STSW-IMG005 vl53l0x_device.h, unless noted otherwise)
 #define VL53L0X_REG_SYSRANGE_START                      0x00
 #define VL53L0X_REG_SYSTEM_SEQUENCE_CONFIG              0x01
 #define VL53L0X_REG_SYSTEM_INTERRUPT_CONFIG_GPIO        0x0A
@@ -142,40 +143,41 @@
 #define VL53L0X_REG_FINAL_RANGE_CONFIG_TIMEOUT_MACROP_HI 0x71
 #define VL53L0X_REG_POWER_MANAGEMENT_GO1_POWER_FORCE    0x80
 #define VL53L0X_REG_GPIO_HV_MUX_ACTIVE_HIGH             0x84
-#define VL53L0X_REG_I2C_STANDARD_MODE                   0x88
+#define VL53L0X_REG_I2C_STANDARD_MODE                   0x88 // STSW-IMG005 VL53L0X_DataInit()
 #define VL53L0X_REG_VHV_CONFIG_PAD_SCL_SDA_EXTSUP_HV    0x89
 #define VL53L0X_REG_GLOBAL_CONFIG_SPAD_ENABLES_REF_0    0xB0
 #define VL53L0X_REG_GLOBAL_CONFIG_REF_EN_START_SELECT   0xB6
 #define VL53L0X_REG_IDENTIFICATION_MODEL_ID             0xC0
-#define VL53L0X_REG_PAGE_SELECT                         0xFF
+#define VL53L0X_REG_PAGE_SELECT                         0xFF // Internal register bank select (STSW-IMG005 vl53l0x_tuning.h)
 
-// Ranging modes (SYSRANGE_START)
-#define VL53L0X_SYSRANGE_MODE_START_STOP                0x01
-#define VL53L0X_SYSRANGE_MODE_BACKTOBACK                0x02
+// Ranging modes written to SYSRANGE_START (STSW-IMG005 vl53l0x_device.h)
+#define VL53L0X_SYSRANGE_MODE_START_STOP                0x01 // VL53L0X_REG_SYSRANGE_MODE_START_STOP
+#define VL53L0X_SYSRANGE_MODE_BACKTOBACK                0x02 // VL53L0X_REG_SYSRANGE_MODE_BACKTOBACK
 
-// Sequence step configurations (SYSTEM_SEQUENCE_CONFIG)
-#define VL53L0X_SEQUENCE_VHV_CALIBRATION                0x01
-#define VL53L0X_SEQUENCE_PHASE_CALIBRATION              0x02
-#define VL53L0X_SEQUENCE_DEFAULT_ENABLED                0xE8 // DSS + Pre-range + Final-range
-#define VL53L0X_SEQUENCE_ALL_ENABLED                    0xFF
+// Sequence step bitmasks written to SYSTEM_SEQUENCE_CONFIG (STSW-IMG005 / Pololu)
+#define VL53L0X_SEQUENCE_VHV_CALIBRATION                0x01 // VHV calibration step only
+#define VL53L0X_SEQUENCE_PHASE_CALIBRATION              0x02 // Phase calibration step only
+#define VL53L0X_SEQUENCE_DEFAULT_ENABLED                0xE8 // DSS (bit 3) + Pre-range (bit 6) + Final-range (bit 7)
+#define VL53L0X_SEQUENCE_ALL_ENABLED                    0xFF // Enable all steps before SPAD/tuning init
 
-// Interrupt and result status bitfields (ST vl53l0x_api_core.c)
-#define VL53L0X_INTERRUPT_GPIO_NEW_SAMPLE_READY         0x04
-#define VL53L0X_INTERRUPT_CLEAR                         0x01
-#define VL53L0X_INTERRUPT_STATUS_MASK                   0x07
-#define VL53L0X_INTERRUPT_RANGE_ERROR_MASK              0x18
+// Interrupt and result status bitfields (STSW-IMG005 vl53l0x_device.h, vl53l0x_api.c, vl53l0x_api_core.c)
+#define VL53L0X_INTERRUPT_GPIO_NEW_SAMPLE_READY         0x04 // VL53L0X_REG_SYSTEM_INTERRUPT_GPIO_NEW_SAMPLE_READY
+#define VL53L0X_INTERRUPT_CLEAR                         0x01 // Clear pending interrupt in SYSTEM_INTERRUPT_CLEAR
+#define VL53L0X_INTERRUPT_STATUS_MASK                   0x07 // Interrupt status bits in RESULT_INTERRUPT_STATUS (VL53L0X_GetInterruptMaskStatus)
+#define VL53L0X_INTERRUPT_RANGE_ERROR_MASK              0x18 // Range error bits in RESULT_INTERRUPT_STATUS (VL53L0X_GetInterruptMaskStatus)
 
-#define VL53L0X_RESULT_BUFFER_SIZE                      12
-#define VL53L0X_RESULT_DISTANCE_OFFSET                  10
-#define VL53L0X_RANGE_STATUS_MASK                       0x78
+#define VL53L0X_RESULT_BUFFER_SIZE                      12   // 12-byte burst from 0x14 (VL53L0X_GetRangingMeasurementData)
+#define VL53L0X_RESULT_DISTANCE_OFFSET                  10   // Range in mm is at bytes [10..11] of the 0x14 burst (0x1E..0x1F)
+#define VL53L0X_RANGE_STATUS_MASK                       0x78 // DeviceRangeStatusInternal bits [6:3] (VL53L0X_get_pal_range_status)
 #define VL53L0X_RANGE_STATUS_SHIFT                      3
-#define VL53L0X_RANGE_STATUS_VALID                      11   // VL53L0X_DEVICEERROR_RANGECOMPLETE
+#define VL53L0X_RANGE_STATUS_VALID                      11   // VL53L0X_DEVICEERROR_RANGECOMPLETE (vl53l0x_device.h)
 
-#define VL53L0X_SPAD_MAP_SIZE                           6
+// Reference SPAD array geometry (STSW-IMG005 / Pololu VL53L0X_set_reference_spads)
+#define VL53L0X_SPAD_MAP_SIZE                           6    // SPAD_ENABLES_REF_0..5 (6 bytes = 48 bits)
 #define VL53L0X_SPAD_COUNT_TOTAL                        48
-#define VL53L0X_SPAD_FIRST_APERTURE                     12
+#define VL53L0X_SPAD_FIRST_APERTURE                     12   // Aperture SPADs start at index 12
 
-// Timing budget overheads in microseconds (ST vl53l0x_api_core.c)
+// Timing budget step overheads in microseconds (STSW-IMG005 vl53l0x_api_core.c / Pololu)
 #define VL53L0X_START_OVERHEAD_SET_US                   1320
 #define VL53L0X_END_OVERHEAD_US                         960
 #define VL53L0X_MSRC_OVERHEAD_US                        660
@@ -184,6 +186,7 @@
 #define VL53L0X_PRE_RANGE_OVERHEAD_US                   660
 #define VL53L0X_FINAL_RANGE_OVERHEAD_US                 550
 
+// VCSEL period encoding and macro period conversion (STSW-IMG005 vl53l0x_api_core.c / Pololu)
 #define VL53L0X_DECODE_VCSEL_PERIOD(regVal)             (((regVal) + 1) << 1)
 #define VL53L0X_ENCODE_VCSEL_PERIOD(periodPclks)        (((periodPclks) >> 1) - 1)
 #define VL53L0X_CALC_MACRO_PERIOD_NS(vcselPclks)        ((((uint32_t)2304 * (vcselPclks) * 1655) + 500) / 1000)
@@ -301,12 +304,26 @@ static uint32_t timeoutMicrosecondsToMclks(uint32_t timeoutPeriodUs, uint8_t vcs
     return ((timeoutPeriodUs * 1000) + (macroPeriodNs / 2)) / macroPeriodNs;
 }
 
+// Decode a 16-bit timeout register (PRE_RANGE/FINAL_RANGE_CONFIG_TIMEOUT_MACROP)
+// into macro periods (MCLKs). Based on VL53L0X_decode_timeout() in STSW-IMG005
+// vl53l0x_api_core.c (adapted via Pololu).
+//
+// The sensor stores timeouts in a compact mantissa/exponent format so 16 bits
+// cover a wide range of MCLK counts:
+//   high byte (MSByte) = binary exponent (left-shift count)
+//   low byte  (LSByte) = 8-bit mantissa
+//   timeout_mclks      = (LSByte * 2^MSByte) + 1
 static uint16_t decodeTimeout(uint16_t regVal)
 {
-    // Format: (LSByte * 2^MSByte) + 1
     return (uint16_t)((regVal & 0x00FF) << ((regVal & 0xFF00) >> 8)) + 1;
 }
 
+// Encode a timeout in macro periods (MCLKs) into the 16-bit mantissa/exponent
+// register format above. Based on VL53L0X_encode_timeout() in STSW-IMG005
+// vl53l0x_api_core.c (adapted via Pololu).
+//
+// Subtracts 1 to reverse the "+ 1" bias, then shifts right until the mantissa
+// fits in 8 bits (lsByte <= 0xFF), recording the shift count in msByte.
 static uint16_t encodeTimeout(uint16_t timeoutMclks)
 {
     if (timeoutMclks == 0) {
