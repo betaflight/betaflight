@@ -165,6 +165,8 @@ static void adcInitInternalInjected(adcDevice_t *adcdev, const adcConfig_t *conf
 
     adcVREFINTCAL = config->vrefIntCalibration ? config->vrefIntCalibration : *(uint16_t *)VREFINT_CAL_ADDR;
     adcTSCAL1 = config->tempSensorCalibration1 ? config->tempSensorCalibration1 : *(uint16_t *)TEMPSENSOR_CAL1_ADDR;
+    // The factory value at TEMPSENSOR_CAL2_ADDR is not calibrated, so do not read it.
+    // Use the typical slope from the datasheet unless the user sets a 110C calibration value.
     const int32_t cal2 = config->tempSensorCalibration2;
     if (cal2 > adcTSCAL1) {
         adcTSSlopeK = (TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP) * 1000 / (cal2 - adcTSCAL1);
