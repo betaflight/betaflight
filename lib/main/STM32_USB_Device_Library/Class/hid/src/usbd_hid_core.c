@@ -53,6 +53,14 @@
 
 #include "common/utils.h"
 
+#include <string.h>
+
+/* The core sends the report from the TX FIFO empty interrupt, after
+   USBD_HID_SendReport() has returned. Keep a copy, and do not start a new
+   transfer while one is pending. */
+static uint8_t hidReportBuf[HID_IN_PACKET];
+static volatile uint8_t hidTxBusy;
+
 
 /** @addtogroup STM32_USB_OTG_DEVICE_LIBRARY
   * @{
@@ -251,9 +259,9 @@ __ALIGN_BEGIN static uint8_t HID_MOUSE_ReportDesc[HID_MOUSE_REPORT_DESC_SIZE] __
 0x09, 0x34,                    //     USAGE (Ry)
 0x09, 0x36,                    //     USAGE (Slider)
 0x09, 0x37,                    //     USAGE (Dial)
-0x15, 0x81,                    //     LOGICAL_MINIMUM (-127)
-0x25, 0x7f,                    //     LOGICAL_MAXIMUM (127)
-0x75, 0x08,                    //     REPORT_SIZE (8)
+0x16, 0xe8, 0x03,                    //     LOGICAL_MINIMUM (1000)
+0x26, 0xd0, 0x07,                    //     LOGICAL_MAXIMUM (2000)
+0x75, 0x10,                    //     REPORT_SIZE (16)
 0x95, 0x08,                    //     REPORT_COUNT (8)
 0x81, 0x02,                    //     INPUT (Data,Var,Abs)
 0x05, 0x09,                    //     USAGE_PAGE (Button)
@@ -288,6 +296,7 @@ uint8_t  USBD_HID_Init (void  *pdev,
 {
 
   UNUSED(cfgidx);
+  hidTxBusy = 0;
   /* Open EP IN */
   DCD_EP_Open(pdev,
               HID_IN_EP,
@@ -425,7 +434,17 @@ uint8_t USBD_HID_SendReport     (USB_OTG_CORE_HANDLE  *pdev,
 {
   if (pdev->dev.device_status == USB_OTG_CONFIGURED )
   {
-    DCD_EP_Tx (pdev, HID_IN_EP, report, len);
+    if (hidTxBusy)
+    {
+      return USBD_BUSY;
+    }
+    if (len > sizeof(hidReportBuf))
+    {
+      len = sizeof(hidReportBuf);
+    }
+    memcpy(hidReportBuf, report, len);
+    hidTxBusy = 1;
+    DCD_EP_Tx (pdev, HID_IN_EP, hidReportBuf, len);
   }
   return USBD_OK;
 }
@@ -459,6 +478,7 @@ uint8_t  USBD_HID_DataIn (void  *pdev,
   be caused by  a new transfer before the end of the previous transfer */
   UNUSED(epnum);
   DCD_EP_Flush(pdev, HID_IN_EP);
+  hidTxBusy = 0;
   return USBD_OK;
 }
 

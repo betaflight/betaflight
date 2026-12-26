@@ -92,6 +92,10 @@
 #define MSC_MEDIA_PACKET                      512U
 #define USE_USB_FS
 
+// Poll the HID joystick endpoint every 1 ms (full-speed minimum) instead of the
+// ST library default of 10 ms, so RC data reaches the host with minimal latency.
+#define HID_FS_BINTERVAL                      0x01U
+
 /* Exported macro ------------------------------------------------------------*/
 /* Memory management macros */
 // USB class handles use fixed static slots instead of the heap (usbd_static_alloc.c)

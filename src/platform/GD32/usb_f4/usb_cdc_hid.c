@@ -38,6 +38,12 @@ OF SUCH DAMAGE.
 #include "standard_hid_core.h"
 #include <string.h>
 #include "usbd_cdc_vcp.h"
+
+#include "common/utils.h"
+#include "io/usb_cdc_hid.h"
+
+// A report larger than the endpoint would be truncated by sendReport()
+STATIC_ASSERT(HID_IN_PACKET >= USB_CDC_HID_REPORT_SIZE, hid_report_fits_endpoint);
 #define USBD_VID                          0x28E9U
 #define USBD_PID                          0x028BU
 
@@ -141,7 +147,7 @@ const usb_cdc_hid_desc_config_set cdc_hid_config_desc =
         .bEndpointAddress     = HID_IN_EP,
         .bmAttributes         = 0x03U,
         .wMaxPacketSize       = HID_IN_PACKET,
-        .bInterval            = 0x0AU
+        .bInterval            = 0x01U
     },
 
     .iad =
@@ -300,9 +306,9 @@ __ALIGN_BEGIN static uint8_t HID_MOUSE_ReportDesc[HID_MOUSE_REPORT_DESC_SIZE] __
     0x09, 0x34,        //     USAGE (Ry)
     0x09, 0x36,        //     USAGE (Slider)
     0x09, 0x37,        //     USAGE (Dial)
-    0x15, 0x81,        //     LOGICAL_MINIMUM (-127)
-    0x25, 0x7f,        //     LOGICAL_MAXIMUM (127)
-    0x75, 0x08,        //     REPORT_SIZE (8)
+    0x16, 0xe8, 0x03,        //     LOGICAL_MINIMUM (1000)
+    0x26, 0xd0, 0x07,        //     LOGICAL_MAXIMUM (2000)
+    0x75, 0x10,        //     REPORT_SIZE (16)
     0x95, 0x08,        //     REPORT_COUNT (8)
     0x81, 0x02,        //     INPUT (Data,Var,Abs)
     0x05, 0x09,        //     USAGE_PAGE (Button)

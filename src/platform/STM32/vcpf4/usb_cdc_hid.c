@@ -27,7 +27,12 @@
 #include "vcpf4/usbd_cdc_vcp.h"
 #include "io/usb_cdc_hid.h"
 
+#include "common/utils.h"
+
 #include "usbd_hid_core.h"
+
+// A report larger than the endpoint would be split across polls, adding latency
+STATIC_ASSERT(HID_IN_PACKET >= USB_CDC_HID_REPORT_SIZE, hid_report_fits_endpoint);
 
 void sendReport(uint8_t *report, uint8_t len)
 {
