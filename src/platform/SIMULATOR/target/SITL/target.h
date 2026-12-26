@@ -188,7 +188,10 @@
 #define USE_OSD_PROFILES
 #define USE_OSD_STICK_OVERLAY
 #define USE_OSD_CUSTOM_TEXT
-#if defined(USE_GPS)
+#if defined(USE_GPS) && defined(USE_ACC)
+#ifndef USE_GPS_RESCUE
+#define USE_GPS_RESCUE
+#endif
 #define USE_CMS_GPS_RESCUE_MENU
 #endif
 #else
