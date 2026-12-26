@@ -562,6 +562,14 @@ pg_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/pg/pg.c
 
+rangefinder_vl53l0x_unittest_SRC := \
+		$(USER_DIR)/drivers/rangefinder/rangefinder_vl53l0x.c
+
+rangefinder_vl53l0x_unittest_DEFINES := \
+		USE_RANGEFINDER= \
+		USE_RANGEFINDER_VL53L0X= \
+		USE_I2C=
+
 
 rc_unittest_SRC := \
 		$(USER_DIR)/fc/rc.c \
