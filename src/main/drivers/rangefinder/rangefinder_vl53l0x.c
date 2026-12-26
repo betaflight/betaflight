@@ -816,9 +816,6 @@ static int32_t vl53l0xGetDistance(rangefinderDev_t *dev)
 
     if (lastMeasurementIsNew) {
         lastMeasurementIsNew = false;
-        if (lastMeasurementCm < 0) {
-            return lastMeasurementCm;
-        }
         return (lastMeasurementCm <= VL53L0X_MAX_RANGE_CM) ? lastMeasurementCm : RANGEFINDER_OUT_OF_RANGE;
     }
 
