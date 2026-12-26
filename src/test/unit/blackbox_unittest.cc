@@ -53,6 +53,7 @@ extern "C" {
     #include "config/feature.h"
     #include "fc/controlrate_profile.h"
     #include "fc/core.h"
+    #include "fc/runtime_config.h"
     #include "flight/imu.h"
     #include "flight/position.h"
     #include "flight/servos.h"
@@ -84,6 +85,9 @@ extern "C" {
 
 gyroDev_t gyroDev;
 static bool servosPresent = false; // returned by the hasServos() stub
+static batteryState_e batteryState = BATTERY_INIT;
+static bool usbActive = false;
+static serialPort_t blackboxSerialPort;
 
 TEST(BlackboxTest, TestInitIntervals)
 {
@@ -420,6 +424,49 @@ TEST(BlackboxTest, Test_servo_field_disable)
     EXPECT_FALSE(testBlackboxConditionUncached(FLIGHT_LOG_FIELD_CONDITION_SERVOS));
 }
 
+TEST(BlackboxTest, Test_on_battery_mode)
+{
+    targetPidLooptime = 125;
+    blackboxConfigMutable()->device = BLACKBOX_DEVICE_SERIAL;
+    blackboxConfigMutable()->blackbox_uart = SERIAL_PORT_USART1;
+    blackboxConfigMutable()->mode = BLACKBOX_MODE_ON_BATTERY;
+    blackboxInit();
+
+    const auto logIsOpen = [] {
+        blackboxUpdate(0); // starts or stops the log
+        blackboxUpdate(0); // completes a shutdown
+        return !blackboxMayEditConfig();
+    };
+
+    // no log before the battery is detected, or while USB is connected
+    EXPECT_FALSE(logIsOpen());
+    batteryState = BATTERY_NOT_PRESENT;
+    EXPECT_FALSE(logIsOpen());
+    batteryState = BATTERY_OK;
+    usbActive = true;
+    EXPECT_FALSE(logIsOpen());
+
+    // the log starts on battery power and stays open across disarm
+    usbActive = false;
+    EXPECT_TRUE(logIsOpen());
+    EXPECT_TRUE(blackboxKeepsLogOnDisarm());
+
+    // USB does not stop the log until the craft is disarmed
+    ENABLE_ARMING_FLAG(ARMED);
+    usbActive = true;
+    EXPECT_TRUE(logIsOpen());
+    DISABLE_ARMING_FLAG(ARMED);
+    EXPECT_FALSE(logIsOpen());
+
+    // without a detected battery, logging follows arming as in NORMAL mode
+    usbActive = false;
+    batteryState = BATTERY_NOT_PRESENT;
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_TRUE(logIsOpen());
+    EXPECT_FALSE(blackboxKeepsLogOnDisarm());
+    DISABLE_ARMING_FLAG(ARMED);
+}
+
 
 // STUBS
 extern "C" {
@@ -502,11 +549,13 @@ uint32_t millis(void) {return 0;}
 bool sensors(uint32_t) {return false;}
 void serialWrite(serialPort_t *, uint8_t) {}
 uint32_t serialTxBytesFree(const serialPort_t *) {return 0;}
-bool isSerialTransmitBufferEmpty(const serialPort_t *) {return false;}
+batteryState_e getBatteryState(void) {return batteryState;}
+bool usbCableIsActive(void) {return usbActive;}
+bool isSerialTransmitBufferEmpty(const serialPort_t *) {return true;}
 bool featureIsEnabled(uint32_t) {return false;}
 void mspSerialReleasePortIfAllocated(serialPort_t *) {}
 serialPort_t *findSharedSerialPort(uint16_t , serialPortFunction_e ) {return NULL;}
-serialPort_t *openSerialPort(serialPortIdentifier_e, serialPortFunction_e, serialReceiveCallbackPtr, void *, uint32_t, portMode_e, portOptions_e) {return NULL;}
+serialPort_t *openSerialPort(serialPortIdentifier_e, serialPortFunction_e, serialReceiveCallbackPtr, void *, uint32_t, portMode_e, portOptions_e) {return &blackboxSerialPort;}
 void closeSerialPort(serialPort_t *) {}
 portSharing_e determinePortSharing(serialPortIdentifier_e, serialPortFunction_e ) {return PORTSHARING_UNUSED;}
 failsafePhase_e failsafePhase(void) {return FAILSAFE_IDLE;}

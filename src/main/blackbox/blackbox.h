@@ -36,7 +36,8 @@ typedef enum BlackboxDevice {
 typedef enum BlackboxMode {
     BLACKBOX_MODE_NORMAL = 0,
     BLACKBOX_MODE_MOTOR_TEST,
-    BLACKBOX_MODE_ALWAYS_ON
+    BLACKBOX_MODE_ALWAYS_ON,
+    BLACKBOX_MODE_ON_BATTERY
 } BlackboxMode;
 
 typedef enum BlackboxSampleRate { // Sample rate is 1/(2^BlackboxSampleRate)
@@ -87,4 +88,5 @@ uint16_t blackboxGetPRatio(void);
 uint8_t blackboxCalculateSampleRate(uint16_t pRatio);
 void blackboxValidateConfig(void);
 void blackboxFinish(void);
+bool blackboxKeepsLogOnDisarm(void);
 bool blackboxMayEditConfig(void);

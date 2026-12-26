@@ -323,6 +323,7 @@ extern "C" {
     void systemBeep(bool) {}
     void saveConfigAndNotify(void) {}
     void blackboxFinish(void) {}
+    bool blackboxKeepsLogOnDisarm(void) { return false; }
     bool accIsCalibrationComplete(void) { return true; }
     bool accHasBeenCalibrated(void) { return true; }
     bool baroIsCalibrated(void) { return true; }

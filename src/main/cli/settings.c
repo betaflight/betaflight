@@ -245,7 +245,7 @@ static const char * const lookupTableBlackboxDevice[] = {
 };
 
 static const char * const lookupTableBlackboxMode[] = {
-    "NORMAL", "MOTOR_TEST", "ALWAYS"
+    "NORMAL", "MOTOR_TEST", "ALWAYS", "ON_BATTERY"
 };
 
 static const char * const lookupTableBlackboxSampleRate[] = {
