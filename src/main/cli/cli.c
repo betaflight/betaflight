@@ -2663,7 +2663,7 @@ RAM_CODE static void cliServoMix(const char *cmdName, char *cmdline)
 
 static const char * const waypointTypeNames[] = {
     "FLYOVER", "FLYBY", "HOLD", "LAND", "TAKEOFF",
-    "ALT_CHANGE", "DELAY", "YAW_RATE"
+    "ALT_CHANGE", "DELAY", "YAW_RATE", "RTL"
 };
 STATIC_ASSERT(WAYPOINT_TYPE_COUNT == ARRAYLEN(waypointTypeNames), waypointTypeNames_array_length_mismatch);
 
@@ -3129,7 +3129,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
         }
     }
     if (!typeFound) {
-        cliPrintErrorLinef(cmdName, "INVALID TYPE. USE: FLYOVER, FLYBY, HOLD, LAND, TAKEOFF, ALT_CHANGE, DELAY, YAW_RATE");
+        cliPrintErrorLinef(cmdName, "INVALID TYPE. USE: FLYOVER, FLYBY, HOLD, LAND, TAKEOFF, ALT_CHANGE, DELAY, YAW_RATE, RTL");
         return;
     }
 
@@ -5669,7 +5669,7 @@ RAM_CODE static void cliSensorHardware(const char *cmdName, char *cmdline)
                 bool first = true;
                 for (int j = 0; j < count; j++) {
                     // Name tables can have NULL holes for hardware enum values not
-                    // compiled into this build (e.g. MAG_DRONECAN without ENABLE_DRONECAN).
+                    // compiled into this build (e.g. PITOT_VIRTUAL without ENABLE_VIRTUAL_PITOT).
                     if (!names[j]) {
                         continue;
                     }
