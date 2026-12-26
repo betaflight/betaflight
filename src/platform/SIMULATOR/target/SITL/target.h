@@ -45,6 +45,10 @@
 #define AP_HOVER_THROTTLE_DEFAULT 1530U
 #endif
 
+#ifndef ENABLE_SITL_OSD
+#define ENABLE_SITL_OSD       0
+#endif
+
 #define ENABLE_SIMULATOR_MULTITHREAD 1
 
 #define SYSTEM_HSE_MHZ 0
@@ -157,6 +161,9 @@
 #define USE_PWM_OUTPUT
 #endif
 
+#define USE_DSHOT
+#define DEFAULT_MOTOR_PROTOCOL MOTOR_PROTOCOL_PWM
+
 #define USE_BLACKBOX
 #define USE_BLACKBOX_VIRTUAL
 
@@ -167,7 +174,30 @@
 #undef USE_DASHBOARD
 #undef USE_TELEMETRY_LTM
 #undef USE_VCP
+#if ENABLE_SITL_OSD
+// The USE_OSD block of common_pre.h, which runs before this file. HD only: no MAX7456.
+#define USE_OSD
+#define USE_OSD_HD
+#define USE_CANVAS
+#define USE_CMS
+#define USE_CMS_FAILSAFE_MENU
+#define USE_EXTENDED_CMS_MENUS
+#define USE_MSP_DISPLAYPORT
+#define USE_OSD_OVER_MSP_DISPLAYPORT
+#define USE_OSD_ADJUSTMENTS
+#define USE_OSD_PROFILES
+#define USE_OSD_STICK_OVERLAY
+#define USE_OSD_CUSTOM_TEXT
+#if defined(USE_GPS) && defined(USE_ACC)
+#ifndef USE_GPS_RESCUE
+#define USE_GPS_RESCUE
+#endif
+#define USE_CMS_GPS_RESCUE_MENU
+#endif
+#else
 #undef USE_OSD
+#undef USE_CMS
+#endif // ENABLE_SITL_OSD
 #undef USE_RX_PPM
 #undef USE_RX_PWM
 #undef USE_SERIALRX_CRSF
@@ -183,7 +213,6 @@
 #undef USE_TELEMETRY_HOTT
 #undef USE_TELEMETRY_SMARTPORT
 #undef USE_RESOURCE_MGMT
-#undef USE_CMS
 #undef USE_TELEMETRY_CRSF
 #undef USE_TELEMETRY_GHST
 #undef USE_TELEMETRY_IBUS
@@ -289,7 +318,7 @@ typedef struct {
 #define RC_PACKET_SIZE_BASIC offsetof(rc_packet, rssi)
 
 typedef struct {
-    float motor_speed[4];   // normal: [0.0, 1.0], 3D: [-1.0, 1.0]
+    float motor_speed[4];   // normal: [0.0, 1.0], 3D: [-1.0, 1.0], negative when reversed
 } servo_packet;
 
 typedef struct {
