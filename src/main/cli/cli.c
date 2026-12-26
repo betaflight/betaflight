@@ -775,11 +775,16 @@ static void printValuePointer(const char *cmdName, const clivalue_t *var, const 
     }
 }
 
-static bool valuePtrEqualsDefault(const clivalue_t *var, const void *ptr, const void *ptrDefault)
+STATIC_UNIT_TESTED bool valuePtrEqualsDefault(const clivalue_t *var, const void *ptr, const void *ptrDefault)
 {
     bool result = true;
     int elementCount = 1;
     uint32_t mask = 0xffffffff;
+
+    if ((var->type & VALUE_MODE_MASK) == MODE_STRING) {
+        // Compare the full string, not only the first byte
+        return strncmp((const char *)ptr, (const char *)ptrDefault, var->config.string.maxlength) == 0;
+    }
 
     if ((var->type & VALUE_MODE_MASK) == MODE_ARRAY) {
         elementCount = var->config.array.length;
