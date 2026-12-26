@@ -29,6 +29,7 @@ extern "C" {
     #include "common/vector.h"
 
     #include "fc/core.h"
+    #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
 
     #include "flight/flight_plan_nav.h"
@@ -307,6 +308,19 @@ void disarm(flightLogDisarmReason_e reason)
     g_lastDisarmReason = reason;
 }
 
+uint32_t g_armingDisableFlags;
+bool g_armSwitchOn;
+
+void setArmingDisabled(armingDisableFlags_e flag)
+{
+    g_armingDisableFlags |= flag;
+}
+
+bool IS_RC_MODE_ACTIVE(boxId_e boxId)
+{
+    return boxId == BOXARM && g_armSwitchOn;
+}
+
 bool isBelowLandingAltitude(void)
 {
     return g_stubBelowLandingAltitude;
@@ -392,6 +406,8 @@ protected:
         g_stubBelowLandingAltitude = true;
         g_altitudeArrivalRequired = false;
         g_disarmCalls = 0;
+        g_armingDisableFlags = 0;
+        g_armSwitchOn = false;
         g_yawRateLimitDps = -1.0f; // sentinel: no autopilotSetYawRateLimit call yet
         g_forceLevelPark = false;
         g_navHeadingOverrideValid = false;

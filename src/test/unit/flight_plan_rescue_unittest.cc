@@ -33,6 +33,7 @@ extern "C" {
     #include "common/vector.h"
 
     #include "fc/core.h"
+    #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
 
     #include "flight/flight_plan_nav.h"
@@ -340,6 +341,19 @@ void disarm(flightLogDisarmReason_e reason)
     g_lastDisarmReason = reason;
 }
 
+uint32_t g_armingDisableFlags;
+bool g_armSwitchOn;
+
+void setArmingDisabled(armingDisableFlags_e flag)
+{
+    g_armingDisableFlags |= flag;
+}
+
+bool IS_RC_MODE_ACTIVE(boxId_e boxId)
+{
+    return boxId == BOXARM && g_armSwitchOn;
+}
+
 bool isBelowLandingAltitude(void)
 {
     return g_stubBelowLandingAltitude;
@@ -451,6 +465,8 @@ protected:
         g_stubBelowLandingAltitude = true;
         g_altitudeArrivalRequired = false;
         g_disarmCalls = 0;
+        g_armingDisableFlags = 0;
+        g_armSwitchOn = false;
         g_yawRateLimitDps = -1.0f;
 
         g_stubMaxAltitudeCm = 0.0f;
@@ -1652,6 +1668,59 @@ TEST_F(FlightPlanRescueTest, FullRescueRunToLanding)
     EXPECT_EQ(g_disarmCalls, 1);
     EXPECT_EQ(g_lastDisarmReason, DISARM_REASON_LANDING);
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_COMPLETE);
+}
+
+// A rescue that lands after the RC link came back keeps the failsafe in FAILSAFE_AUTOPILOT, so
+// nothing else blocks arming. The pilot must move the arm switch off and on again.
+TEST_F(FlightPlanRescueTest, TouchdownDisarmWithArmSwitchOnNeedsSwitchCycle)
+{
+    g_armSwitchOn = true;
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavEngage();
+    triggerReached();
+    g_stubMicros += 100'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+
+    g_stubEstimate.velocity.v[ENU_U] = -40.0f;
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubEstimate.velocity.v[ENU_U] = 0.0f;
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(g_armingDisableFlags, 0u);
+    g_stubMicros += 1'100'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(g_disarmCalls, 1);
+    ASSERT_EQ(g_lastDisarmReason, DISARM_REASON_LANDING);
+    EXPECT_TRUE(g_armingDisableFlags & ARMING_DISABLED_ARM_SWITCH);
+}
+
+TEST_F(FlightPlanRescueTest, TouchdownDisarmWithArmSwitchOffSetsNoBlock)
+{
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavEngage();
+    triggerReached();
+    g_stubMicros += 100'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+
+    g_stubEstimate.velocity.v[ENU_U] = -40.0f;
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubEstimate.velocity.v[ENU_U] = 0.0f;
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(g_armingDisableFlags, 0u);
+    g_stubMicros += 1'100'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(g_disarmCalls, 1);
+    ASSERT_EQ(g_lastDisarmReason, DISARM_REASON_LANDING);
+    EXPECT_EQ(g_armingDisableFlags, 0u);
 }
 
 TEST_F(FlightPlanRescueTest, BrakingAtHeightIsNoTouchdown)
