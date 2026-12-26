@@ -37,6 +37,8 @@
 #include "config/config.h"
 #include "config/feature.h"
 
+#include "drivers/bus.h"
+#include "drivers/bus_i2c_busdev.h"
 #include "drivers/io.h"
 #include "drivers/rangefinder/rangefinder.h"
 #include "drivers/rangefinder/rangefinder_hcsr04.h"
@@ -45,6 +47,7 @@
 #include "drivers/rangefinder/rangefinder_nooploop.h"
 #include "drivers/rangefinder/rangefinder_pb04.h"
 #include "drivers/rangefinder/rangefinder_upt1.h"
+#include "drivers/rangefinder/rangefinder_vl53l0x.h"
 #include "drivers/time.h"
 
 #include "fc/runtime_config.h"
@@ -75,11 +78,18 @@ rangefinder_t rangefinder;
 #define RANGEFINDER_DYNAMIC_THRESHOLD           600     //Used to determine max. usable rangefinder disatance
 #define RANGEFINDER_DYNAMIC_FACTOR              75
 
+#ifndef DEFAULT_RANGEFINDER_I2C_ADDRESS
+#define DEFAULT_RANGEFINDER_I2C_ADDRESS 0
+#endif
+
 PG_REGISTER_WITH_RESET_TEMPLATE(rangefinderConfig_t, rangefinderConfig, PG_RANGEFINDER_CONFIG, 1);
 
 PG_RESET_TEMPLATE(rangefinderConfig_t, rangefinderConfig,
     .rangefinder_hardware = RANGEFINDER_NONE,
     .rangefinder_uart = SERIAL_PORT_NONE,
+    .rangefinder_busType = BUS_TYPE_I2C,
+    .rangefinder_i2c_device = I2C_DEV_TO_CFG(RANGEFINDER_I2C_INSTANCE),
+    .rangefinder_i2c_address = DEFAULT_RANGEFINDER_I2C_ADDRESS,
 );
 
 #ifdef USE_RANGEFINDER_HCSR04
@@ -98,8 +108,25 @@ static bool rangefinderDetect(rangefinderDev_t * dev, uint8_t rangefinderHardwar
 {
     rangefinderType_e rangefinderHardware = RANGEFINDER_NONE;
 
-#if !defined(USE_RANGEFINDER_HCSR04) && !defined(USE_RANGEFINDER_TF) && !defined(USE_RANGEFINDER_NOOPLOOP) && !defined(USE_RANGEFINDER_UPT1)
+#if !defined(USE_RANGEFINDER_HCSR04) && !defined(USE_RANGEFINDER_TF) && !defined(USE_RANGEFINDER_NOOPLOOP) && !defined(USE_RANGEFINDER_UPT1) && !defined(USE_RANGEFINDER_VL53L0X)
     UNUSED(dev);
+#endif
+
+#ifdef USE_I2C
+    // Only bus-attached rangefinders need an extDevice; serial/GPIO drivers must not be gated here.
+    extDevice_t *extdev = &dev->dev;
+    extdev->bus = NULL;
+    bool busConfigured = false;
+    switch (rangefinderConfig()->rangefinder_busType) {
+        case BUS_TYPE_I2C:
+            busConfigured = i2cBusSetInstance(extdev, rangefinderConfig()->rangefinder_i2c_device);
+            if (busConfigured) {
+                extdev->busType_u.i2c.address = rangefinderConfig()->rangefinder_i2c_address;
+            }
+            break;
+        default:
+            break;
+    }
 #endif
 
     switch (rangefinderHardwareToUse) {
@@ -165,6 +192,15 @@ static bool rangefinderDetect(rangefinderDev_t * dev, uint8_t rangefinderHardwar
             if (rangefinderUPT1Detect(dev)) {
                 rangefinderHardware = RANGEFINDER_UPT1;
                 rescheduleTask(TASK_RANGEFINDER, TASK_PERIOD_MS(RANGEFINDER_UPT1_TASK_PERIOD_MS));
+            }
+            break;
+#endif
+
+#if defined(USE_RANGEFINDER_VL53L0X)
+        case RANGEFINDER_VL53L0X:
+            if (vl53l0xDetect(dev)) {
+                rangefinderHardware = RANGEFINDER_VL53L0X;
+                rescheduleTask(TASK_RANGEFINDER, TASK_PERIOD_MS(RANGEFINDER_VL53L0X_TASK_PERIOD_MS));
             }
             break;
 #endif
