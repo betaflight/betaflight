@@ -2318,6 +2318,14 @@ const clivalue_t valueTable[] = {
 
 const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
 
+#if ENABLE_CLI_ABSENT_SETTINGS
+// Name hashes of the settings that valueTable leaves out of this build
+const uint16_t absentSettingHashes[] = {
+#include "cli/settings_absent.inc"
+    0 // end of table, settingNameHash() never returns 0
+};
+#endif
+
 STATIC_ASSERT(LOOKUP_TABLE_COUNT == ARRAYLEN(lookupTables), LOOKUP_TABLE_COUNT_incorrect);
 
 // The msp_N_uart/msp_N_baud entries above are written out one slot at a time,
