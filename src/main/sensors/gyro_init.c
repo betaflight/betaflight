@@ -61,6 +61,8 @@
 #include "drivers/accgyro/accgyro_spi_mpu9250.h"
 
 #include "drivers/accgyro/gyro_sync.h"
+#include "drivers/resource.h"
+#include "drivers/timer.h"
 
 #include "fc/runtime_config.h"
 
@@ -636,6 +638,19 @@ void gyroPreInit(void)
         gyroPreInitSensor(gyroDeviceConfig(i));
     }
 }
+
+#if defined(USE_GYRO_CLKIN) && defined(USE_TIMER)
+// The gyro CLKIN timer is only started when the gyro is detected, after
+// motorDevInit(). DShot bitbang picks its pacer timer in motorDevInit() and
+// only avoids timers that are already allocated, so claim the CLKIN timers
+// first. gyroClkInInit() gets the same timer back from timerAllocate().
+void gyroReserveClkInTimers(void)
+{
+    for (int i = 0; i < GYRO_COUNT; i++) {
+        timerAllocate(gyroDeviceConfig(i)->clkIn, OWNER_GYRO_CLKIN, RESOURCE_INDEX(i));
+    }
+}
+#endif
 
 bool gyroInit(void)
 {

@@ -550,6 +550,10 @@ void initPhase2(void)
     timerInit();  // timer must be initialized before any channel is allocated
 #endif
 
+#if defined(USE_GYRO_CLKIN) && defined(USE_TIMER)
+    gyroReserveClkInTimers();  // before motorDevInit(), see gyroReserveClkInTimers()
+#endif
+
 #ifdef BUS_SWITCH_PIN
     busSwitchInit();
 #endif
