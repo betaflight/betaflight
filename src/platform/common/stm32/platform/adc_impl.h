@@ -230,6 +230,10 @@ void adcGetChannelValues(void);
 #define TEMPSENSOR_CAL2_TEMP               ((int32_t) 110)
 #endif
 
+#ifdef APM32F4
+#define TEMPSENSOR_TYP_SLOPE               (2.47f /* mV/C */)
+#endif
+
 #ifdef AT32F435
 #define VREFINT_EXPECTED                   (1489U)  // The raw ADC reading at 12bit resolution expected for the 1V2 internal ref
 #define VREFINT_CAL_VREF                   (3300U)  // The nominal external Vref+ for the above reading
