@@ -32,8 +32,9 @@
  * No VBAT/4 internal channel. ADC3 (C591 / C5A3) is not supported here.
  *
  * Every external channel must be connected through ADC_PCSEL before it can
- * be converted, and the ADC kernel clock must stay at or below 36 MHz
- * (DS: fADC max 36 MHz); both are set up in adcInit().
+ * be converted, and the ADC kernel clock must be slow enough for the
+ * TEMPSENSOR sampling time (see ADC_KERNEL_CLOCK_MAX_HZ); both are set up
+ * in adcInit().
  */
 
 #include <stdbool.h>
@@ -219,11 +220,14 @@ static int adcFindTagMapEntry(ioTag_t tag)
 
 /* ---- ADC kernel clock ---- */
 
-#define ADC_KERNEL_CLOCK_MAX_HZ 36000000U   // DS: fADC max at 2.7 V <= VDDA <= 3.6 V
+/* DS: fADC is 8 to 36 MHz, but TEMPSENSOR needs a sampling time of at least
+ * 13 us (tS_temp). The longest sampling time is 288.5 cycles, so fADC must stay
+ * below 288.5 / 13 us = 22.19 MHz. */
+#define ADC_KERNEL_CLOCK_MAX_HZ 22000000U
 
-/* The ADC kernel clock defaults to HCLK (144 MHz), 4x the datasheet maximum,
+/* The ADC kernel clock defaults to HCLK (144 MHz), above the 36 MHz datasheet maximum,
  * and the C5 ADC has no prescaler of its own (ADC_CCR has no PRESC field).
- * Divide it in RCC with the smallest ADCDACPRE that brings it within spec.
+ * Divide it in RCC with the smallest ADCDACPRE that brings it within the limit.
  * Must be done while every ADC is disabled. */
 static void adcConfigKernelClock(void)
 {
