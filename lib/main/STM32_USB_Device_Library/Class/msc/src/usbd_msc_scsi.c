@@ -487,7 +487,7 @@ static int8_t SCSI_Read10(uint8_t lun , uint8_t *params)
       return -1;
     }
 
-    SCSI_blk_addr = (params[2] << 24) | \
+    SCSI_blk_addr = ((uint32_t)params[2] << 24) | \
       (params[3] << 16) | \
         (params[4] <<  8) | \
           params[5];
@@ -503,8 +503,7 @@ static int8_t SCSI_Read10(uint8_t lun , uint8_t *params)
     }
 
     MSC_BOT_State = BOT_DATA_IN;
-    SCSI_blk_addr *= SCSI_blk_size;
-    SCSI_blk_len  *= SCSI_blk_size;
+    SCSI_blk_len *= SCSI_blk_size;
 
     /* cases 4,5 : Hi <> Dn */
     if (MSC_BOT_cbw.dDataLength != SCSI_blk_len)
@@ -562,7 +561,7 @@ static int8_t SCSI_Write10 (uint8_t lun , uint8_t *params)
     }
 
 
-    SCSI_blk_addr = (params[2] << 24) | \
+    SCSI_blk_addr = ((uint32_t)params[2] << 24) | \
       (params[3] << 16) | \
         (params[4] <<  8) | \
           params[5];
@@ -575,8 +574,7 @@ static int8_t SCSI_Write10 (uint8_t lun , uint8_t *params)
       return -1; /* error */
     }
 
-    SCSI_blk_addr *= SCSI_blk_size;
-    SCSI_blk_len  *= SCSI_blk_size;
+    SCSI_blk_len *= SCSI_blk_size;
 
     /* cases 3,11,13 : Hn,Ho <> D0 */
     if (MSC_BOT_cbw.dDataLength != SCSI_blk_len)
@@ -617,7 +615,7 @@ static int8_t SCSI_Verify10(uint8_t lun , uint8_t *params){
     return -1; /* Error, Verify Mode Not supported*/
   }
 
-  SCSI_blk_addr = (params[2] << 24) | \
+  SCSI_blk_addr = ((uint32_t)params[2] << 24) | \
     (params[3] << 16) | \
       (params[4] <<  8) | \
         params[5];
@@ -643,7 +641,7 @@ static int8_t SCSI_Verify10(uint8_t lun , uint8_t *params){
 static int8_t SCSI_CheckAddressRange (uint8_t lun , uint32_t blk_offset , uint16_t blk_nbr)
 {
 
-  if ((blk_offset + blk_nbr) > SCSI_blk_nbr )
+  if ((blk_offset > SCSI_blk_nbr) || (blk_nbr > SCSI_blk_nbr - blk_offset))
   {
     SCSI_SenseCode(lun, ILLEGAL_REQUEST, ADDRESS_OUT_OF_RANGE);
     return -1;
@@ -659,14 +657,13 @@ static int8_t SCSI_CheckAddressRange (uint8_t lun , uint32_t blk_offset , uint16
 */
 static int8_t SCSI_ProcessRead (uint8_t lun)
 {
-  uint32_t len;
-
-  len = MIN(SCSI_blk_len , MSC_MEDIA_PACKET);
+  uint32_t len = MIN(SCSI_blk_len , MSC_MEDIA_PACKET);
+  uint16_t blocks = len / SCSI_blk_size;
 
   if( USBD_STORAGE_fops->Read(lun ,
                               MSC_BOT_Data,
-                              SCSI_blk_addr / SCSI_blk_size,
-                              len / SCSI_blk_size) < 0)
+                              SCSI_blk_addr,
+                              blocks) < 0)
   {
 
     SCSI_SenseCode(lun, HARDWARE_ERROR, UNRECOVERED_READ_ERROR);
@@ -680,7 +677,7 @@ static int8_t SCSI_ProcessRead (uint8_t lun)
              len);
 
 
-  SCSI_blk_addr   += len;
+  SCSI_blk_addr   += blocks;
   SCSI_blk_len    -= len;
 
   /* case 6 : Hi = Di */
@@ -702,21 +699,20 @@ static int8_t SCSI_ProcessRead (uint8_t lun)
 
 static int8_t SCSI_ProcessWrite (uint8_t lun)
 {
-  uint32_t len;
-
-  len = MIN(SCSI_blk_len , MSC_MEDIA_PACKET);
+  uint32_t len = MIN(SCSI_blk_len , MSC_MEDIA_PACKET);
+  uint16_t blocks = len / SCSI_blk_size;
 
   if(USBD_STORAGE_fops->Write(lun ,
                               MSC_BOT_Data,
-                              SCSI_blk_addr / SCSI_blk_size,
-                              len / SCSI_blk_size) < 0)
+                              SCSI_blk_addr,
+                              blocks) < 0)
   {
     SCSI_SenseCode(lun, HARDWARE_ERROR, WRITE_FAULT);
     return -1;
   }
 
 
-  SCSI_blk_addr  += len;
+  SCSI_blk_addr  += blocks;
   SCSI_blk_len   -= len;
 
   /* case 12 : Ho = Do */
