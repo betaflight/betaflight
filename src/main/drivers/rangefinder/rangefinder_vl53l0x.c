@@ -341,6 +341,15 @@ static uint16_t encodeTimeout(uint16_t timeoutMclks)
     return (uint16_t)((msByte << 8) | (lsByte & 0xFF));
 }
 
+// Run one temperature-dependent reference calibration pass (VHV or phase).
+// Based on VL53L0X_perform_single_ref_calibration() in STSW-IMG005
+// vl53l0x_api_calibration.c (adapted via Pololu/INAV).
+//
+// The caller first selects the calibration step in SYSTEM_SEQUENCE_CONFIG
+// (0x01 for VHV, 0x02 for phase) and passes vhvInitByte (0x40 for VHV,
+// 0x00 for phase). This triggers a single-shot run via SYSRANGE_START,
+// polls RESULT_INTERRUPT_STATUS until completion or timeout, then clears
+// the interrupt and resets SYSRANGE_START.
 static bool performSingleRefCalibration(const extDevice_t *dev, uint8_t vhvInitByte)
 {
     if (!vl53l0xWriteReg(dev, VL53L0X_REG_SYSRANGE_START, VL53L0X_SYSRANGE_MODE_START_STOP | vhvInitByte)) {
