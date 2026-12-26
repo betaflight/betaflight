@@ -1146,7 +1146,9 @@ pre='''
 #define DMA_Priority_Low 0
 #define DMA_M2M_Disable 0
 #define ADC_SW_PRE 0x80000000U
-#define VREFINT_CAL_VREF 3300
+// Different values, so that the test finds a fallback to the calibration voltage
+#define VREFINT_CAL_VREF 3000
+#define ADC_VREF_NOMINAL_MV 3300
 typedef enum {ADC_BATTERY,ADC_CURRENT,ADC_EXTERNAL1,ADC_RSSI,ADC_EXTERNAL_COUNT,ADC_TEMPSENSOR=ADC_EXTERNAL_COUNT,ADC_VREFINT,ADC_SOURCE_COUNT} adcSource_e;
 typedef struct {int adcDevice,adcChannel,sampleTime,tag,dmaIndex;bool enabled;} adcOperatingConfig_t;
 static adcOperatingConfig_t adcOperatingConfig[ADC_SOURCE_COUNT];
@@ -1197,7 +1199,7 @@ int main(void){
     uint16_t vref=adcInternalCompensateVref(raw);
     if (c.dmaopt[0] != -1 || conversion_started != 0) return 1;
     if (adcOperatingConfig[ADC_VREFINT].enabled || adcOperatingConfig[ADC_TEMPSENSOR].enabled) return 2;
-    if (!adcInternalIsBusy() || raw != 0 || vref != VREFINT_CAL_VREF) return 3;
+    if (!adcInternalIsBusy() || raw != 0 || vref != ADC_VREF_NOMINAL_MV) return 3;
     printf("DMA opt=%d conversions started=%d vref enabled=%d busy=%d raw=%u vref=%u\\n",c.dmaopt[0],conversion_started,adcOperatingConfig[ADC_VREFINT].enabled,adcInternalIsBusy(),raw,vref);
     return 0;
 }

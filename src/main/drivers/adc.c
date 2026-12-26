@@ -38,6 +38,10 @@
 
 #if defined(USE_ADC_INTERNAL) && !PLATFORM_TRAIT_ADC_INTERNAL_CONVERSION
 
+// Nominal Vref+, used when there is no VREFINT sample. This is not the factory
+// calibration voltage VREFINT_CAL_VREF, which is 3.0 V on some MCUs.
+#define ADC_VREF_NOMINAL_MV 3300U
+
 /**
  * Use a measurement of the fixed internal vref to calculate the external Vref+
  *
@@ -57,7 +61,7 @@ uint16_t adcInternalCompensateVref(uint16_t intVRefAdcValue)
     // This is essentially a tuned version of
     // __HAL_ADC_CALC_VREFANALOG_VOLTAGE(vrefAdcValue, ADC_RESOLUTION_12B);
     if (intVRefAdcValue == 0) {
-        return VREFINT_CAL_VREF;
+        return ADC_VREF_NOMINAL_MV;
     }
     return (uint16_t)((uint32_t)(adcVREFINTCAL * VREFINT_CAL_VREF) / intVRefAdcValue);
 }
