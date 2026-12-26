@@ -49,9 +49,14 @@ extern "C" {
     #include "flight/pid.h"
 
     #include "io/beeper.h"
+    #include "io/displayport_msp.h"
     #include "io/gps.h"
 
+    #include "msp/msp_protocol.h"
+    #include "msp/msp_serial.h"
+
     #include "osd/osd.h"
+    #include "osd/osd_custom_text.h"
     #include "osd/osd_elements.h"
     #include "osd/osd_warnings.h"
 
@@ -111,6 +116,8 @@ extern "C" {
     int32_t simulationVerticalSpeed;
     uint16_t simulationCoreTemperature;
     bool simulationGpsHealthy;
+    int mspTextColumn;
+    int mspTextLength;
 }
 
 uint32_t simulationFeatureFlags = FEATURE_GPS;
@@ -130,6 +137,9 @@ void setDefaultSimulationState()
 
     osdConfigMutable()->enabled_stats = 0;
     osdConfigMutable()->framerate_hz = 12;
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    memset(osdConfigMutable()->item_alignment, 0, sizeof(osdConfigMutable()->item_alignment));
+#endif
     timeConfigMutable()->tz_offsetMinutes = 0;
 
     rssi = 1024;
@@ -1115,6 +1125,345 @@ TEST_F(OsdTest, TestElementAltitude)
 
 }
 
+TEST_F(OsdTest, CameraFrameRestartsWhenTheLayoutChangesBetweenRows)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    osdConfigMutable()->camera_frame_width = 7;
+    osdConfigMutable()->camera_frame_height = 3;
+    osdElementConfigMutable()->item_pos[OSD_CAMERA_FRAME] = OSD_POS(2, 1) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+    osdDrawNextActiveElement(&testDisplayPort);
+    osdDisplayActiveElement();
+    displayPortTestBufferSubstring(2, 1, "%c%c", SYM_STICK_OVERLAY_CENTER, SYM_STICK_OVERLAY_HORIZONTAL);
+
+    // Move the frame before the display draws the sides at the old position.
+    osdElementConfigMutable()->item_pos[OSD_CAMERA_FRAME] = OSD_POS(17, 7) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+    osdRefresh();
+    displayPortTestBufferSubstring(17, 7, "%c%c", SYM_STICK_OVERLAY_CENTER, SYM_STICK_OVERLAY_HORIZONTAL);
+    displayPortTestBufferSubstring(17, 8, "%c     %c", SYM_STICK_OVERLAY_VERTICAL, SYM_STICK_OVERLAY_VERTICAL);
+    displayPortTestBufferSubstring(22, 9, "%c%c", SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_CENTER);
+}
+
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+TEST_F(OsdTest, BackgroundLayerKeepsAlignedNamesAndGraphicPartsAcrossFrames)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+
+    struct Background {
+        char cells[UNITTEST_DISPLAYPORT_BUFFER_LEN];
+        uint8_t writes[UNITTEST_DISPLAYPORT_BUFFER_LEN];
+        bool selected;
+    } background = {};
+    displayPortVTable_t layers = testDisplayPortVTable;
+    layers.layerSelect = [](displayPort_t *port, displayPortLayer_e layer) {
+        auto *bg = static_cast<Background *>(port->device);
+        bg->selected = layer == DISPLAYPORT_LAYER_BACKGROUND;
+        if (!bg->selected) {
+            memcpy(bg->cells, testDisplayPortBuffer, sizeof(bg->cells));
+        }
+        return true;
+    };
+    layers.writeString = [](displayPort_t *port, uint8_t x, uint8_t y, uint8_t attr, const char *text) {
+        auto *bg = static_cast<Background *>(port->device);
+        if (bg->selected) {
+            for (unsigned i = 0; text[i]; i++) {
+                bg->writes[y * port->cols + x + i]++;
+            }
+        }
+        return displayPortTestWriteString(port, x, y, attr, text);
+    };
+    displayPort_t port = testDisplayPort;
+    port.vTable = &layers;
+    port.device = &background;
+
+    const pilotConfig_t savedPilot = *pilotConfig();
+    strcpy(pilotConfigMutable()->craftName, "Zephyr");
+    strcpy(pilotConfigMutable()->pilotName, "Ada");
+    osdSetElementAlignment(osdConfigMutable(), OSD_CRAFT_NAME, OSD_ALIGN_RIGHT);
+    osdSetElementAlignment(osdConfigMutable(), OSD_PILOT_NAME, OSD_ALIGN_CENTER);
+    osdConfigMutable()->camera_frame_width = 7;
+    osdConfigMutable()->overlay_radio_mode = 2;
+    osdElementConfigMutable()->item_pos[OSD_CRAFT_NAME] = OSD_POS(29, 0) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_PILOT_NAME] = OSD_POS(14, 1) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_CAMERA_FRAME] = OSD_POS(10, 3) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_STICK_OVERLAY_LEFT] = OSD_POS(3, 7) | OSD_PROFILE_1_FLAG;
+    osdElementsInit(true);
+    osdAddActiveElements();
+    for (const int height : {2, 3}) {
+        background = {};
+        osdConfigMutable()->camera_frame_height = height;
+        osdDrawActiveElementsBackground(&port);
+        EXPECT_FALSE(osdIsRenderPending());
+        displayPortTestBufferSubstring(15, 2 + height, "%c%c", SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_CENTER);
+
+        // These items do not overlap. Each visible cell must be written exactly once.
+        for (int i = 0; i < UNITTEST_DISPLAYPORT_BUFFER_LEN; i++) {
+            EXPECT_EQ((background.cells[i] == ' ') ? 0 : 1, background.writes[i]) << "cell " << i;
+        }
+    }
+
+    for (int frame = 0; frame < 2; frame++) {
+        memcpy(testDisplayPortBuffer, background.cells, sizeof(background.cells));
+        bool more;
+        do {
+            more = osdDrawNextActiveElement(&port);
+            while (osdDisplayActiveElement()) {}
+        } while (more);
+
+        displayPortTestBufferSubstring(24, 0, "ZEPHYR");
+        displayPortTestBufferSubstring(13, 1, "ADA");
+        displayPortTestBufferSubstring(10, 3, "%c%c", SYM_STICK_OVERLAY_CENTER, SYM_STICK_OVERLAY_HORIZONTAL);
+        displayPortTestBufferSubstring(10, 4, "%c     %c", SYM_STICK_OVERLAY_VERTICAL, SYM_STICK_OVERLAY_VERTICAL);
+        displayPortTestBufferSubstring(15, 5, "%c%c", SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_CENTER);
+        displayPortTestBufferSubstring(6, 8, "%c", SYM_STICK_OVERLAY_VERTICAL);
+        displayPortTestBufferSubstring(5, 9, "%c%c%c",
+            SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_SPRITE_MID, SYM_STICK_OVERLAY_HORIZONTAL);
+    }
+
+    *pilotConfigMutable() = savedPilot;
+    osdElementsInit(false);
+}
+
+TEST_F(OsdTest, TextAlignmentKeepsFrameAndStickPartsTogether)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    osdConfigMutable()->camera_frame_width = 7;
+    osdConfigMutable()->camera_frame_height = 3;
+    osdConfigMutable()->overlay_radio_mode = 2;
+    osdElementConfigMutable()->item_pos[OSD_CAMERA_FRAME] = OSD_POS(10, 1) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_STICK_OVERLAY_LEFT] = OSD_POS(3, 6) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_STICK_OVERLAY_RIGHT] = OSD_POS(21, 6) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    for (const auto alignment : {OSD_ALIGN_LEFT, OSD_ALIGN_CENTER, OSD_ALIGN_RIGHT}) {
+        osdSetElementAlignment(osdConfigMutable(), OSD_CAMERA_FRAME, alignment);
+        osdSetElementAlignment(osdConfigMutable(), OSD_STICK_OVERLAY_LEFT, alignment);
+        osdSetElementAlignment(osdConfigMutable(), OSD_STICK_OVERLAY_RIGHT, alignment);
+        osdRefresh();
+
+        displayPortTestBufferSubstring(10, 1, "%c%c", SYM_STICK_OVERLAY_CENTER, SYM_STICK_OVERLAY_HORIZONTAL);
+        displayPortTestBufferSubstring(10, 2, "%c     %c", SYM_STICK_OVERLAY_VERTICAL, SYM_STICK_OVERLAY_VERTICAL);
+        displayPortTestBufferSubstring(15, 3, "%c%c", SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_CENTER);
+        for (const int center : {6, 24}) {
+            displayPortTestBufferSubstring(center, 7, "%c", SYM_STICK_OVERLAY_VERTICAL);
+            displayPortTestBufferSubstring(center - 1, 8, "%c%c%c",
+                SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_SPRITE_MID, SYM_STICK_OVERLAY_HORIZONTAL);
+        }
+    }
+}
+
+TEST_F(OsdTest, HorizonClipsNegativeOffsetsWithoutWrapping)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    const bool hadAcc = sensors(SENSOR_ACC);
+    sensorsSet(SENSOR_ACC);
+    osdElementConfigMutable()->item_pos[OSD_ARTIFICIAL_HORIZON] = OSD_POS(1, 0) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    for (const auto alignment : {OSD_ALIGN_LEFT, OSD_ALIGN_CENTER, OSD_ALIGN_RIGHT}) {
+        osdSetElementAlignment(osdConfigMutable(), OSD_ARTIFICIAL_HORIZON, alignment);
+        osdRefresh();
+
+        // At level attitude, only columns 0 to 5 of the nine-cell horizon are visible.
+        for (int i = 0; i < UNITTEST_DISPLAYPORT_BUFFER_LEN; i++) {
+            const int x = i - 4 * UNITTEST_DISPLAYPORT_COLS;
+            const char expected = (x >= 0 && x <= 5) ? SYM_AH_BAR9_5 : ' ';
+            EXPECT_EQ(expected, testDisplayPortBuffer[i]) << "cell " << i;
+        }
+    }
+    if (!hadAcc) {
+        sensorsClear(SENSOR_ACC);
+    }
+}
+
+TEST_F(OsdTest, TextAnchorsTakePrecedenceOverNativeInstrumentDrawing)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    // A pixel display can draw its own instruments at the position supplied by the OSD.
+    displayPortVTable_t nativePort = testDisplayPortVTable;
+    nativePort.drawOsdItem = [](displayPort_t *port, uint8_t x, uint8_t y, uint8_t item, bool) {
+        if (item != OSD_ALTITUDE && item != OSD_COMPASS_BAR) {
+            return false;
+        }
+        displayWriteChar(port, x, y, DISPLAYPORT_SEVERITY_NORMAL, '#');
+        return true;
+    };
+    testDisplayPort.vTable = &nativePort;
+    const bool hadBaro = sensors(SENSOR_BARO);
+    sensorsSet(SENSOR_BARO);
+    simulationAltitude = 4250;
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(29, 2) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_COMPASS_BAR] = OSD_POS(15, 3) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+    osdRefresh();
+    displayPortTestBufferSubstring(29, 2, "#");
+    displayPortTestBufferSubstring(15, 3, "#");
+
+    osdSetElementAlignment(osdConfigMutable(), OSD_ALTITUDE, OSD_ALIGN_RIGHT);
+    osdSetElementAlignment(osdConfigMutable(), OSD_COMPASS_BAR, OSD_ALIGN_CENTER);
+    osdRefresh();
+    displayPortTestBufferSubstring(24, 2, "%c42.5%c", SYM_ALTITUDE, SYM_M);
+    displayPortTestBufferSubstring(15, 3, "%c", SYM_HEADING_N);
+    testDisplayPort.vTable = &testDisplayPortVTable;
+    if (!hadBaro) {
+        sensorsClear(SENSOR_BARO);
+    }
+}
+
+TEST_F(OsdTest, RightAlignedSerialTextUsesTransmittedWidth)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    osdSetElementAlignment(osdConfigMutable(), OSD_CUSTOM_SERIAL_TEXT, OSD_ALIGN_RIGHT);
+    osdElementConfigMutable()->item_pos[OSD_CUSTOM_SERIAL_TEXT] = OSD_POS(52, 0) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    // The MSP packet can carry only the first 30 characters.
+    displayPort_t *msp = displayPortMspInit();
+    msp->cols = OSD_HD_COLS;
+    mspTextLength = 0;
+    osdDrawNextActiveElement(msp);
+    osdDisplayActiveElement();
+    EXPECT_EQ(30, mspTextLength);
+    EXPECT_EQ(23, mspTextColumn);
+
+    // A display without a packet limit keeps the last character.
+    testDisplayPort.cols = OSD_HD_COLS;
+    osdRefresh();
+    displayPortTestBufferSubstring(22, 0, "123456789012345678901234567890X");
+    testDisplayPort.cols = UNITTEST_DISPLAYPORT_COLS;
+}
+
+TEST_F(OsdTest, RightAlignedAltitudeKeepsUnitInPlace)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6; // Skip the splash screen.
+
+    sensorsSet(SENSOR_BARO);
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdSetElementAlignment(osdConfigMutable(), OSD_ALTITUDE, OSD_ALIGN_RIGHT);
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(29, 7) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    simulationAltitude = 950;
+    osdRefresh();
+    displayPortTestBufferSubstring(23, 7, "  %c9.5%c", SYM_ALTITUDE, SYM_M);
+
+    simulationAltitude = 4250;
+    osdRefresh();
+    displayPortTestBufferSubstring(23, 7, " %c42.5%c", SYM_ALTITUDE, SYM_M);
+
+    simulationAltitude = 12350;
+    osdRefresh();
+    displayPortTestBufferSubstring(23, 7, "%c123.5%c", SYM_ALTITUDE, SYM_M);
+
+    simulationAltitude = -12350;
+    osdRefresh();
+    displayPortTestBufferSubstring(22, 7, "%c-123.5%c", SYM_ALTITUDE, SYM_M);
+
+    simulationAltitude = 950;
+    osdRefresh();
+    displayPortTestBufferSubstring(22, 7, "   %c9.5%c", SYM_ALTITUDE, SYM_M);
+
+    // The start of the readout must not wrap past column zero.
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(1, 7) | OSD_PROFILE_1_FLAG;
+    osdRefresh();
+    displayPortTestBufferSubstring(0, 7, "%c9.5%c", SYM_ALTITUDE, SYM_M);
+
+    // Keep the sign and all digits visible when there is not enough room to the left.
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(4, 7) | OSD_PROFILE_1_FLAG;
+    simulationAltitude = -12350;
+    osdRefresh();
+    displayPortTestBufferSubstring(0, 7, "%c-123.5%c", SYM_ALTITUDE, SYM_M);
+    simulationAltitude = 950;
+    osdRefresh();
+    displayPortTestBufferSubstring(0, 7, "%c9.5%c   ", SYM_ALTITUDE, SYM_M);
+    sensorsClear(SENSOR_BARO);
+}
+
+TEST_F(OsdTest, CenteredAltitudeClampsToCanvas)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    sensorsSet(SENSOR_BARO);
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdSetElementAlignment(osdConfigMutable(), OSD_ALTITUDE, OSD_ALIGN_CENTER);
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(15, 7) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    simulationAltitude = 950;
+    osdRefresh();
+    displayPortTestBufferSubstring(13, 7, "%c9.5%c", SYM_ALTITUDE, SYM_M);
+
+    simulationAltitude = 4250;
+    osdRefresh();
+    displayPortTestBufferSubstring(12, 7, "%c42.5%c", SYM_ALTITUDE, SYM_M);
+
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(29, 7) | OSD_PROFILE_1_FLAG;
+    osdRefresh();
+    displayPortTestBufferSubstring(24, 7, "%c42.5%c", SYM_ALTITUDE, SYM_M);
+    sensorsClear(SENSOR_BARO);
+}
+
+TEST_F(OsdTest, RightAlignedHomeDistanceKeepsHdAnchorAcrossUnitChange)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    const auto previousState = stateFlags;
+    const bool hadGps = sensors(SENSOR_GPS);
+    sensorsSet(SENSOR_GPS);
+    stateFlags |= GPS_FIX | GPS_FIX_HOME;
+    testDisplayPort.cols = OSD_HD_COLS;
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdSetElementAlignment(osdConfigMutable(), OSD_HOME_DIST, OSD_ALIGN_RIGHT);
+    osdElementConfigMutable()->item_pos[OSD_HOME_DIST] = OSD_POS(52, 0) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_FLIGHT_DIST] = OSD_POS(2, 0) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    GPS_distanceToHome = 999;
+    GPS_distanceFlownInCm = 500;
+    osdRefresh();
+    displayPortTestBufferSubstring(48, 0, "%c999%c", SYM_HOMEFLAG, SYM_M);
+    displayPortTestBufferSubstring(2, 0, "%c5%c", SYM_TOTAL_DISTANCE, SYM_M);
+
+    GPS_distanceToHome = 1000;
+    osdRefresh();
+    displayPortTestBufferSubstring(47, 0, "%c1.00%c", SYM_HOMEFLAG, SYM_KM);
+
+    stateFlags &= ~GPS_FIX_HOME;
+    osdRefresh();
+    displayPortTestBufferSubstring(47, 0, "    %c-", SYM_HOMEFLAG);
+
+    testDisplayPort.cols = UNITTEST_DISPLAYPORT_COLS;
+    stateFlags = previousState;
+    if (!hadGps) {
+        sensorsClear(SENSOR_GPS);
+    }
+}
+#endif // ENABLE_OSD_ELEMENT_ALIGNMENT
+
 /*
  * Tests the core temperature OSD element.
  */
@@ -1588,6 +1937,19 @@ TEST_F(OsdTest, TestBatteryUsageCapacityZero)
 // STUBS
 extern "C" {
     bool featureIsEnabled(uint32_t f) { return simulationFeatureFlags & f; }
+
+    const char *osdCustomTextGet(void) { return "123456789012345678901234567890X"; }
+
+    int mspSerialPush(serialPortIdentifier_e, uint8_t cmd, uint8_t *data, int length, mspDirection_e, mspVersion_e)
+    {
+        if (cmd == MSP_DISPLAYPORT && data[0] == MSP_DP_WRITE_STRING) {
+            mspTextColumn = data[2];
+            mspTextLength = length - 4;
+        }
+        return length;
+    }
+
+    uint32_t mspSerialTxBytesFree(void) { return UINT32_MAX; }
 
     void beeperConfirmationBeeps(uint8_t) {}
 

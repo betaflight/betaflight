@@ -923,8 +923,65 @@ STATIC_UNIT_TESTED void *cliGetValuePointer(const clivalue_t *value)
     }
 }
 
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+static const char * const osdAlignmentNames[] = {
+    [OSD_ALIGN_LEFT] = "LEFT",
+    [OSD_ALIGN_CENTER] = "CENTER",
+    [OSD_ALIGN_RIGHT] = "RIGHT",
+};
+
+// Custom messages have no position settings in the CLI.
+static const char * const osdMessageNames[] = {
+    "osd_custom_msg1", "osd_custom_msg2", "osd_custom_msg3", "osd_custom_msg4",
+};
+
+// Use the same names as the position settings. Optional items change the indices between builds.
+static int osdAlignmentItem(const clivalue_t *position)
+{
+    if (position->pgn != PG_OSD_ELEMENT_CONFIG) {
+        return -1;
+    }
+
+    const unsigned item = (position->offset - offsetof(osdElementConfig_t, item_pos))
+        / sizeof(osdElementConfig()->item_pos[0]);
+    return (osdElementIsGraphic(item) || osdElementIsSys(item)) ? -1 : (int)item;
+}
+
+static const char *printOsdAlignment(dumpFlags_t dumpMask, const osdConfig_t *config,
+    const char *headingStr, unsigned item, const char *name)
+{
+    const osdAlignment_e alignment = osdGetElementAlignment(config, item);
+    const bool equalsDefault = alignment == OSD_ALIGN_LEFT;
+    const char *format = "osd_align %s %s";
+    headingStr = cliPrintSectionHeading(dumpMask, !equalsDefault, headingStr);
+    cliDefaultPrintLinef(dumpMask, equalsDefault, format, name, osdAlignmentNames[OSD_ALIGN_LEFT]);
+    cliDumpPrintLinef(dumpMask, equalsDefault, format, name, osdAlignmentNames[alignment]);
+    return headingStr;
+}
+
+static const char *printOsdAlignments(dumpFlags_t dumpMask, const osdConfig_t *config, const char *headingStr)
+{
+    for (unsigned i = 0; i < valueTableEntryCount; i++) {
+        const int item = osdAlignmentItem(&valueTable[i]);
+        if (item >= 0) {
+            headingStr = printOsdAlignment(dumpMask, config, headingStr, item, valueTable[i].name);
+        }
+    }
+    for (unsigned i = 0; i < ARRAYLEN(osdMessageNames); i++) {
+        headingStr = printOsdAlignment(dumpMask, config, headingStr, OSD_CUSTOM_MSG0 + i, osdMessageNames[i]);
+    }
+    return headingStr;
+}
+#endif
+
 static const char *dumpPgValue(const char *cmdName, const clivalue_t *value, dumpFlags_t dumpMask, const char *headingStr)
 {
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    // Keep the packed setting for MSP, but never export build-specific indices in a dump or diff.
+    if (value->pgn == PG_OSD_CONFIG && value->offset == offsetof(osdConfig_t, item_alignment)) {
+        return printOsdAlignments(dumpMask, &osdConfig_Copy, headingStr);
+    }
+#endif
     const pgRegistry_t *pg = pgFind(value->pgn);
 #ifdef DEBUG
     if (!pg) {
@@ -1189,6 +1246,48 @@ static bool isEmpty(const char *string)
 {
     return (string == NULL || *string == '\0') ? true : false;
 }
+
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+static void cliOsdAlign(const char *cmdName, char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        printOsdAlignments(0, osdConfig(), NULL);
+        return;
+    }
+
+    char *saveptr;
+    const char *name = strtok_r(cmdline, " ", &saveptr);
+    const char *mode = strtok_r(NULL, " ", &saveptr);
+    if (!mode || strtok_r(NULL, " ", &saveptr)) {
+        cliShowInvalidArgumentCountError(cmdName);
+        return;
+    }
+
+    const clivalue_t *position = settingFind(name);
+    int item = (position) ? osdAlignmentItem(position) : -1;
+    if (!position) {
+        for (unsigned i = 0; i < ARRAYLEN(osdMessageNames); i++) {
+            if (strcasecmp(name, osdMessageNames[i]) == 0) {
+                item = OSD_CUSTOM_MSG0 + i;
+                break;
+            }
+        }
+    }
+    if (item < 0) {
+        cliPrintErrorLinef(cmdName, "INVALID OSD TEXT ELEMENT: %s", name);
+        return;
+    }
+
+    for (unsigned i = 0; i < ARRAYLEN(osdAlignmentNames); i++) {
+        if (strcasecmp(mode, osdAlignmentNames[i]) == 0) {
+            osdSetElementAlignment(osdConfigMutable(), item, i);
+            printOsdAlignment(0, osdConfig(), NULL, item, name);
+            return;
+        }
+    }
+    cliShowParseError(cmdName);
+}
+#endif
 
 static void printRxFailsafe(dumpFlags_t dumpMask, const rxFailsafeChannelConfig_t *rxFailsafeChannelConfigs, const rxFailsafeChannelConfig_t *defaultRxFailsafeChannelConfigs, const char *headingStr)
 {
@@ -8876,6 +8975,9 @@ const clicmd_t cmdTable[] = {
 #endif
 #endif
     CLI_COMMAND_DEF("options", "show build options", NULL, cliOptions),
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    CLI_COMMAND_DEF("osd_align", "show or set OSD text alignment", "[<position setting> LEFT|CENTER|RIGHT]", cliOsdAlign),
+#endif
 #ifndef MINIMAL_CLI
     CLI_COMMAND_DEF("peripherals", "show attached peripherals", NULL, cliPeripherals),
     CLI_COMMAND_DEF("play_sound", NULL, "[<index>]", cliPlaySound),

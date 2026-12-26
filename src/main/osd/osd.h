@@ -22,6 +22,7 @@
 
 #include "common/time.h"
 #include "common/unit.h"
+#include "common/utils.h"
 
 #include "drivers/display.h"
 
@@ -246,6 +247,44 @@ typedef enum {
     OSD_ITEM_COUNT // MUST BE LAST
 } osd_items_e;
 
+static inline bool osdElementIsSys(unsigned item)
+{
+    return item >= OSD_SYS_GOGGLE_VOLTAGE && item <= OSD_SYS_FAN_SPEED;
+}
+
+// Graphics use a shared origin. Moving individual rows would separate their parts.
+static inline bool osdElementIsGraphic(unsigned item)
+{
+    switch (item) {
+    case OSD_CROSSHAIRS:
+    case OSD_ARTIFICIAL_HORIZON:
+    case OSD_HORIZON_SIDEBARS:
+    case OSD_STICK_OVERLAY_LEFT:
+    case OSD_STICK_OVERLAY_RIGHT:
+    case OSD_CAMERA_FRAME:
+    case OSD_UP_DOWN_REFERENCE:
+#ifdef USE_OSD_NAV_MAP
+    case OSD_NAV_MAP:
+#endif
+        return true;
+    default:
+        return false;
+    }
+}
+
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+typedef enum {
+    OSD_ALIGN_LEFT = 0,
+    OSD_ALIGN_CENTER,
+    OSD_ALIGN_RIGHT,
+} osdAlignment_e;
+
+// Keep the CLI array length independent of the optional items in the build.
+#define OSD_ALIGNMENT_WORDS 8
+#define OSD_ALIGNMENTS_PER_WORD 16
+STATIC_ASSERT(OSD_ITEM_COUNT <= OSD_ALIGNMENT_WORDS * OSD_ALIGNMENTS_PER_WORD, osd_alignment_overflow);
+#endif
+
 // Number of elements that existed as of MSP API 1.46 (Betaflight 4.5). MSP-query type OSD
 // consumers - the DJI V1 air unit / Caddx Vista render the OSD themselves from MSP_OSD_CONFIG -
 // stop accepting the reply once it grows beyond what 4.5 produced, so they are served a reply
@@ -422,9 +461,33 @@ typedef struct osdConfig_s {
     int8_t osd_uart;                          // serialPortIdentifier_e; SERIAL_PORT_NONE = unassigned. Bit chosen by displayPortDevice (FRSKYOSD=FUNCTION_FRSKY_OSD, else none).
     int8_t osd_custom_text_uart;              // serialPortIdentifier_e; SERIAL_PORT_NONE = unassigned.  Always maps to FUNCTION_OSD_CUSTOM_TEXT when set.
     uint8_t osd_custom_text_baud;             // baudRate_e index for osd_custom_text_uart
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    // Two bits per item in this build's MSP order. Only visibility varies by OSD profile.
+    uint32_t item_alignment[OSD_ALIGNMENT_WORDS];
+#endif
 } osdConfig_t;
 
 PG_DECLARE(osdConfig_t, osdConfig);
+
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+static inline osdAlignment_e osdGetElementAlignment(const osdConfig_t *config, unsigned item)
+{
+    const uint32_t word = config->item_alignment[item / OSD_ALIGNMENTS_PER_WORD];
+    const unsigned shift = 2 * (item % OSD_ALIGNMENTS_PER_WORD);
+    const osdAlignment_e alignment = (osdAlignment_e)((word >> shift) & 3U);
+    if (alignment == OSD_ALIGN_LEFT || alignment > OSD_ALIGN_RIGHT || osdElementIsGraphic(item) || osdElementIsSys(item)) {
+        return OSD_ALIGN_LEFT;
+    }
+    return alignment;
+}
+
+static inline void osdSetElementAlignment(osdConfig_t *config, unsigned item, osdAlignment_e alignment)
+{
+    uint32_t *word = &config->item_alignment[item / OSD_ALIGNMENTS_PER_WORD];
+    const unsigned shift = 2 * (item % OSD_ALIGNMENTS_PER_WORD);
+    *word = (*word & ~(3U << shift)) | ((uint32_t)alignment << shift);
+}
+#endif
 
 typedef struct osdElementConfig_s {
     uint16_t item_pos[OSD_ITEM_COUNT];

@@ -44,6 +44,8 @@
 
 #include "pg/vcd.h"
 
+#define MSP_OSD_MAX_STRING_LENGTH 30
+
 static displayPort_t mspDisplayPort;
 static serialPortIdentifier_e displayPortSerial;
 
@@ -110,13 +112,9 @@ static int screenSize(const displayPort_t *displayPort)
 
 static int writeString(displayPort_t *displayPort, uint8_t col, uint8_t row, uint8_t attr, const char *string)
 {
-#define MSP_OSD_MAX_STRING_LENGTH 30 // FIXME move this
     uint8_t buf[MSP_OSD_MAX_STRING_LENGTH + 4];
 
-    int len = strlen(string);
-    if (len >= MSP_OSD_MAX_STRING_LENGTH) {
-        len = MSP_OSD_MAX_STRING_LENGTH;
-    }
+    const int len = strnlen(string, MSP_OSD_MAX_STRING_LENGTH);
 
     buf[0] = MSP_DP_WRITE_STRING;
     buf[1] = row;
@@ -240,6 +238,7 @@ static const displayPortVTable_t mspDisplayPortVTable = {
 displayPort_t *displayPortMspInit(void)
 {
     displayInit(&mspDisplayPort, &mspDisplayPortVTable, DISPLAYPORT_DEVICE_TYPE_MSP);
+    mspDisplayPort.maxStringLength = MSP_OSD_MAX_STRING_LENGTH;
 
     if (displayPortProfileMsp()->useDeviceBlink) {
         mspDisplayPort.useDeviceBlink = true;

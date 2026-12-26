@@ -250,6 +250,7 @@ void displayInit(displayPort_t *instance, const displayPortVTable_t *vTable, dis
     instance->useFullscreen = false;
     instance->grabCount = 0;
     instance->deviceType = deviceType;
+    instance->maxStringLength = 0;
 
     displayBeginTransaction(instance, DISPLAY_TRANSACTION_OPT_NONE);
     displayClearScreen(instance, DISPLAY_CLEAR_WAIT);

@@ -297,6 +297,8 @@ cli_unittest_SRC := \
 
 cli_unittest_DEFINES := \
 		USE_OSD= \
+		ENABLE_OSD_ELEMENT_ALIGNMENT=1 \
+		USE_PITOT= \
 		USE_CLI= \
 		USE_MSP_CLI_COMMAND= \
 		SystemCoreClock=1000000
@@ -522,10 +524,18 @@ osd_unittest_SRC := \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/common/vector.c \
 		$(USER_DIR)/drivers/display.c \
+		$(USER_DIR)/io/displayport_msp.c \
+		$(USER_DIR)/pg/displayport_profiles.c \
+		$(USER_DIR)/pg/vcd.c \
 		$(USER_DIR)/fc/runtime_config.c
 
 osd_unittest_DEFINES := \
 		USE_OSD= \
+		USE_OSD_HD= \
+		USE_MSP_DISPLAYPORT= \
+		ENABLE_OSD_CUSTOM_TEXT=1 \
+		USE_OSD_STICK_OVERLAY= \
+		ENABLE_OSD_ELEMENT_ALIGNMENT=1 \
 		USE_GPS= \
 		USE_RTC_TIME= \
 		USE_ADC_INTERNAL=
@@ -554,6 +564,7 @@ link_quality_unittest_SRC := \
 
 link_quality_unittest_DEFINES := \
 		USE_OSD= \
+		ENABLE_OSD_ELEMENT_ALIGNMENT=1 \
 		USE_CRSF_LINK_STATISTICS= \
 		USE_RX_LINK_QUALITY_INFO=
 
