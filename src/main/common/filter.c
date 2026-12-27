@@ -379,6 +379,7 @@ FAST_CODE float laggedMovingAverageUpdate(laggedMovingAverage_t *filter, float i
     if (++filter->movingWindowIndex == filter->windowSize) {
         filter->movingWindowIndex = 0;
         filter->primed = true;
+        // Rebuild the sum from the buffer on each wrap. This stops float rounding in the running sum from accumulating.
         float resyncSum = 0.0f;
         for (uint16_t i = 0; i < filter->windowSize; i++) {
             resyncSum += filter->buf[i];
