@@ -2550,7 +2550,7 @@ static struct {
     uint8_t altitude, vario, roll, gForce, throttle, aux, lidar;
     uint8_t voltage, cellVoltage, current, power, batteryPercent, mah, wattHours;
     uint8_t rssiDbm, rfMode, linkQuality, txPower;
-    uint8_t gpsSpeed, satellites, pdop, latitude, longitude, homeDistance;
+    uint8_t gpsSpeed, satellites, pdop, latitude, longitude, homeDistance, flightDistance;
     uint8_t feedforward[XYZ_AXIS_COUNT], adjustment;
     uint8_t debug[DEBUG16_VALUE_COUNT];
 #if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
@@ -2619,6 +2619,7 @@ static int padReadout(const osdElementParms_t *element, int width, int room)
     }
     case OSD_ALTITUDE: peak = &peakWidth.altitude; break;
     case OSD_NUMERICAL_VARIO: peak = &peakWidth.vario; break;
+    // Pitch has a sign cell and two digits up to 90 degrees. Only roll can need a third digit.
     case OSD_ROLL_ANGLE: peak = &peakWidth.roll; break;
     case OSD_G_FORCE: peak = &peakWidth.gForce; prefix = 0; break;
     case OSD_THROTTLE_POS: peak = &peakWidth.throttle; break;
@@ -2670,6 +2671,7 @@ static int padReadout(const osdElementParms_t *element, int width, int room)
 #endif
         break;
     case OSD_HOME_DIST: peak = &peakWidth.homeDistance; break;
+    case OSD_FLIGHT_DIST: peak = &peakWidth.flightDistance; break;
 #if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
     case OSD_ESC_RPM:
     case OSD_ESC_RPM_FREQ:

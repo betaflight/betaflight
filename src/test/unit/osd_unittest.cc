@@ -1566,6 +1566,32 @@ TEST_F(OsdTest, CenteredAltitudeClampsToCanvas)
     sensorsClear(SENSOR_BARO);
 }
 
+TEST_F(OsdTest, PitchKeepsItsSignCellWhenRollGrows)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+    const auto previousAttitude = attitude;
+    osdElementConfigMutable()->item_pos[OSD_PITCH_ANGLE] = OSD_POS(15, 2) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_ROLL_ANGLE] = OSD_POS(15, 3) | OSD_PROFILE_1_FLAG;
+    osdSetElementAlignment(osdConfigMutable(), OSD_PITCH_ANGLE, OSD_ALIGN_RIGHT);
+    osdSetElementAlignment(osdConfigMutable(), OSD_ROLL_ANGLE, OSD_ALIGN_RIGHT);
+    osdAnalyzeActiveElements();
+
+    attitude.values.pitch = 900;
+    attitude.values.roll = 1000;
+    osdRefresh();
+    displayPortTestBufferSubstring(10, 2, "%c 90.0", SYM_PITCH);
+    displayPortTestBufferSubstring(9, 3, "%c 100.0", SYM_ROLL);
+
+    attitude.values.pitch = -5;
+    attitude.values.roll = -995;
+    osdRefresh();
+    displayPortTestBufferSubstring(10, 2, "%c-00.5", SYM_PITCH);
+    displayPortTestBufferSubstring(9, 3, "%c -99.5", SYM_ROLL);
+    attitude = previousAttitude;
+}
+
 TEST_F(OsdTest, RightAlignedHomeDistanceKeepsHdAnchorAcrossUnitChange)
 {
     osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
@@ -1598,9 +1624,22 @@ TEST_F(OsdTest, RightAlignedHomeDistanceKeepsHdAnchorAcrossUnitChange)
     displayPortTestBufferSubstring(47, 0, "%c 999%c", SYM_HOMEFLAG, SYM_M);
     displayPortTestBufferSubstring(2, 0, "%c5%c", SYM_TOTAL_DISTANCE, SYM_M);
 
+    osdSetElementAlignment(osdConfigMutable(), OSD_FLIGHT_DIST, OSD_ALIGN_CENTER);
+    osdElementConfigMutable()->item_pos[OSD_FLIGHT_DIST] = OSD_POS(20, 0) | OSD_PROFILE_1_FLAG;
+    GPS_distanceFlownInCm = 100000;
+    osdRefresh();
+    displayPortTestBufferSubstring(17, 0, "%c1.00%c", SYM_TOTAL_DISTANCE, SYM_KM);
+
+    // Setting home to the current position can reset the counter without a new arming.
+    GPS_distanceFlownInCm = 0;
+    osdRefresh();
+    displayPortTestBufferSubstring(17, 0, "%c   0%c", SYM_TOTAL_DISTANCE, SYM_M);
+    displayPortTestBufferSubstring(47, 0, "%c 999%c", SYM_HOMEFLAG, SYM_M);
+
     stateFlags &= ~GPS_FIX_HOME;
     osdRefresh();
     displayPortTestBufferSubstring(47, 0, "    %c-", SYM_HOMEFLAG);
+    displayPortTestBufferSubstring(19, 0, "%c-", SYM_TOTAL_DISTANCE);
 
     testDisplayPort.cols = UNITTEST_DISPLAYPORT_COLS;
     stateFlags = previousState;
