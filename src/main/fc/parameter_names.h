@@ -270,6 +270,8 @@
 #define PARAM_NAME_OSD_NAV_MAP_MODE "osd_nav_map_mode"
 #define PARAM_NAME_OSD_NAV_MAP_CENTRE "osd_nav_map_centre"
 #define PARAM_NAME_OSD_NAV_MAP_MIN_SCALE_M "osd_nav_map_min_scale_m"
+#define PARAM_NAME_OSD_RADAR_PEER_POS "osd_radar_peer_pos"
+#define PARAM_NAME_OSD_RADAR_HUD_POS "osd_radar_hud_pos"
 #define PARAM_NAME_RADAR_PEER_TIME "radar_peer_time"
 #define PARAM_NAME_RADAR_HUD_MAX_PEERS "radar_hud_max_peers"
 #define PARAM_NAME_RADAR_HUD_RANGE_MIN "radar_hud_range_min"
