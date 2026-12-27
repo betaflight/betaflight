@@ -2544,14 +2544,205 @@ void osdAddActiveElements(void)
 #endif
 }
 
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+// The display clears between frames. Keep only the widths, not a copy of the last readings.
+static struct {
+    uint8_t altitude, vario, roll, gForce, throttle, aux, lidar;
+    uint8_t voltage, cellVoltage, current, power, batteryPercent, mah, wattHours;
+    uint8_t rssiDbm, rfMode, linkQuality, txPower;
+    uint8_t gpsSpeed, satellites, pdop, latitude, longitude, homeDistance;
+    uint8_t feedforward[XYZ_AXIS_COUNT], adjustment;
+    uint8_t debug[DEBUG16_VALUE_COUNT];
+#if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
+    uint8_t rpm[MAX_SUPPORTED_MOTORS], frequency[MAX_SUPPORTED_MOTORS];
+#endif
+#if defined(USE_GPS) && ENABLE_FLIGHT_PLAN
+    uint8_t wpLatitude, wpLongitude, wpAltitude, wpDistance, wpEta;
+#endif
+#ifdef USE_PITOT
+    uint8_t airspeed;
+#endif
+#ifdef USE_GPS_LAP_TIMER
+    uint8_t lapTime[3];
+#endif
+} peakWidth;
+
+void osdResetValueWidths(void)
+{
+    memset(&peakWidth, 0, sizeof(peakWidth));
+}
+
+// Keep the sign with the number. Insert spaces after its icon, not before the whole readout.
+static int padField(char *value, int width, uint8_t *peak, int room)
+{
+    if (width >= *peak) {
+        *peak = width;
+        return 0;
+    }
+
+    const int padding = MIN(*peak - width, room);
+    if (padding <= 0) {
+        return 0;
+    }
+    memmove(value + padding, value, strlen(value) + 1);
+    memset(value, ' ', padding);
+    return padding;
+}
+
+static int padReadout(const osdElementParms_t *element, int width, int room)
+{
+    char *text = element->buff;
+    if (!width || text[width - 1] == SYM_HYPHEN) {
+        return 0; // No reading. Do not learn the width of a missing sensor indication.
+    }
+
+    int prefix = 1;
+    uint8_t *peak;
+    switch (element->item) {
+    case OSD_RSSI_DBM_VALUE: {
+        // The antenna suffix is not part of the signed dBm field.
+        const char *antenna = strchr(text, ':');
+        return padField(text + 1, (antenna ? antenna - text : width) - 1, &peakWidth.rssiDbm, room);
+    }
+    case OSD_LINK_QUALITY: {
+        char *separator = strchr(text, ':');
+        if (separator) {
+            const int modeWidth = separator - (text + 1);
+            const int added = padField(separator + 1, width - modeWidth - 2, &peakWidth.linkQuality, room);
+            return added + padField(text + 1, modeWidth, &peakWidth.rfMode, room - added);
+        }
+        if (width == 2) {
+            return 0; // Receivers reporting only a single digit (0-9).
+        }
+        peak = &peakWidth.linkQuality;
+        break;
+    }
+    case OSD_ALTITUDE: peak = &peakWidth.altitude; break;
+    case OSD_NUMERICAL_VARIO: peak = &peakWidth.vario; break;
+    case OSD_ROLL_ANGLE: peak = &peakWidth.roll; break;
+    case OSD_G_FORCE: peak = &peakWidth.gForce; prefix = 0; break;
+    case OSD_THROTTLE_POS: peak = &peakWidth.throttle; break;
+    case OSD_AUX_VALUE: peak = &peakWidth.aux; break;
+    case OSD_LIDAR_DIST: peak = &peakWidth.lidar; prefix = 3; break;
+    case OSD_MAIN_BATT_VOLTAGE: peak = &peakWidth.voltage; break;
+    case OSD_AVG_CELL_VOLTAGE: peak = &peakWidth.cellVoltage; break;
+    case OSD_CURRENT_DRAW: peak = &peakWidth.current; prefix = 0; break;
+    case OSD_POWER: peak = &peakWidth.power; prefix = 0; break;
+    case OSD_MAH_DRAWN: peak = &peakWidth.mah; prefix = 0; break;
+    case OSD_WATT_HOURS_DRAWN: peak = &peakWidth.wattHours; prefix = 0; break;
+    case OSD_MAIN_BATT_USAGE:
+        if (element->type < OSD_ELEMENT_TYPE_3) {
+            return 0; // Battery bar, not a percentage.
+        }
+        peak = &peakWidth.batteryPercent;
+        break;
+    case OSD_TX_UPLINK_POWER: peak = &peakWidth.txPower; break;
+    case OSD_GPS_SPEED:
+        if (text[1] == SYM_HYPHEN) {
+            return 0;
+        }
+        peak = &peakWidth.gpsSpeed;
+        break;
+    case OSD_GPS_SATS: {
+        if (text[2] == 'N') {
+            return 0;
+        }
+        char *separator = strchr(text + 4, ' ');
+        if (separator) {
+            const int countWidth = separator - (text + 2);
+            const int added = padField(separator + 1, width - countWidth - 3, &peakWidth.pdop, room);
+            return added + padField(text + 2, countWidth, &peakWidth.satellites, room - added);
+        }
+        peak = &peakWidth.satellites;
+        prefix = 2;
+        break;
+    }
+    case OSD_GPS_LAT:
+    case OSD_GPS_LON:
+#ifdef USE_GPS_PLUS_CODES
+        if (element->type == OSD_ELEMENT_TYPE_4) {
+            return 0; // Plus Codes are fixed-width text, not signed coordinates.
+        }
+#endif
+        peak = element->item == OSD_GPS_LAT ? &peakWidth.latitude : &peakWidth.longitude;
+#if OSD_FB_ENABLE_SMALLFONT
+        prefix = 3;
+#endif
+        break;
+    case OSD_HOME_DIST: peak = &peakWidth.homeDistance; break;
+#if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
+    case OSD_ESC_RPM:
+    case OSD_ESC_RPM_FREQ:
+        peak = &(element->item == OSD_ESC_RPM ? peakWidth.rpm : peakWidth.frequency)[element->elemOffsetY];
+        prefix = 0;
+        break;
+#endif
+#if defined(USE_GPS) && ENABLE_FLIGHT_PLAN
+    case OSD_WP_CURRENT_LAT: peak = &peakWidth.wpLatitude; break;
+    case OSD_WP_CURRENT_LON: peak = &peakWidth.wpLongitude; break;
+    case OSD_WP_CURRENT_ALT: peak = &peakWidth.wpAltitude; break;
+    case OSD_WP_DISTANCE: peak = &peakWidth.wpDistance; prefix = 0; break;
+    case OSD_WP_ETA: peak = &peakWidth.wpEta; prefix = 0; break;
+#endif
+#ifdef USE_PITOT
+    case OSD_AIRSPEED:
+        if (width == 4 && text[2] == SYM_HYPHEN) {
+            return 0;
+        }
+        peak = &peakWidth.airspeed;
+        prefix = 2;
+        break;
+#endif
+#ifdef USE_GPS_LAP_TIMER
+    case OSD_GPS_LAP_TIME_CURRENT:
+    case OSD_GPS_LAP_TIME_PREVIOUS:
+    case OSD_GPS_LAP_TIME_BEST3:
+        peak = &peakWidth.lapTime[element->item - OSD_GPS_LAP_TIME_CURRENT];
+        break;
+#endif
+    case OSD_ROLL_PIDS:
+    case OSD_PITCH_PIDS:
+    case OSD_YAW_PIDS:
+    case OSD_ADJUSTMENT_RANGE:
+        // The last %3d field can expand to four digits for feedforward gains.
+        prefix = width - (isdigit((unsigned char)text[width - 4]) ? 4 : 3);
+        peak = element->item == OSD_ADJUSTMENT_RANGE
+            ? &peakWidth.adjustment : &peakWidth.feedforward[element->item - OSD_ROLL_PIDS];
+        break;
+    case OSD_DEBUG:
+    case OSD_DEBUG2: {
+        // Four %5d fields. A negative five-digit value occupies a sixth cell.
+        const unsigned first = element->item == OSD_DEBUG ? 0 : 4;
+        int added = 0;
+        char *field = text + 4;
+        for (unsigned i = 0; i < 4; i++) {
+            const int length = isdigit((unsigned char)field[5]) ? 6 : 5;
+            const int padding = padField(field, length, &peakWidth.debug[first + i], room - added);
+            added += padding;
+            field += length + padding + 1;
+        }
+        return added;
+    }
+    default:
+        return 0;
+    }
+
+    return padField(text + prefix, width - prefix, peak, room);
+}
+#endif // ENABLE_OSD_ELEMENT_ALIGNMENT
+
 static void osdDisplayElement(osdElementParms_t *element)
 {
     int x = element->elemPosX + element->elemOffsetX;
 #if ENABLE_OSD_ELEMENT_ALIGNMENT
+    const int cols = element->osdDisplayPort->cols;
+    const int limit = element->osdDisplayPort->maxStringLength;
+    const int available = element->alignment == OSD_ALIGN_LEFT ? cols - x : cols;
+    const int capacity = MIN(OSD_ELEMENT_BUFFER_LENGTH - 1, limit ? MIN(available, limit) : available);
+    int width = strlen(element->buff);
+    width += padReadout(element, width, capacity - width);
     if (element->alignment != OSD_ALIGN_LEFT) {
-        const int cols = element->osdDisplayPort->cols;
-        const int limit = element->osdDisplayPort->maxStringLength;
-        const int width = strnlen(element->buff, (limit) ? MIN(cols, limit) : cols);
+        width = MIN(width, capacity);
         element->buff[width] = '\0';
         if (width > 0) {
             // X is the anchor cell. For even widths, use the right of the two middle cells.
@@ -2810,6 +3001,9 @@ void osdDrawActiveElementsBackground(displayPort_t *osdDisplayPort)
 void osdElementsInit(bool backgroundLayerFlag)
 {
     backgroundLayerSupported = backgroundLayerFlag;
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    osdResetValueWidths();
+#endif
     activeOsdElementCount = 0;
     pt1FilterInit(&batteryEfficiencyFilt, pt1FilterGain(EFFICIENCY_CUTOFF_HZ, 1.0f / osdConfig()->framerate_hz));
 }

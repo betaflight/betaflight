@@ -115,6 +115,7 @@ extern "C" {
     uint32_t simulationMahDrawn;
     float simulationWhDrawn;
     int32_t simulationAltitude;
+    int16_t simulationRssiDbm;
     int32_t simulationVerticalSpeed;
     uint16_t simulationCoreTemperature;
     bool simulationGpsHealthy;
@@ -140,8 +141,10 @@ void setDefaultSimulationState()
 
     osdConfigMutable()->enabled_stats = 0;
     osdConfigMutable()->framerate_hz = 12;
+    osdConfigMutable()->rssi_dbm_alarm = -130;
 #if ENABLE_OSD_ELEMENT_ALIGNMENT
     memset(osdConfigMutable()->item_alignment, 0, sizeof(osdConfigMutable()->item_alignment));
+    osdResetValueWidths();
 #endif
     timeConfigMutable()->tz_offsetMinutes = 0;
 
@@ -155,6 +158,7 @@ void setDefaultSimulationState()
     simulationMahDrawn = 0;
     simulationWhDrawn = 0;
     simulationAltitude = 0;
+    simulationRssiDbm = -50;
     simulationVerticalSpeed = 0;
     simulationCoreTemperature = 0;
     simulationGpsHealthy = false;
@@ -1411,6 +1415,83 @@ TEST_F(OsdTest, RightAlignedSerialTextUsesTransmittedWidth)
     testDisplayPort.cols = UNITTEST_DISPLAYPORT_COLS;
 }
 
+TEST_F(OsdTest, DebugFieldsShareOnlyTheSpareCells)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+    osdElementConfigMutable()->item_pos[OSD_DEBUG] = OSD_POS(29, 0) | OSD_PROFILE_1_FLAG;
+    osdSetElementAlignment(osdConfigMutable(), OSD_DEBUG, OSD_ALIGN_RIGHT);
+    osdAnalyzeActiveElements();
+
+    // Four negative five-digit numbers would take 31 cells. Only three can grow on this display.
+    debug[0] = -10000;
+    debug[1] = -20000;
+    debug[2] = -30000;
+    debug[3] = 4;
+    osdRefresh();
+    displayPortTestBufferSubstring(0, 0, "DBG -10000 -20000 -30000     4");
+
+    debug[0] = 1;
+    debug[1] = 2;
+    debug[2] = 3;
+    debug[3] = -12345;
+    osdRefresh();
+    displayPortTestBufferSubstring(0, 0, "DBG %6d %6d %5d %5d", 1, 2, 3, -12345);
+    memset(debug, 0, sizeof(debug));
+}
+
+TEST_F(OsdTest, RssiDbmHoldsItsWidestSignedValueUntilArming)
+{
+    for (const auto alignment : {OSD_ALIGN_LEFT, OSD_ALIGN_CENTER, OSD_ALIGN_RIGHT}) {
+        SCOPED_TRACE(alignment);
+        osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+        osdRefresh();
+        simulationTime += 4e6;
+        osdElementConfigMutable()->item_pos[OSD_RSSI_DBM_VALUE] = OSD_POS(15, 2) | OSD_PROFILE_1_FLAG;
+        osdSetElementAlignment(osdConfigMutable(), OSD_RSSI_DBM_VALUE, alignment);
+        osdAnalyzeActiveElements();
+        const int narrow = alignment == OSD_ALIGN_LEFT ? 15 : alignment == OSD_ALIGN_CENTER ? 13 : 12;
+        const int wide = alignment == OSD_ALIGN_RIGHT ? 11 : narrow;
+
+        simulationRssiDbm = -99;
+        osdRefresh();
+        displayPortTestBufferSubstring(narrow, 2, "%c-99", SYM_RSSI);
+        simulationRssiDbm = -100;
+        osdRefresh();
+        displayPortTestBufferSubstring(wide, 2, "%c-100", SYM_RSSI);
+        simulationRssiDbm = -99;
+        osdAnalyzeActiveElements();
+        osdRefresh();
+        displayPortTestBufferSubstring(wide, 2, "%c -99", SYM_RSSI);
+        simulationRssiDbm = -100;
+        osdRefresh();
+        displayPortTestBufferSubstring(wide, 2, "%c-100", SYM_RSSI);
+
+        simulationRssiDbm = -99;
+        doTestArm(false);
+        displayPortTestBufferSubstring(narrow, 2, "%c-99", SYM_RSSI);
+        doTestDisarm();
+    }
+}
+
+TEST_F(OsdTest, PeakPaddingDoesNotHideTheReadingAtTheRightEdge)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+    osdElementConfigMutable()->item_pos[OSD_RSSI_DBM_VALUE] = OSD_POS(5, 2) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+    simulationRssiDbm = -100;
+    osdRefresh();
+    displayPortTestBufferSubstring(5, 2, "%c-100", SYM_RSSI);
+
+    osdElementConfigMutable()->item_pos[OSD_RSSI_DBM_VALUE] = OSD_POS(26, 2) | OSD_PROFILE_1_FLAG;
+    simulationRssiDbm = -99;
+    osdRefresh();
+    displayPortTestBufferSubstring(26, 2, "%c-99 ", SYM_RSSI);
+}
+
 TEST_F(OsdTest, RightAlignedAltitudeKeepsUnitInPlace)
 {
     osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
@@ -1441,12 +1522,12 @@ TEST_F(OsdTest, RightAlignedAltitudeKeepsUnitInPlace)
 
     simulationAltitude = 950;
     osdRefresh();
-    displayPortTestBufferSubstring(22, 7, "   %c9.5%c", SYM_ALTITUDE, SYM_M);
+    displayPortTestBufferSubstring(22, 7, "%c   9.5%c", SYM_ALTITUDE, SYM_M);
 
     // The start of the readout must not wrap past column zero.
     osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(1, 7) | OSD_PROFILE_1_FLAG;
     osdRefresh();
-    displayPortTestBufferSubstring(0, 7, "%c9.5%c", SYM_ALTITUDE, SYM_M);
+    displayPortTestBufferSubstring(0, 7, "%c   9.5%c", SYM_ALTITUDE, SYM_M);
 
     // Keep the sign and all digits visible when there is not enough room to the left.
     osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(4, 7) | OSD_PROFILE_1_FLAG;
@@ -1455,7 +1536,7 @@ TEST_F(OsdTest, RightAlignedAltitudeKeepsUnitInPlace)
     displayPortTestBufferSubstring(0, 7, "%c-123.5%c", SYM_ALTITUDE, SYM_M);
     simulationAltitude = 950;
     osdRefresh();
-    displayPortTestBufferSubstring(0, 7, "%c9.5%c   ", SYM_ALTITUDE, SYM_M);
+    displayPortTestBufferSubstring(0, 7, "%c   9.5%c", SYM_ALTITUDE, SYM_M);
     sensorsClear(SENSOR_BARO);
 }
 
@@ -1511,6 +1592,11 @@ TEST_F(OsdTest, RightAlignedHomeDistanceKeepsHdAnchorAcrossUnitChange)
     GPS_distanceToHome = 1000;
     osdRefresh();
     displayPortTestBufferSubstring(47, 0, "%c1.00%c", SYM_HOMEFLAG, SYM_KM);
+
+    GPS_distanceToHome = 999;
+    osdRefresh();
+    displayPortTestBufferSubstring(47, 0, "%c 999%c", SYM_HOMEFLAG, SYM_M);
+    displayPortTestBufferSubstring(2, 0, "%c5%c", SYM_TOTAL_DISTANCE, SYM_M);
 
     stateFlags &= ~GPS_FIX_HOME;
     osdRefresh();
@@ -1902,11 +1988,19 @@ TEST_F(OsdTest, TestBatteryUsageCapacityZero)
     displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
     simulationBatteryPercentage = 42;
     osdRefresh();
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    displayPortTestBufferSubstring(2, 1, "%c 58%%", SYM_MAH);
+#else
     displayPortTestBufferSubstring(2, 1, "%c58%%", SYM_MAH);
+#endif
     displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
     simulationBatteryPercentage = 100;
     osdRefresh();
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    displayPortTestBufferSubstring(2, 1, "%c  0%%", SYM_MAH);
+#else
     displayPortTestBufferSubstring(2, 1, "%c0%%", SYM_MAH);
+#endif
 
     // TYPE 1
     osdElementConfigMutable()->item_pos[OSD_MAIN_BATT_USAGE] =
@@ -2241,6 +2335,11 @@ extern "C" {
     }
 
     uint16_t getRssi(void) { return rssi; }
+
+#ifdef USE_RX_RSSI_DBM
+    int16_t getRssiDbm(void) { return simulationRssiDbm; }
+    int8_t getActiveAntenna(void) { return 0; }
+#endif
 
     uint8_t getRssiPercent(void) { return scaleRange(rssi, 0, RSSI_MAX_VALUE, 0, 100); }
 

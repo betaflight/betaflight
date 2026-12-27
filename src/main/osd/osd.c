@@ -1281,6 +1281,9 @@ STATIC_UNIT_TESTED bool osdProcessStats1(timeUs_t currentTimeUs)
             osdStatsEnabled = false;
             osdStatsVisible = false;
             osdResetStats();
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+            osdResetValueWidths();
+#endif
             resumeRefreshAt = osdShowArmed() + currentTimeUs;
         } else if (isSomeStatEnabled()
                    && !suppressStatsDisplay

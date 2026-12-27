@@ -70,6 +70,9 @@ bool osdDrawNextActiveElement(displayPort_t *osdDisplayPort);
 bool osdDisplayActiveElement(void);
 void osdDrawActiveElementsBackground(displayPort_t *osdDisplayPort);
 void osdElementsInit(bool backgroundLayerFlag);
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+void osdResetValueWidths(void);
+#endif
 void osdSyncBlink(timeUs_t currentTimeUs);
 void osdResetAlarms(void);
 void osdUpdateAlarms(void);
