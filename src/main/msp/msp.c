@@ -238,7 +238,7 @@ RAM_CODE mspDescriptor_t mspDescriptorAlloc(void)
 
 static uint32_t mspArmingDisableFlags = 0;
 
-#if !ENABLE_SIMULATOR
+#if ENABLE_MSP_ARMING_DISABLE
 RAM_CODE static void mspArmingDisableByDescriptor(mspDescriptor_t desc)
 {
     mspArmingDisableFlags |= (1 << desc);
@@ -4165,7 +4165,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                 disableRunawayTakeoff = sbufReadU8(src);
             }
             if (command) {
-#if !ENABLE_SIMULATOR // In simulator mode we can safely arm with MSP link.
+#if ENABLE_MSP_ARMING_DISABLE
                 mspArmingDisableByDescriptor(srcDesc);
                 setArmingDisabled(ARMING_DISABLED_MSP);
                 if (ARMING_FLAG(ARMED)) {

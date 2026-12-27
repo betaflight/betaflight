@@ -27,8 +27,6 @@ VPATH := $(VPATH):$(USER_DIR):$(TEST_DIR)
 #   <test_name>_SRC
 #   <test_name>_DEFINES
 #   <test_name>_INCLUDE_DIRS
-#   <test_name>_EXPAND (run for each target, call the above with target as $1)
-#   <test_name>_BLACKLIST (targets to exclude from an expanded test's run)
 
 alignsensor_unittest_SRC := \
 		$(USER_DIR)/sensors/boardalignment.c \
@@ -92,7 +90,7 @@ arming_prevention_unittest_DEFINES := \
             USE_GPS_RESCUE=
 
 atomic_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(TEST_DIR)/atomic_unittest_c.c
 
 beeper_unittest_SRC := \
@@ -243,7 +241,7 @@ bus_i2c_busdev_unittest_DEFINES := \
 		I2CDEV_COUNT=3
 
 bus_spi_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/drivers/bus_spi.c \
 		$(USER_DIR)/drivers/accgyro/accgyro_mpu.c
 
@@ -279,6 +277,14 @@ blackbox_encoding_unittest_SRC :=  \
 		$(USER_DIR)/common/encoding.c \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c
+
+blackbox_sdcard_unittest_SRC :=  \
+		$(USER_DIR)/blackbox/blackbox_io.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/io/asyncfatfs/fat_standard.c
+
+blackbox_sdcard_unittest_DEFINES := \
+		USE_SDCARD=
 
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
@@ -471,7 +477,7 @@ maths_unittest_SRC := \
 
 
 motor_output_unittest_SRC := \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/drivers/dshot.c
 
 motor_output_unittest_DEFINES := \
@@ -527,6 +533,7 @@ osd_unittest_SRC := \
 		$(USER_DIR)/fc/runtime_config.c
 
 osd_unittest_DEFINES := \
+		USE_BLACKBOX= \
 		USE_OSD= \
 		USE_GPS= \
 		USE_RTC_TIME= \
@@ -650,6 +657,19 @@ rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/rx/sumd.c
 
+rx_udp_unittest_SRC := \
+		$(USER_DIR)/rx/rx.c \
+		$(USER_DIR)/fc/rc_modes.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/pg/rx.c
+
+rx_udp_unittest_DEFINES := \
+		ENABLE_RX_UDP=1 \
+		USE_RX_LINK_QUALITY_INFO= \
+		SIMULATOR_MAX_RC_CHANNELS=16
+
 rx_xbus_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
@@ -662,7 +682,15 @@ scheduler_unittest_SRC := \
 		$(TEST_DIR)/scheduler_stubs.c
 
 scheduler_unittest_DEFINES := \
-		USE_OSD=
+		USE_OSD= \
+		SCHEDULER_GYRO_SPIN_WAIT=0 \
+		TASK_QUEUE_RESERVE=1
+
+scheduler_gyro_catch_up_unittest_SRC := $(scheduler_unittest_SRC)
+
+scheduler_gyro_catch_up_unittest_DEFINES := \
+		$(scheduler_unittest_DEFINES) \
+		SCHED_GYRO_CATCH_UP_PERIODS=4
 
 serial_feature_map_unittest_SRC := \
 		$(USER_DIR)/io/serial_feature_map.c
@@ -734,6 +762,12 @@ sitl_attitude_unittest_SRC := \
 sitl_attitude_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
+sitl_dshot_unittest_SRC := \
+		$(TEST_DIR)/sitl_dshot_unittest_c.c
+
+sitl_dshot_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
@@ -744,6 +778,12 @@ sitl_rate_unittest_SRC := \
 		$(TEST_DIR)/sitl_rate_unittest_c.c
 
 sitl_rate_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
+sitl_sensors_unittest_SRC := \
+		$(TEST_DIR)/sitl_sensors_unittest_c.c
+
+sitl_sensors_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
 telemetry_crsf_unittest_SRC := \
@@ -766,7 +806,7 @@ telemetry_crsf_unittest_DEFINES := \
 
 telemetry_crsf_msp_unittest_SRC := \
 		$(USER_DIR)/rx/crsf.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/common/printf.c \
@@ -840,6 +880,7 @@ telemetry_mavlink_remote_arm_unittest_SRC := \
 
 telemetry_mavlink_remote_arm_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
+		USE_SERIALRX_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
@@ -859,7 +900,7 @@ telemetry_mavlink_link_unittest_DEFINES := \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
-		ENABLE_REMOTE_ARM=0
+		ENABLE_REMOTE_ARM=1
 
 telemetry_mavlink_guided_unittest_C_FLAGS := -ffast-math
 
@@ -876,7 +917,8 @@ telemetry_mavlink_guided_unittest_DEFINES := \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
 		ENABLE_REMOTE_ARM=1 \
 		ENABLE_FLIGHT_PLAN=1 \
-		USE_POSITION_HOLD=
+		USE_POSITION_HOLD= \
+		USE_SERIALRX_MAVLINK=
 
 telemetry_mavlink_mission_unittest_C_FLAGS := -ffast-math
 
@@ -1223,7 +1265,7 @@ rx_spi_expresslrs_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
 		$(USER_DIR)/rx/expresslrs.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 
 rx_spi_expresslrs_unittest_DEFINES := \
 		USE_RX_SPI= \
@@ -1235,7 +1277,7 @@ rx_spi_expresslrs_v4_unittest_SRC := \
         $(USER_DIR)/pg/rx_spi_expresslrs.c \
 		$(USER_DIR)/rx/expresslrs_common.c \
 		$(USER_DIR)/rx/expresslrs.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 
 rx_spi_expresslrs_v4_unittest_DEFINES := \
 		USE_RX_SPI= \
@@ -1254,7 +1296,7 @@ rx_spi_expresslrs_telemetry_unittest_SRC := \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/rx/expresslrs_telemetry.c \
-		$(USER_DIR)/build/atomic.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/telemetry/msp_shared.c \
 
 rx_spi_expresslrs_telemetry_unittest_DEFINES := \
@@ -1278,6 +1320,17 @@ vtx_msp_unittest_DEFINES := \
 		USE_VTX_CONTROL= \
 		USE_VTX_TABLE= \
 		USE_VTX_MSP=
+
+vtx_rtc6705_unittest_SRC := \
+		$(USER_DIR)/drivers/vtx_rtc6705.c
+
+vtx_rtc6705_unittest_DEFINES := \
+		USE_VTX_RTC6705= \
+		USE_VTX_RTC6705_SOFTSPI= \
+		ENABLE_RTC6705_DYNAMIC_POWER_CTRL=1 \
+		USE_SPI= \
+		SPIDEV_COUNT=1 \
+		MAX_SPI_PIN_SEL=1
 
 um32_uart_bidir_unittest_SRC := \
         $(TEST_DIR)/um32_uart_bidir_test.c \
@@ -1331,6 +1384,7 @@ COMMON_FLAGS = \
 	-Wall -Wextra  \
 	$(OPTIMIZE) \
 	-DUNIT_TEST \
+	-DHOSTED_BUILD \
 	-isystem $(GTEST_DIR)/inc \
 	-MMD -MP \
 	-pipe
@@ -1419,12 +1473,10 @@ endif
 # Gather up all of the tests.
 TEST_SRCS = $(sort $(wildcard $(TEST_DIR)/*.cc))
 TEST_BASENAMES = $(TEST_SRCS:$(TEST_DIR)/%.cc=%)
-TESTS_TARGET_SPECIFIC = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),$(test)))
 
-TESTS = $(foreach test,$(TEST_BASENAMES),$(if $($(test)_EXPAND),,$(test)))
+TESTS = $(TEST_BASENAMES)
 TESTS += $(addprefix accgyro_spi_lsm6dsv16x_unittest.,16x 32x 320x)
 TESTS += $(addprefix um32_uart_bidir_unittest.,nopulldown no_board_bias no_board_bias_nopulldown)
-TESTS_ALL = $(TESTS)
 
 # All Google Test headers.  Usually you shouldn't change this
 # definition.
@@ -1437,14 +1489,13 @@ include $(MAKE_SCRIPT_DIR)/build_verbosity.mk
 
 # House-keeping build targets.
 
-## test        : Build and run the non target specific Unit Tests (default goal)
-test: check-pg-ids $(TESTS:%=test_%)
+## test        : Build and run all Unit Tests, the PG ID check and the CH32 regression tests (default goal)
+test: check-pg-ids test-ch32 $(TESTS:%=test_%)
 
-## test-all : Build and run all Unit Tests
-test-all: $(TESTS_ALL:%=test_%)
-
-## test-representative : Build and run a representative subset of the Unit Tests (i.e. run every expanded test only for the first target)
-test-representative: $(TESTS_REPRESENTATIVE:%=test_%)
+## test-all    : Alias of 'test'
+## test-representative : Alias of 'test'
+.PHONY: test-all test-representative
+test-all test-representative: test
 
 ## junittest   : Build and run the Unit Tests, producing Junit XML result files."
 junittest: EXEC_OPTS = "--gtest_output=xml:$<_results.xml"
@@ -1624,15 +1675,7 @@ test_$1: $(OBJECT_DIR)/$1/$(basename $1)
 endef
 
 
-ifeq ($(MAKECMDGOALS),test-all)
-    $(eval $(foreach test,$(TESTS_ALL),$(call test-specific-stuff,$(test))))
-else
-    ifeq ($(MAKECMDGOALS),test-representative)
-        $(eval $(foreach test,$(TESTS_REPRESENTATIVE),$(call test-specific-stuff,$(test))))
-    else
-        $(eval $(foreach test,$(TESTS),$(call test-specific-stuff,$(test))))
-    endif
-endif
+$(eval $(foreach test,$(TESTS),$(call test-specific-stuff,$(test))))
 
-$(foreach test,$(TESTS_ALL),$(if $($(basename $(test))_SRC),,$(error \
+$(foreach test,$(TESTS),$(if $($(basename $(test))_SRC),,$(error \
 	Test 'unit/$(basename $(test)).cc' has no '$(basename $(test))_SRC' variable defined)))

@@ -166,17 +166,20 @@ static bool isRepeatOfAcceptedLastItem(const mavlink_message_t *msg, const mavli
 }
 
 // The stored mission flies unless the executor is off, an injected plan (guided, rescue,
-// geofence return) has taken over, or the mission it finished has been replaced; then the
-// cursor is where the mission resumes.
+// geofence return) other than the return an RTL item flies has taken over, or the mission it
+// finished has been replaced; then the cursor is where the mission resumes.
 static bool missionFlying(void)
 {
-    return flightPlanNavIsActive() && !flightPlanNavIsInjectedPlanActive()
+    return flightPlanNavIsActive() && (!flightPlanNavIsInjectedPlanActive() || flightPlanNavIsMissionReturning())
         && (flightPlanNavGetState() != FP_NAV_COMPLETE || flightPlanNavIsMissionComplete());
 }
 
 static uint8_t missionCursor(void)
 {
-    return missionFlying() ? flightPlanNavGetCurrentIndex() : flightPlanNavGetMissionIndex();
+    if (missionFlying() && !flightPlanNavIsMissionReturning()) {
+        return flightPlanNavGetCurrentIndex();
+    }
+    return flightPlanNavGetMissionIndex();
 }
 
 static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t seq)
@@ -239,6 +242,10 @@ static void sendMissionItem(uint8_t partnerSys, uint8_t partnerComp, uint16_t se
     case WAYPOINT_TYPE_YAW_RATE:
         command = MAV_CMD_NAV_SET_YAW_SPEED;
         param2 = (float)wp->speed;
+        lat = 0; lon = 0; zM = 0.0f;
+        break;
+    case WAYPOINT_TYPE_RTL:
+        command = MAV_CMD_NAV_RETURN_TO_LAUNCH;
         lat = 0; lon = 0; zM = 0.0f;
         break;
     case WAYPOINT_TYPE_FLYOVER:
@@ -316,23 +323,16 @@ static bool param4MayBeNan(uint16_t command)
 static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t *wp,
                                 uint8_t *resultOut)
 {
-    if (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH) {
-        // The flight-plan executor has no RTL waypoint.  Accepting and then
-        // discarding this item makes the uploaded mission silently stop at the
-        // preceding waypoint instead of returning home.
-        *resultOut = MAV_MISSION_UNSUPPORTED;
-        return false;
-    }
-
-    // Modifier commands carry no horizontal position; the generic lat/lon range
+    // Modifier commands and RTL carry no horizontal position; the generic lat/lon range
     // check and frame-based alt decode are skipped (with ALT_CHANGE pulling alt
-    // explicitly below). DELAY / SET_YAW_SPEED ignore all coord fields.
-    const bool isModifier = (it->command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT)
+    // explicitly below). DELAY / SET_YAW_SPEED / RTL ignore all coord fields.
+    const bool noPosition = (it->command == MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT)
                          || (it->command == MAV_CMD_NAV_DELAY)
-                         || (it->command == MAV_CMD_NAV_SET_YAW_SPEED);
+                         || (it->command == MAV_CMD_NAV_SET_YAW_SPEED)
+                         || (it->command == MAV_CMD_NAV_RETURN_TO_LAUNCH);
 
     int32_t altCm = 0;
-    if (!isModifier) {
+    if (!noPosition) {
         if (!decodeFrameAltCm(it->frame, it->z, &altCm, resultOut)) {
             return false;
         }
@@ -352,8 +352,8 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
         return false;
     }
 
-    wp->latitude = isModifier ? 0 : it->x;
-    wp->longitude = isModifier ? 0 : it->y;
+    wp->latitude = noPosition ? 0 : it->x;
+    wp->longitude = noPosition ? 0 : it->y;
     wp->altitude = altCm;
     wp->speed = 0;
     wp->duration = 0;
@@ -458,6 +458,9 @@ static bool mapMavCmdToWaypoint(const mavlink_mission_item_int_t *it, waypoint_t
         wp->duration = (ds >= UINT16_MAX) ? UINT16_MAX : (uint16_t)ds;
         break;
     }
+    case MAV_CMD_NAV_RETURN_TO_LAUNCH:
+        wp->type = WAYPOINT_TYPE_RTL;
+        break;
     case MAV_CMD_NAV_SET_YAW_SPEED:
         // Modifier: yaw-rate cap. Stored + round-tripped now; executor
         // consumption is gated on yaw control during AUTOPILOT_MODE landing,

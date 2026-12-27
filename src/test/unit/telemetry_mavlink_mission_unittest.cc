@@ -32,7 +32,11 @@ extern "C" {
     #include "pg/autopilot.h"
     #include "pg/flight_plan.h"
     #include "flight/flight_plan_nav.h"
+    #include "pg/pg_ids.h"
     #include "telemetry/mavlink_mission.h"
+    #include "pg/mavlink_gcs.h"
+
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
 
     uint16_t flightModeFlags = 0;
     uint8_t stateFlags = 0;
@@ -49,6 +53,7 @@ extern "C" {
     static bool s_navMissionPaused = false;
     static bool s_navFlyingMission = false;
     static bool s_navMissionComplete = false;
+    static bool s_navMissionReturning = false;
     static int s_setCurrentArg = -1;
     static int s_saveCalls = 0;
     static uint32_t s_millis = 0;
@@ -62,6 +67,7 @@ extern "C" {
     bool flightPlanNavIsMissionPaused(void) { return s_navMissionPaused; }
     bool flightPlanNavIsFlyingMission(void) { return s_navFlyingMission; }
     bool flightPlanNavIsMissionComplete(void) { return s_navMissionComplete; }
+    bool flightPlanNavIsMissionReturning(void) { return s_navMissionReturning; }
     bool flightPlanNavSetCurrentIndex(uint8_t index) { s_setCurrentArg = index; return true; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn fn) { s_reachedListener = fn; }
 
@@ -108,6 +114,8 @@ protected:
         flightPlanConfig_t *plan = flightPlanConfigMutable();
         memset(plan, 0, sizeof(*plan));
 
+        mavlinkGcsConfigMutable()->fcSysid = 1;
+
         s_navActive = false;
         s_navInjected = false;
         s_navState = FP_NAV_IDLE;
@@ -116,6 +124,7 @@ protected:
         s_navMissionPaused = false;
         s_navFlyingMission = false;
         s_navMissionComplete = false;
+        s_navMissionReturning = false;
         s_setCurrentArg = -1;
         mavMissionSaveIfDisarmed();
         s_saveCalls = 0;
@@ -250,19 +259,29 @@ TEST_F(MavlinkMissionTest, ARejectedCountKeepsTheAckForARepeatedLastItem)
     EXPECT_EQ(a.type, MAV_MISSION_ACCEPTED);
 }
 
-TEST_F(MavlinkMissionTest, UploadRejectsUnsupportedReturnToLaunch)
+TEST_F(MavlinkMissionTest, UploadStoresReturnToLaunch)
 {
     sendCount(2);
     sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
-    sendItem(1, MAV_CMD_NAV_RETURN_TO_LAUNCH, 2);
+    mavlink_message_t msg;
+    mavlink_msg_mission_item_int_pack(GCS_SYS, GCS_COMP, &msg,
+        1, 0, 1, MAV_FRAME_MISSION, MAV_CMD_NAV_RETURN_TO_LAUNCH, 0, 1,
+        0.0f, 0.0f, 0.0f, 0.0f, 123, 456, 78.0f, MAV_MISSION_TYPE_MISSION);
+    feed(msg);
 
     const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
     ASSERT_NE(ack, nullptr);
     mavlink_mission_ack_t result;
     mavlink_msg_mission_ack_decode(ack, &result);
-    EXPECT_EQ(result.type, MAV_MISSION_UNSUPPORTED);
-    EXPECT_EQ(flightPlanConfig()->waypointCount, 0);
-    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(result.type, MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(s_saveCalls, 1);
+
+    const flightPlanConfig_t *plan = flightPlanConfig();
+    ASSERT_EQ(plan->waypointCount, 2);
+    EXPECT_EQ(plan->waypoints[1].type, WAYPOINT_TYPE_RTL);
+    EXPECT_EQ(plan->waypoints[1].latitude, 0);
+    EXPECT_EQ(plan->waypoints[1].longitude, 0);
+    EXPECT_EQ(plan->waypoints[1].altitude, 0);
 }
 
 TEST_F(MavlinkMissionTest, RejectedUploadKeepsPreviousMission)
@@ -275,7 +294,7 @@ TEST_F(MavlinkMissionTest, RejectedUploadKeepsPreviousMission)
 
     sendCount(2);
     sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 700, 800, 30.0f);
-    sendItem(1, MAV_CMD_NAV_RETURN_TO_LAUNCH, 2);
+    sendItem(1, MAV_CMD_NAV_ROI, 2);
 
     const mavlink_message_t *ack = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
     ASSERT_NE(ack, nullptr);
@@ -643,6 +662,32 @@ TEST_F(MavlinkMissionTest, DownloadEncodesWaypointsRoundTrip)
     EXPECT_EQ(requestItem(2), MAV_CMD_NAV_LAND);
 }
 
+TEST_F(MavlinkMissionTest, DownloadSendsReturnToLaunchWithoutCoordinates)
+{
+    flightPlanConfig_t *plan = flightPlanConfigMutable();
+    plan->waypointCount = 2;
+    plan->waypoints[0] = makeWaypoint(100, 200, 2000, WAYPOINT_TYPE_FLYBY);
+    plan->waypoints[1] = makeWaypoint(300, 400, 500, WAYPOINT_TYPE_RTL);
+
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    mavlink_message_t req;
+    mavlink_msg_mission_request_int_pack(GCS_SYS, GCS_COMP, &req, 1, 0, 0, MAV_MISSION_TYPE_MISSION);
+    feed(req);
+    mavlink_msg_mission_request_int_pack(GCS_SYS, GCS_COMP, &req, 1, 0, 1, MAV_MISSION_TYPE_MISSION);
+    feed(req);
+    const mavlink_message_t *item = lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT);
+    ASSERT_NE(item, nullptr);
+    mavlink_mission_item_int_t it;
+    mavlink_msg_mission_item_int_decode(item, &it);
+    EXPECT_EQ(it.seq, 1);
+    EXPECT_EQ(it.command, MAV_CMD_NAV_RETURN_TO_LAUNCH);
+    EXPECT_EQ(it.x, 0);
+    EXPECT_EQ(it.y, 0);
+    EXPECT_EQ(it.z, 0.0f);
+}
+
 TEST_F(MavlinkMissionTest, DownloadGivesTheRadiusTheOrbitIsFlownAt)
 {
     flightPlanConfig_t *plan = flightPlanConfigMutable();
@@ -722,6 +767,27 @@ TEST_F(MavlinkMissionTest, MissionCurrentShowsWhereAnInjectedPlanResumesTheMissi
     EXPECT_EQ(mc.mission_mode, 2);
 }
 
+TEST_F(MavlinkMissionTest, MissionCurrentStaysOnTheReturnToLaunchItemWhileItsReturnFlies)
+{
+    flightPlanConfigMutable()->waypointCount = 3;
+    s_navActive = true;
+    s_navInjected = true;
+    s_navMissionReturning = true;
+    s_navState = FP_NAV_TARGETING;
+    s_navIndex = 0;
+    s_navMissionIndex = 2;
+    s_navMissionPaused = true;
+
+    mavMissionSendCurrent();
+    const mavlink_message_t *cur = lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT);
+    ASSERT_NE(cur, nullptr);
+    mavlink_mission_current_t mc;
+    mavlink_msg_mission_current_decode(cur, &mc);
+    EXPECT_EQ(mc.seq, 2);
+    EXPECT_EQ(mc.mission_state, MISSION_STATE_ACTIVE);
+    EXPECT_EQ(mc.mission_mode, 1);
+}
+
 TEST_F(MavlinkMissionTest, MissionCurrentWhileTheModeIsOff)
 {
     flightPlanConfigMutable()->waypointCount = 3;
@@ -793,4 +859,16 @@ TEST_F(MavlinkMissionTest, SetCurrentDispatchesAndEchoesCursor)
 
     EXPECT_EQ(s_setCurrentArg, 2);
     EXPECT_NE(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
+}
+
+TEST_F(MavlinkMissionTest, RequestListFollowsMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    mavlink_message_t list;
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 1, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_COUNT), 0);
+    mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &list, 7, 0, MAV_MISSION_TYPE_MISSION);
+    feed(list);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_COUNT), 1);
 }

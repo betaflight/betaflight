@@ -166,7 +166,7 @@ STATIC_UNIT_TESTED void imuComputeRotationMatrix(void)
     rMat.m[NWU_U][Y] = 2.0f * (qP.yz - -qP.wx);
     rMat.m[NWU_U][Z] = 1.0f - 2.0f * qP.xx - 2.0f * qP.yy;
 
-#if ENABLE_SIMULATOR && !defined(USE_IMU_CALC) && !defined(SET_IMU_FROM_EULER) && !ENABLE_GAZEBO_BRIDGE
+#if !defined(USE_IMU_CALC) && !defined(SET_IMU_FROM_EULER) && !ENABLE_GAZEBO_BRIDGE
     // Legacy simulator bridges (X-Plane, RealFlight) send a quaternion with
     // mirrored pitch/yaw; flipping these two elements patches the Euler
     // extraction for them, at the price of rMat no longer being a proper
@@ -736,7 +736,7 @@ STATIC_UNIT_TESTED void imuComputeQuaternionFromRPY(int16_t initialRoll, int16_t
 }
 #endif
 
-#if ENABLE_SIMULATOR && !defined(USE_IMU_CALC)
+#if !defined(USE_IMU_CALC)
 static void imuCalculateEstimatedAttitude(timeUs_t currentTimeUs)
 {
     // Attitude is ground truth from the simulator, so heading is valid by
@@ -960,7 +960,7 @@ void getQuaternion(quaternion_t *quat)
    quat->z = q.z;
 }
 
-#if ENABLE_SIMULATOR
+#if !defined(USE_IMU_CALC)
 void imuSetAttitudeRPY(float roll, float pitch, float yaw)
 {
     IMU_LOCK;

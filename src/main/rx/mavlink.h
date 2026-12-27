@@ -35,4 +35,5 @@ typedef struct mavlinkRxQueue_s {
 } mavlinkRxQueue_t;
 bool mavlinkGetNextQueueMessage(mavlink_message_t *msg, timeMs_t *rxTimeMs);
 void mavlinkRxHandleManualControl(const mavlink_message_t *msg);
+bool mavlinkRxOnGcsNeutral(void);
 #endif

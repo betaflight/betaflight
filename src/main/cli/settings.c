@@ -521,8 +521,21 @@ const char* const lookupTableFeedforwardAveraging[] = {
 };
 
 static const char* const lookupTableDshotBitbangedTimer[] = {
+#ifdef DSHOT_BITBANGED_TIMER_NAMES
+    DSHOT_BITBANGED_TIMER_NAMES
+#else
     "AUTO", "TIM1", "TIM8"
+#endif
 };
+
+#ifdef DSHOT_BITBANGED_TIMER_NAMES
+// CLI dumps made before the platform used its own timer names still say TIM1 / TIM8
+const lookupAlias_t lookupAliases[] = {
+    { TABLE_DSHOT_BITBANGED_TIMER, DSHOT_BITBANGED_TIMER_TIM1, "TIM1" },
+    { TABLE_DSHOT_BITBANGED_TIMER, DSHOT_BITBANGED_TIMER_TIM8, "TIM8" },
+};
+const uint8_t lookupAliasCount = ARRAYLEN(lookupAliases);
+#endif
 
 const char * const lookupTableOsdDisplayPortDevice[] = {
     "NONE", "AUTO", "MAX7456", "MSP", "FRSKYOSD", "FBOSD"
@@ -975,6 +988,7 @@ const clivalue_t valueTable[] = {
 // PG_BLACKBOX_CONFIG
 #ifdef USE_BLACKBOX
     { "blackbox_sample_rate",       VAR_UINT8  | MASTER_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_BLACKBOX_SAMPLE_RATE }, PG_BLACKBOX_CONFIG, offsetof(blackboxConfig_t, sample_rate) },
+    { "blackbox_log_number_start",  VAR_UINT32 | MASTER_VALUE, .config.u32Max = BLACKBOX_LOG_NUMBER_MAX, PG_BLACKBOX_CONFIG, offsetof(blackboxConfig_t, log_number_start) },
     { "blackbox_device",            VAR_UINT8  | HARDWARE_VALUE | MODE_LOOKUP, .config.lookup = { TABLE_BLACKBOX_DEVICE }, PG_BLACKBOX_CONFIG, offsetof(blackboxConfig_t, device) },
     { "blackbox_disable_pids",      VAR_UINT32 | MASTER_VALUE | MODE_BITSET, .config.bitpos = FLIGHT_LOG_FIELD_SELECT_PID,   PG_BLACKBOX_CONFIG, offsetof(blackboxConfig_t, fields_disabled_mask) },
     { "blackbox_disable_rc",        VAR_UINT32 | MASTER_VALUE | MODE_BITSET, .config.bitpos = FLIGHT_LOG_FIELD_SELECT_RC_COMMANDS,   PG_BLACKBOX_CONFIG, offsetof(blackboxConfig_t, fields_disabled_mask) },
@@ -1590,6 +1604,7 @@ const clivalue_t valueTable[] = {
     { "mavlink_extra1_rate", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 50 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_extra1_rate) },
     { "mavlink_extra2_rate", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 50 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_extra2_rate) },
     { "mavlink_extra3_rate", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 50 }, PG_TELEMETRY_CONFIG, offsetof(telemetryConfig_t, mavlink_extra3_rate) },
+    { "mavlink_sysid", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 255 }, PG_MAVLINK_GCS_CONFIG, offsetof(mavlinkGcsConfig_t, fcSysid) },
     { "mavlink_gcs_sysid", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 0, 255 }, PG_MAVLINK_GCS_CONFIG, offsetof(mavlinkGcsConfig_t, sysid) },
 #if ENABLE_MAVLINK_GCS_FAILSAFE
     { "mavlink_gcs_fs_timeout", VAR_UINT8 | MASTER_VALUE, .config.minmaxUnsigned = { 1, 60 }, PG_MAVLINK_GCS_CONFIG, offsetof(mavlinkGcsConfig_t, failsafeTimeoutS) },
@@ -1748,6 +1763,7 @@ const clivalue_t valueTable[] = {
     { "osd_home_dist_pos",          VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_HOME_DIST]) },
     { "osd_flight_dist_pos",        VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_FLIGHT_DIST]) },
     { "osd_compass_bar_pos",        VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_COMPASS_BAR]) },
+    { "osd_decimal_compass_bar_pos",VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_DECIMAL_COMPASS_BAR]) },
     { "osd_altitude_pos",           VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_ALTITUDE]) },
     { "osd_pid_roll_pos",           VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_ROLL_PIDS]) },
     { "osd_pid_pitch_pos",          VAR_UINT16  | MASTER_VALUE, .config.minmaxUnsigned = { 0, OSD_POSCFG_MAX }, PG_OSD_ELEMENT_CONFIG, offsetof(osdElementConfig_t, item_pos[OSD_PITCH_PIDS]) },

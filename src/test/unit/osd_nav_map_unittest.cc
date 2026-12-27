@@ -48,7 +48,6 @@ extern "C" {
     #include "pg/osd_nav_map.h"
 
     void navTrailIngestPosition(const vector2_t *posCm);
-    void navTrailResetStateForTest(void);
 
     // test control knobs consumed by the stubs at the bottom of this file
     extern bool testFlightPlanNavActive;
