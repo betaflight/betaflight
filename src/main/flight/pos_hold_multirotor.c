@@ -111,6 +111,7 @@ void updatePosHold(timeUs_t currentTimeUs)
 
     if (gpsRescueStarting && posHold.isEnabled) {
         initPositionHold();
+        autopilotDisableYawControl();
     }
 
     if (FLIGHT_MODE(POS_HOLD_MODE) || gpsRescueActive) {

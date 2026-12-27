@@ -756,6 +756,29 @@ TEST_F(PosHoldTest, LowerStopThresholdBrakesForLonger)
     debugMode = DEBUG_NONE;
 }
 
+TEST_F(PosHoldTest, GpsRescueFromPosHoldDoesNotSteerToAStaleHeading)
+{
+    initAndSettleAt(0.0f, 0.0f, 2150);
+    armingFlags = ARMED;
+    autopilotSetYawTarget(0.0f);
+
+    flightModeFlags = POS_HOLD_MODE;
+    for (int i = 0; i < SETTLE_ITERATIONS; i++) {
+        updatePosHold(0);
+    }
+    EXPECT_NEAR(autopilotGetYawRate(), 0.0f, 0.1f);
+
+    flightModeFlags = GPS_RESCUE_MODE;
+    updatePosHold(0);
+    EXPECT_NEAR(autopilotGetYawRate(), 0.0f, 0.1f);
+
+    autopilotSetYawTarget(235.0f);
+    for (int i = 0; i < SETTLE_ITERATIONS; i++) {
+        updatePosHold(0);
+    }
+    EXPECT_LT(autopilotGetYawRate(), -1.0f);
+}
+
 // TASK_POSHOLD runs at the flow sensor's rate, which is not POSHOLD_TASK_RATE_HZ,
 // so the braking phase has to give up after a fixed wall-clock time at whatever
 // rate the loop is running. Keep this in step with BRAKING_TIMEOUT_S in

@@ -155,6 +155,7 @@ static uint16_t apStatusFlags = 0;
 
 static int16_t apYawDisableReason;
 static float apExternalYawTargetDeg;
+static bool apExternalYawTargetValid = false;
 
 
 static pidCoefficient_t xyPid;
@@ -514,6 +515,7 @@ void setTargetVelocity(const vector2_t *velocityEF, bool forceAbort)
 void autopilotSetYawTarget(float headingDeg)
 {
     apExternalYawTargetDeg = headingDeg;
+    apExternalYawTargetValid = true;
 }
 
 // Flown blind while the IMU has no heading to hold position with: level on roll, pitchDeg on pitch,
@@ -759,6 +761,7 @@ static void disableYawControl(void)
     // Re-capture the hold heading on re-engagement rather than snapping back to a
     // heading the craft may have left long ago.
     apYawHoldHeadingValid = false;
+    apExternalYawTargetValid = false;
 }
 
 static bool courseHeadingDeg(const positionEstimate3d_t *est, float *headingDeg)
@@ -848,7 +851,7 @@ static void updateYawControl(float dt, const positionEstimate3d_t *est)
 
     if (rescueYawActive) {
         desiredHeadingDeg = apExternalYawTargetDeg;
-        haveDesiredHeading = true;
+        haveDesiredHeading = apExternalYawTargetValid;
     } else if (navYawActive) {
         if (apNavHeadingOverrideValid) {
             desiredHeadingDeg = apNavHeadingOverrideDeg;

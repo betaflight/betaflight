@@ -102,7 +102,11 @@ static void altHoldProcessTransitions(void) {
         }
     } else {
         if (altHold.isActive) {
-            resetAltitudeControl();  // Reset throttle output when exiting altitude hold
+            // The mixer uses this throttle in GPS rescue until the rescue task runs.
+            // Do not set it to zero when GPS rescue takes control from altitude hold.
+            if (!FLIGHT_MODE(GPS_RESCUE_MODE)) {
+                resetAltitudeControl();
+            }
             autopilotClearAltHoldHoverThrottle();
         }
         altHold.isActive = false;
