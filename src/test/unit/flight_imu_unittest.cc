@@ -407,6 +407,34 @@ TEST_P(YawTest, TestMagAlign)
     }
 }
 
+// The heading reference has to hold for each declination that the setting allows.
+TEST(FlightImuTest, TestMagErrOverDeclinationRange)
+{
+    const int16_t savedDeclination = imuConfig()->mag_declination;
+
+    // level, heading true north, so the body frame is the earth frame (NWU)
+    q = QUATERNION_INITIALIZE;
+    imuComputeRotationMatrix();
+
+    for (int declination = -IMU_MAG_DECLINATION_MAX; declination <= IMU_MAG_DECLINATION_MAX; declination += 50) {
+        imuConfigMutable()->mag_declination = declination;
+        imuConfigure(0, 0);
+
+        // magnetic north is clockwise from true north for a positive declination
+        const float declinationRad = DEGREES_TO_RADIANS(declination / 10.0f);
+        mag.magADC = {{ cosf(declinationRad), -sinf(declinationRad), 0.0f }};
+        EXPECT_NEAR(0.0f, imuCalcMagErr(), 1e-3f) << "declination " << declination;
+
+        // a field 10 degrees further clockwise gives a 10 degree error
+        const float offsetRad = declinationRad + DEGREES_TO_RADIANS(10.0f);
+        mag.magADC = {{ cosf(offsetRad), -sinf(offsetRad), 0.0f }};
+        EXPECT_NEAR(sinf(DEGREES_TO_RADIANS(10.0f)), imuCalcMagErr(), 1e-3f) << "declination " << declination;
+    }
+
+    imuConfigMutable()->mag_declination = savedDeclination;
+    imuConfigure(0, 0);
+}
+
 INSTANTIATE_TEST_SUITE_P(
   TestAngles, YawTest,
   ::testing::Values(
