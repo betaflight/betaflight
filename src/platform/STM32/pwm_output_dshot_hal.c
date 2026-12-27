@@ -246,11 +246,13 @@ bool pwmDshotMotorHardwareConfig(const timerHardware_t *timerHardware, uint8_t m
         dmaRef = timerHardware->dmaTimUPRef;
         dmaChannel = timerHardware->dmaTimUPChannel;
 #if defined(USE_TIMER_UP_CONFIG)
-        const int upTimerIndex = TIMER_INDEX(timerGetTIMNumber(timerHardware));
-        const dmaChannelSpec_t *upSpec = dmaGetChannelSpecByPeripheral(DMA_PERIPH_TIMUP, upTimerIndex, timerUpConfig(upTimerIndex)->dmaopt);
-        if (upSpec != NULL) {
-            dmaRef = upSpec->ref;
-            dmaChannel = upSpec->channel;
+        const int8_t upTimerIndex = timerGetIndexByNumber(timerGetTIMNumber(timerHardware));
+        if (upTimerIndex >= 0) {
+            const dmaChannelSpec_t *upSpec = dmaGetChannelSpecByPeripheral(DMA_PERIPH_TIMUP, upTimerIndex, timerUpConfig(upTimerIndex)->dmaopt);
+            if (upSpec != NULL) {
+                dmaRef = upSpec->ref;
+                dmaChannel = upSpec->channel;
+            }
         }
 #endif
     }
