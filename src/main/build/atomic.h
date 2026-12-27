@@ -22,7 +22,7 @@
 
 #include <stdint.h>
 
-#if !defined(UNIT_TEST) && !defined(PLATFORM_CUSTOM_BASEPRI_NB)
+#if !defined(PLATFORM_CUSTOM_BASEPRI_NB)
 // BASEPRI manipulation functions
 // only set_BASEPRI is implemented in device library. It does always create memory barrier
 // missing versions are implemented here
@@ -41,49 +41,6 @@ __attribute__( ( always_inline ) ) static inline void __set_BASEPRI_MAX_nb(uint3
 
 #endif
 
-#if defined(UNIT_TEST)
-// atomic related functions for unittest.
-
-extern uint8_t atomic_BASEPRI;
-
-static inline uint8_t __get_BASEPRI(void)
-{
-    return atomic_BASEPRI;
-}
-
-// restore BASEPRI (called as cleanup function), with global memory barrier
-static inline void __basepriRestoreMem(uint8_t *val)
-{
-    atomic_BASEPRI = *val;
-    asm volatile ("": : :"memory"); // compiler memory barrier
-}
-
-// increase BASEPRI, with global memory barrier, returns true
-static inline uint8_t __basepriSetMemRetVal(uint8_t prio)
-{
-    if(prio && (atomic_BASEPRI == 0 || atomic_BASEPRI > prio)) {
-        atomic_BASEPRI = prio;
-    }
-    asm volatile ("": : :"memory"); // compiler memory barrier
-    return 1;
-}
-
-// restore BASEPRI (called as cleanup function), no memory barrier
-static inline void __basepriRestore(uint8_t *val)
-{
-    atomic_BASEPRI = *val;
-}
-
-// increase BASEPRI, no memory barrier, returns true
-static inline uint8_t __basepriSetRetVal(uint8_t prio)
-{
-    if(prio && (atomic_BASEPRI == 0 || atomic_BASEPRI > prio)) {
-        atomic_BASEPRI = prio;
-    }
-    return 1;
-}
-
-#else
 // ARM BASEPRI manipulation
 
 // restore BASEPRI (called as cleanup function), with global memory barrier
@@ -111,8 +68,6 @@ static inline uint8_t __basepriSetRetVal(uint8_t prio)
     __set_BASEPRI_MAX_nb(prio);
     return 1;
 }
-
-#endif
 
 // Run block with elevated BASEPRI (using BASEPRI_MAX), restoring BASEPRI on exit.
 // All exit paths are handled. Implemented as for loop, does intercept break and continue

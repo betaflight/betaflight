@@ -77,7 +77,8 @@ static void tpaSpeedBasicInit(const pidProfile_t *pidProfile)
     pidRuntime.tpaSpeed.twr = 1.0f / (gravityFactor * gravityFactor);
     const float massDragRatio = (2.0f / logf(3.0f)) * (2.0f / logf(3.0f)) * pidRuntime.tpaSpeed.twr * G_ACCELERATION * delaySec * delaySec;
     pidRuntime.tpaSpeed.dragMassRatio = 1.0f / massDragRatio;
-    pidRuntime.tpaSpeed.maxSpeed = sqrtf(massDragRatio * pidRuntime.tpaSpeed.twr * G_ACCELERATION + G_ACCELERATION);
+    // full throttle nose down terminal speed, where thrust + gravity = drag
+    pidRuntime.tpaSpeed.maxSpeed = sqrtf(massDragRatio * (pidRuntime.tpaSpeed.twr + 1.0f) * G_ACCELERATION);
     pidRuntime.tpaSpeed.inversePropMaxSpeed = 0.0f;
 }
 
@@ -114,6 +115,7 @@ static void tpaSpeedInit(const pidProfile_t *pidProfile)
     pidRuntime.tpaSpeed.maxVoltage = pidProfile->tpa_speed_max_voltage / 100.0f;
     pidRuntime.tpaSpeed.pitchOffset = pidProfile->tpa_speed_pitch_offset * M_PIf / 10.0f / 180.0f;
     pidRuntime.tpaSpeed.refSpeed = pidProfile->speed_curve_vref;
+    pidRuntime.tpaSpeed.tpaSpeedType = pidProfile->tpa_speed_type;
 
     switch (pidProfile->tpa_speed_type) {
     case TPA_SPEED_BASIC:
@@ -121,6 +123,9 @@ static void tpaSpeedInit(const pidProfile_t *pidProfile)
         break;
     case TPA_SPEED_ADVANCED:
         tpaSpeedAdvancedInit(pidProfile);
+        break;
+    case TPA_SPEED_PITOT:
+        pidRuntime.tpaSpeed.maxSpeed = pidProfile->tpa_max_pitot_speed;
         break;
     default:
         break;

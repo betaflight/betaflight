@@ -78,6 +78,8 @@ struct {
     // Macronix MX25L6406E
     // Datasheet: https://www.macronix.com/Lists/Datasheet/Attachments/7370/MX25L6406E,%203V,%2064Mb,%20v1.9.pdf
     { 0xC22017, 86, 33, 128, 256 },
+    // Macronix MX25L12806E
+    { 0xC22018, 120, 50, 256, 256 },
     // Macronix MX25L25635E
     // Datasheet: https://www.macronix.com/Lists/Datasheet/Attachments/7331/MX25L25635E,%203V,%20256Mb,%20v1.3.pdf
     { 0xC22019, 80, 50, 512, 256 },
@@ -172,6 +174,9 @@ struct {
     // XTX XT25F128F
     // Datasheet: https://www.xtxtech.com/Products/info_productModel_XT25F128FSSIGT.html
     { 0x0B4018, 96, 80, 256, 256 },
+    // XTX XT25F256B
+    // Datasheet: https://www.xtxtech.com/Products/info_ProductModel_XT25F256BWSIGT.html
+    { 0x0B4019, 96, 80, 512, 256 },
     //Giantec GT25Q80A
     //Datasheet: https://www.giantec-semi.com/uploads/pdf/250709/GT25Q80A%20DS_V2.1.pdf
     {0xC46014, 104, 104, 16, 256},
@@ -183,10 +188,15 @@ struct {
     {0xC46016, 90, 90, 64, 256},
     //Giantec GT25Q64EZ
     //Datasheet:https://www.giantec-semi.com/norxp/556
-    {0x1C7117, 104, 104, 128, 256},
+    {0x1C7117, 104, 50, 128, 256},
     //Giantec GT25Q128EZ
     //Datasheet:https://www.giantec-semi.com/norxp/556
-    {0x1C7118, 104, 104, 256, 256},
+    {0x1C7118, 104, 50, 256, 256},
+    //Giantec GT25Q256EZ
+    //Datasheet:https://www.giantec-semi.com/norxp/556
+    {0xC44019, 104, 50, 512, 256},
+     // Fudan Micro FM25LQ128I3
+    { 0xA16018, 104, 50, 256, 256 },
     // End of list
     { 0x000000, 0, 0, 0, 0 }
 };

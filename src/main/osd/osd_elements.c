@@ -269,12 +269,10 @@ bool osdIsBlink(osd_items_e item)
 
 // Current element and render status
 static osdElementParms_t activeElement;
-#ifdef UNIT_TEST
 void osdSetActiveElementTypeForTest(osdElementType_e type)
 {
     activeElement.type = type;
 }
-#endif
 static bool displayPendingForeground;
 static bool displayPendingBackground;
 static char elementBuff[OSD_ELEMENT_BUFFER_LENGTH];
@@ -1552,7 +1550,8 @@ static void osdElementLinkQuality(osdElementParms_t *element)
     } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_GHST) { // 0-100
         osdLinkQuality = rxGetLinkQuality();
         tfp_sprintf(element->buff, "%c%2d", SYM_LINK_QUALITY, osdLinkQuality);
-    } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_MAVLINK) {
+    } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_MAVLINK ||
+               linkQualitySource == LQ_SOURCE_RX_PROTOCOL_UDP) { // 0-100
         osdLinkQuality = rxGetLinkQuality();
         tfp_sprintf(element->buff, "%c%2d", SYM_LINK_QUALITY, osdLinkQuality);
     } else { // 0-9
@@ -1750,7 +1749,7 @@ static void osdElementMotorDiagnostics(osdElementParms_t *element)
     const bool motorsRunning = areMotorsRunning();
     for (; i < getMotorCount(); i++) {
         if (motorsRunning) {
-            element->buff[i] =  0x88 - scaleRange(motor[i], getMotorOutputLow(), getMotorOutputHigh(), 0, 8);
+            element->buff[i] =  SYM_AH_BAR9_8 - scaleRange(motor[i], getMotorOutputLow(), getMotorOutputHigh(), 0, 8);
 #if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
             if (getEscRpm(i) < MOTOR_STOPPED_THRESHOLD_RPM) {
                 // Motor is not spinning properly. Mark as Stopped
@@ -1758,7 +1757,7 @@ static void osdElementMotorDiagnostics(osdElementParms_t *element)
             }
 #endif
         } else {
-            element->buff[i] =  0x88;
+            element->buff[i] = SYM_AH_BAR9_8;
         }
     }
     element->buff[i] = '\0';

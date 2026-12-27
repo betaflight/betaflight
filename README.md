@@ -84,9 +84,22 @@ A preconfigured [devcontainer](.devcontainer/README.md) is included for a consis
 # With VS Code: Install "Dev Containers" extension, open folder, and select "Reopen in Container"
 
 # Or command-line only:
+# Build the development image (once)
 docker build -t betaflight-dev -f .devcontainer/containerfile .devcontainer/
-docker run --rm -v "${PWD}:/workspace" -w /workspace betaflight-dev make TARGET=SPEEDYBEEF405WING
+
+# Install the ARM toolchain into tools/ (once)
+docker run --rm -v "${PWD}:/workspace" -w /workspace betaflight-dev make arm_sdk_install
+
+# Fetch the board configs into src/config (once, only if src/config is empty)
+docker run --rm -v "${PWD}:/workspace" -w /workspace betaflight-dev make configs
+
+# Build firmware for a board
+docker run --rm -v "${PWD}:/workspace" -w /workspace betaflight-dev make SPEEDYBEEF405WING
 ```
+
+Pass the name of a board (for example `make SPEEDYBEEF405WING`) or of an MCU target (for example `make STM32F405` or `make SITL`) to `make`.
+
+The container runs as user `devpod` (UID 1000). On Linux with standard (rootful) Docker, if your user ID is not 1000 (check with `id -u`), add `--user "$(id -u):$(id -g)"` to each `docker run` command so the container can write to your checkout. For rootless Docker or Podman, see [file ownership on Linux](.devcontainer/README.md#file-ownership-on-linux).
 
 See the [devcontainer documentation](.devcontainer/README.md) for detailed setup instructions including hardware flashing.
 
@@ -95,7 +108,7 @@ See the [devcontainer documentation](.devcontainer/README.md) for detailed setup
 We want to make Betaflight accessible for pilots who are not fluent in English, and for this reason we are currently maintaining translations into 21 languages for the Betaflight App: Català, Dansk, Deutsch, Español, Euskera, Français, Galego, Hrvatski, Bahasa Indonesia, Italiano, 日本語, 한국어, Latviešu, Português, Português Brasileiro, polski, Русский язык, Svenska, 简体中文, 繁體中文.
 We have got a team of volunteer translators who do this work, but additional translators are always welcome to share the workload, and we are keen to add additional languages. If you would like to help us with translations, you have got the following options:
 
-- if you help by suggesting some updates or improvements to translations in a language you are familiar with, head to [crowdin](https://crowdin.com/project/betaflight-configurator) and add your suggested translations there;
+- if you help by suggesting some updates or improvements to translations in a language you are familiar with, head to [crowdin](https://crowdin.com/project/betaflight-configurator) and add your suggested translations there, or use the [special Betaflight App translation version](https://language.app.betaflight.com/) to translate directly over the app;
 - if you would like to start working on the translation for a new language, or take on responsibility for proof-reading the translation for a language you are very familiar with, please head to the [Betaflight Discord](https://discord.betaflight.com/invite) chat and join the ['translation'](https://discord.com/channels/868013470023548938/1057773726915100702) channel - the people in there can help you to get a new language added, or set you up as a proof reader.
 
 ## Hardware Issues

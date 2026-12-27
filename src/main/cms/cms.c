@@ -665,9 +665,6 @@ STATIC_UNIT_TESTED const void *cmsMenuBack(displayPort_t *pDisplay)
 // Check if overridden by slider
 static bool rowSliderOverride(const uint16_t flags)
 {
-#ifdef UNIT_TEST
-    UNUSED(flags);
-#else
     pidSimplifiedTuningMode_e simplified_pids_mode = currentPidProfile->simplified_pids_mode;
 
     bool slider_flags_mode_rpy = (simplified_pids_mode == PID_SIMPLIFIED_TUNING_RPY);
@@ -682,7 +679,6 @@ static bool rowSliderOverride(const uint16_t flags)
         ((flags & SLIDER_DTERM) && simplified_dterm_filter)) {
         return true;
     }
-#endif
 
     return false;
 }

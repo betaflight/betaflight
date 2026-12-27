@@ -89,7 +89,7 @@ RUN if id -u 1000 >/dev/null 2>&1; then \
 USER $USERNAME
 
 # Clone and build the Betaflight Gazebo bridge plugin
-ARG AEROLOOP_REF=a6c16d2d653932a96ced279522ba39b6da15f78c
+ARG AEROLOOP_REF=f90621fb3ba354ab7d6463d3c6f45243598cbe2d
 RUN git clone --branch gz https://github.com/betaflight/aeroloop_gazebo.git /home/$USERNAME/aeroloop_gazebo && \
     cd /home/$USERNAME/aeroloop_gazebo && \
     git checkout "$AEROLOOP_REF" && \
