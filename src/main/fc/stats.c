@@ -69,8 +69,9 @@ static void writeStats(dispatchEntry_t *self)
 {
     UNUSED(self);
 
-    if (!ARMING_FLAG(ARMED)) {
+    if (!ARMING_FLAG(ARMED) && saveRequired) {
         // Don't save if the user made config changes that have not yet been saved.
+        // Keep saveRequired set so the next disarm queues the save again.
         if (!isConfigDirty()) {
 
             const bool gyroIsStill = fabsf(gyro.gyroADCf[FD_ROLL]) < statsConfig()->statsSaveMoveLimit &&
@@ -79,14 +80,15 @@ static void writeStats(dispatchEntry_t *self)
 
             if (gyroIsStill || statsConfig()->statsSaveMoveLimit == 0) {
                 writeEEPROM();
+                saveRequired = false;
                 // Repeat disarming beep indicating the stats save is complete
                 beeper(BEEPER_DISARMING);
             } else {
+                // Keep saveRequired set until the write completes. If the
+                // craft rearms before the retry, the next disarm queues it.
                 dispatchAdd(&writeStatsEntry, STATS_SAVE_DELAY_US);
             }
         }
-
-        saveRequired = false;
     }
 }
 
@@ -105,18 +107,28 @@ void statsOnDisarm(void)
             statsConfigMutable()->stats_total_flights += 1;    // arm / flight counter
             statsConfigMutable()->stats_total_time_s += dtS;
             statsConfigMutable()->stats_total_dist_m += (DISTANCE_FLOWN_CM - arm_distance_cm) / 100;
-#ifdef USE_BATTERY_CONTINUE
-            statsConfigMutable()->stats_mah_used = getMAhDrawn();
-#endif
 
             saveRequired = true;
         }
+    }
 
-        if (saveRequired) {
-            /* signal that stats need to be saved but don't execute time consuming flash operation
-               now - let the disarming process complete and then execute the actual save */
-            dispatchAdd(&writeStatsEntry, STATS_SAVE_DELAY_US);
+#ifdef USE_BATTERY_CONTINUE
+    // Battery continue is a separate opt-in feature. Save the mAh used on
+    // each disarm when the user enabled it, even if persistent stats are
+    // off or the flight was shorter than stats_min_armed_time_s.
+    if (batteryConfig()->isBatteryContinueEnabled) {
+        const uint32_t mahUsed = (uint32_t)getMAhDrawn();
+        if (statsConfig()->stats_mah_used != mahUsed) {
+            statsConfigMutable()->stats_mah_used = mahUsed;
+            saveRequired = true;
         }
+    }
+#endif
+
+    if (saveRequired) {
+        /* signal that stats need to be saved but don't execute time consuming flash operation
+           now - let the disarming process complete and then execute the actual save */
+        dispatchAdd(&writeStatsEntry, STATS_SAVE_DELAY_US);
     }
 }
 #endif
