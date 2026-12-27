@@ -335,6 +335,7 @@
 #endif
 #define USE_USB_CDC_HID
 #define USE_DMA_SPEC
+#define USE_TIMER_UP_CONFIG
 #define USE_PERSISTENT_OBJECTS
 #define USE_DMA_RAM
 #if !defined(ENABLE_AFATFS_DMA_CACHE)
@@ -363,6 +364,7 @@
 #define USE_MCO
 #define USE_MCO_DEVICE1
 #define USE_DMA_SPEC
+#define USE_TIMER_UP_CONFIG
 #define USE_LATE_TASK_STATISTICS
 #if !defined(ENABLE_CAN)
 #define ENABLE_CAN 1
@@ -375,6 +377,7 @@
 #define USE_DYN_NOTCH_FILTER
 #define USE_ADC_INTERNAL
 #define USE_DMA_SPEC
+#define USE_TIMER_UP_CONFIG
 #define USE_PERSISTENT_OBJECTS
 #define USE_LATE_TASK_STATISTICS
 #endif
@@ -385,6 +388,7 @@
 #define USE_DYN_NOTCH_FILTER
 #define USE_ADC_INTERNAL
 #define USE_DMA_SPEC
+#define USE_TIMER_UP_CONFIG
 #define USE_PERSISTENT_OBJECTS
 #define USE_LATE_TASK_STATISTICS
 #define USE_USB_CDC_HID
@@ -414,6 +418,7 @@
 // N6 lacks factory calibration data for VREFINT/TEMPSENSOR; disable internal ADC for now
 //#define USE_ADC_INTERNAL
 #define USE_DMA_SPEC
+#define USE_TIMER_UP_CONFIG
 #define USE_PERSISTENT_OBJECTS
 #define USE_DMA_RAM
 #define USE_RTC_TIME
