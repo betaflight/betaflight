@@ -46,6 +46,7 @@ extern "C" {
     #include "rx/rx.h"
 
     #include "pg/autopilot.h"
+    #include "pg/mavlink_gcs.h"
 
     extern boxBitmask_t rcModeActivationMask;
     extern uint16_t flightModeFlags;
@@ -541,6 +542,30 @@ TEST(FlightFailsafeTest, TestFailsafeSwitchModeStage1OrStage2Drop)
 
 /****************************************************************************************/
 
+TEST(FlightFailsafeTest, AHeldStage2SwitchStopsRecovery)
+{
+    deactivateBoxFailsafe();
+    failsafeStartMonitoring();
+    sysTickUptime = 0;
+    failsafeOnValidDataReceived();
+    sysTickUptime += 3000;
+    failsafeOnValidDataReceived();
+    ASSERT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_TRUE(failsafeCanRecover());
+
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_STAGE2;
+    activateBoxFailsafe();
+    EXPECT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_FALSE(failsafeCanRecover());
+
+    failsafeConfigMutable()->failsafe_switch_mode = FAILSAFE_SWITCH_MODE_STAGE1;
+    EXPECT_TRUE(failsafeCanRecover());
+
+    deactivateBoxFailsafe();
+}
+
+/****************************************************************************************/
+
 TEST(FlightFailsafeTest, TestFailsafeSwitchModeStage2Land)
 {
     // given a clean start
@@ -1003,6 +1028,160 @@ TEST_F(FlightFailsafeAutopilotTest, AutopilotPhaseRecoversWithRxAndSticks)
     EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
 }
 
+// GCS-loss failsafe and GCS recovery
+
+extern "C" {
+    extern bool testGcsLost;
+}
+
+class FlightFailsafeGcsTest : public FlightFailsafeAutopilotTest {
+protected:
+    void SetUp() override {
+        FlightFailsafeAutopilotTest::SetUp();
+        testGcsLost = false;
+        mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_AUTO_LAND;
+        mavlinkGcsConfigMutable()->failsafeTimeoutS = 5;
+        sysTickUptime += 1;
+        failsafeOnValidDataReceived();
+        sysTickUptime += 2000;
+        failsafeOnValidDataReceived();
+        ASSERT_TRUE(failsafeIsReceivingRxData());
+        failsafeUpdateState();
+        ASSERT_EQ(FAILSAFE_IDLE, failsafePhase());
+    }
+
+    void TearDown() override {
+        testGcsLost = false;
+        mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_OFF;
+        FlightFailsafeAutopilotTest::TearDown();
+    }
+
+    void tickLinkUp(uint32_t ms) {
+        sysTickUptime += ms;
+        failsafeOnValidDataReceived();
+        failsafeUpdateState();
+    }
+};
+
+TEST_F(FlightFailsafeGcsTest, GcsLossStartsConfiguredActionWhileRcIsUp)
+{
+    testGcsLost = true;
+    tickLinkUp(10);
+
+    EXPECT_TRUE(failsafeIsActive());
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsLossGpsRescueAction)
+{
+    mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_GPS_RESCUE;
+    testGcsLost = true;
+    tickLinkUp(10);
+
+    EXPECT_EQ(FAILSAFE_GPS_RESCUE, failsafePhase());
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsLossAutoLandOverridesRescueProcedure)
+{
+    failsafeConfigMutable()->failsafe_procedure = FAILSAFE_PROCEDURE_GPS_RESCUE;
+    testGcsLost = true;
+    tickLinkUp(10);
+
+    EXPECT_TRUE(failsafeGcsLossActive());
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsGpsRescueActionUsesGpsRescue)
+{
+    failsafeConfigMutable()->failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    EXPECT_FALSE(failsafeUsesGpsRescue());
+
+    mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_GPS_RESCUE;
+    EXPECT_TRUE(failsafeUsesGpsRescue());
+
+    mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_OFF;
+    failsafeConfigMutable()->failsafe_procedure = FAILSAFE_PROCEDURE_GPS_RESCUE;
+    EXPECT_TRUE(failsafeUsesGpsRescue());
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsLossOffDoesNothing)
+{
+    mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_OFF;
+    testGcsLost = true;
+    tickLinkUp(10);
+
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+    EXPECT_FALSE(FLIGHT_MODE(FAILSAFE_MODE));
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsLossWithThrottleLowDoesNotJustDisarm)
+{
+    throttleStatus = THROTTLE_LOW;
+    tickLinkUp(13000);
+    testGcsLost = true;
+    tickLinkUp(10);
+
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsReturnAloneDoesNotEndGcsLossLanding)
+{
+    testGcsLost = true;
+    tickLinkUp(10);
+    testGcsLost = false;
+    tickLinkUp(10);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+
+    failsafeRequestRecovery();
+    tickLinkUp(10);
+    EXPECT_FALSE(failsafeIsActive());
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+}
+
+TEST_F(FlightFailsafeGcsTest, SticksEndGcsLossFailsafeAndItStartsOncePerLoss)
+{
+    testGcsLost = true;
+    tickLinkUp(10);
+    testSticksActive = true;
+    tickLinkUp(10);
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+
+    testSticksActive = false;
+    tickLinkUp(10);
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+
+    testGcsLost = false;
+    tickLinkUp(10);
+    testGcsLost = true;
+    tickLinkUp(10);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+}
+
+TEST_F(FlightFailsafeGcsTest, RecoveryRequestEndsRxLossRescueOnceLinkIsBack)
+{
+    mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_OFF;
+    failsafeConfigMutable()->failsafe_procedure = FAILSAFE_PROCEDURE_GPS_RESCUE;
+    loseRxIntoStage2();
+    ASSERT_EQ(FAILSAFE_GPS_RESCUE, failsafePhase());
+
+    failsafeRequestRecovery();
+    tickLinkStillDown(10);
+    EXPECT_EQ(FAILSAFE_GPS_RESCUE, failsafePhase());
+
+    tickLinkUp(1);
+    tickLinkUp(2000);
+    ASSERT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_EQ(FAILSAFE_GPS_RESCUE, failsafePhase());
+
+    failsafeRequestRecovery();
+    tickLinkUp(10);
+    EXPECT_EQ(FAILSAFE_IDLE, failsafePhase());
+    EXPECT_FALSE(FLIGHT_MODE(GPS_RESCUE_MODE));
+}
+
+/****************************************************************************************/
 // STUBS
 
 extern "C" {
@@ -1058,6 +1237,12 @@ bool isUsingSticksForArming(void)
     return isUsingSticksToArm;
 }
 
+bool testGcsLost = false;
+bool mavlinkGcsLostFor(timeMs_t, timeMs_t)
+{
+    return testGcsLost;
+}
+
 bool testSticksActive = false;
 bool areSticksActive(uint8_t stickPercentLimit)
 {
@@ -1081,6 +1266,11 @@ flightPlanNavState_e flightPlanNavGetState(void)
 void beeperConfirmationBeeps(uint8_t beepCount) { UNUSED(beepCount); }
 
 bool crashRecoveryModeActive(void) { return false; }
+
+bool testAltHoldActive = false;
+bool isAltHoldActive(void) { return testAltHoldActive; }
+float testVerticalVelocityCmS = 0.0f;
+float getAltitudeDerivativeControl(void) { return testVerticalVelocityCmS; }
 void pinioBoxTaskControl(void) {}
 
 bool usbCableIsInserted(void)
@@ -1092,4 +1282,87 @@ bool mspSerialIsConfiguratorActive(void)
 {
     return false;
 }
+}
+
+TEST_F(FlightFailsafeGcsTest, GcsLossMissionFallsBackWhenItAbortsWhileRcIsUp)
+{
+    autopilotConfigMutable()->rxLossPolicy = AP_RX_LOSS_CONTINUE;
+    startMission();
+    testGcsLost = true;
+    tickLinkUp(10);
+    ASSERT_EQ(FAILSAFE_AUTOPILOT, failsafePhase());
+
+    tickLinkUp(100);
+    EXPECT_EQ(FAILSAFE_AUTOPILOT, failsafePhase());
+
+    testFlightPlanState = FP_NAV_ABORTED;
+    tickLinkUp(100);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+}
+
+extern "C" {
+    extern bool testAltHoldActive;
+    extern float testVerticalVelocityCmS;
+}
+
+class FlightFailsafeAltHoldLandingTest : public FlightFailsafeGcsTest {
+protected:
+    void SetUp() override {
+        FlightFailsafeGcsTest::SetUp();
+        landingTimeMs = failsafeConfig()->failsafe_landing_time * MILLIS_PER_SECOND;
+        autopilotConfigMutable()->landingDescentRate = 10;
+        testAltHoldActive = true;
+        testVerticalVelocityCmS = -10.0f;
+        testGcsLost = true;
+        tickLinkUp(10);
+        ASSERT_EQ(FAILSAFE_LANDING, failsafePhase());
+    }
+
+    void TearDown() override {
+        testAltHoldActive = false;
+        testVerticalVelocityCmS = 0.0f;
+        FlightFailsafeGcsTest::TearDown();
+    }
+
+    uint32_t landingTimeMs = 0;
+};
+
+TEST_F(FlightFailsafeAltHoldLandingTest, KeepsLandingPastTheLandingTimeWhileItComesDown)
+{
+    for (int i = 0; i < 6; i++) {
+        tickLinkUp(landingTimeMs / 2);
+    }
+    tickLinkUp(1);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+    EXPECT_EQ(0, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(FlightFailsafeAltHoldLandingTest, DisarmsWhenItStopsComingDownForTheLandingTime)
+{
+    tickLinkUp(landingTimeMs);
+    testVerticalVelocityCmS = 0.0f;
+    tickLinkUp(landingTimeMs);
+    EXPECT_EQ(FAILSAFE_LANDING, failsafePhase());
+
+    tickLinkUp(1);
+    EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+    EXPECT_EQ(1, CALL_COUNTER(COUNTER_MW_DISARM));
+}
+
+TEST_F(FlightFailsafeAltHoldLandingTest, SlowDriftOnTheGroundDoesNotStartTheTimeAgain)
+{
+    testVerticalVelocityCmS = -4.0f;
+    tickLinkUp(landingTimeMs / 2);
+    tickLinkUp(landingTimeMs / 2);
+    tickLinkUp(1);
+    EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+}
+
+TEST_F(FlightFailsafeAltHoldLandingTest, WithoutAltHoldTheLandingTimeIsFixed)
+{
+    testAltHoldActive = false;
+    tickLinkUp(landingTimeMs / 2);
+    tickLinkUp(landingTimeMs / 2);
+    tickLinkUp(1);
+    EXPECT_EQ(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
 }

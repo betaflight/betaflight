@@ -188,7 +188,6 @@ TEST(baroBmp085Test, TestBmp085CalculateOss3Hot)
 extern "C" {
 
     void gpioInit() {}
-    void RCC_APB2PeriphClockCmd() {}
     void delay(uint32_t) {}
     void delayMicroseconds(uint32_t) {}
     bool busReadRegisterBuffer(const extDevice_t*, uint8_t, uint8_t*, uint8_t) {return true;}

@@ -9,7 +9,7 @@ The [Betaflight AI Contribution Policy](https://github.com/betaflight/.github/bl
 ## 1. Before you start
 
 - **Search first.** Search the open issues and pull requests for the same change. Do not open a duplicate.
-- **One change per pull request.** Change only the files that the problem needs. Do not add refactoring, reformatting or unrelated fixes.
+- **One change per pull request.** Change only the files that the problem needs. Do not add refactoring, reformatting, unrelated fixes or Markdown notes, plans and summaries.
 - **Use the correct repository and branch.** Open pull requests against `master`. Do not open them from the `master` branch of your fork. Board configurations go to [betaflight/config](https://github.com/betaflight/config).
 - **Do not change submodules.** Do not commit changes to `src/config` or to the libraries in `lib/` unless the pull request needs them.
 - **No new libraries in the tree.** Do not copy vendor or third-party libraries into the repository. A new library must be a hosted submodule, and a maintainer must agree first.
@@ -19,6 +19,8 @@ The [Betaflight AI Contribution Policy](https://github.com/betaflight/.github/bl
 
 Betaflight has a framework for most tasks. Use it. Do not write a second solution. The table gives examples only. It is not a full list. Before you write new code, find how a similar feature does it and do the same. If an existing mechanism (for example a curve, a timer or the PID controller) almost does what you need, extend it. Do not add a parallel system.
 
+Older code does not always obey this file, for example `USE_*` guards, MCU defines in `src/main` or direct writes to `debug[]`. Obey the rules. Do not copy the old pattern.
+
 | Task | Use | Location |
 |------|-----|----------|
 | Store a setting | Parameter groups (`PG_REGISTER*`, `PG_DECLARE`) | `src/main/pg/`, IDs in `pg_ids.h` |
@@ -26,6 +28,7 @@ Betaflight has a framework for most tasks. Use it. Do not write a second solutio
 | Name a setting | `PARAM_NAME_*` defines. Do not use string literals. | `src/main/fc/parameter_names.h` |
 | Make a curve | Piecewise linear interpolation | `src/main/common/pwl.h` |
 | Send data to the app | MSP handlers | `src/main/msp/msp.c`, `msp_protocol.h` |
+| Talk to a ground station | MAVLink, as `common.xml` defines it | `src/main/telemetry/mavlink*.c`, `lib/modules/mavlink` |
 | Run code periodically | Scheduler tasks (`DEFINE_TASK`) | `src/main/fc/tasks.c` |
 | Use a pin | IO tags and resource owners | `src/main/drivers/io.h`, `resource.h` |
 | Use a timer or DMA | Timer and DMA allocation | `src/main/drivers/timer.h`, `dma_reqmap.h` |
@@ -44,10 +47,27 @@ Betaflight has a framework for most tasks. Use it. Do not write a second solutio
 
 ## 3. Code rules
 
+### Fix the root cause
+
+A patch must remove the cause of a problem. Do not work around the problem. A workaround hides the symptom, and the next contributor copies it as the pattern.
+
+- **Tell the cause.** In the pull request, tell what is wrong, why it occurs and how the change removes the cause.
+- **Make sure that the bug can occur.** Before you report or fix a bug, make sure that the firmware can get into that state in real use. Tell how it gets there, for example with a configuration, a sequence of actions or bad data from a device. If the state cannot occur in real use, do not call the change a bug fix.
+- **Fix it where it starts.** Fix the code that makes the wrong value or state, not each location that uses it.
+- **Do not use workarounds.** For example:
+  - A guard, early return or `constrain()` that hides a state that must not occur.
+  - A delay, retry loop or longer timeout that hides a timing or ordering problem.
+  - A special case for one target, board or sensor when the defect is in common code.
+  - A cast, a pragma or a disabled check or test that only makes the build or the tests pass.
+  - A change to the expected values of a test, so that the test agrees with incorrect behaviour.
+  - A comment that tells why a workaround is acceptable.
+- **Handling is not a workaround.** A check is correct when the state can occur in real use, for example bad data from a device, a sensor with no reading or a short MSP payload.
+- **If you cannot fix the cause,** say so in the pull request and open an issue for it. A maintainer decides if a temporary workaround is acceptable. If it is, put the issue number in a comment at the workaround.
+
+### General rules
+
 - **Obey the coding style.** See <https://betaflight.com/docs/development/CodingStyle>. Do not reformat lines that you do not change.
 - **Keep it simple.** Do not add abstractions, libraries or dependencies that the change does not need.
-- **Fix the root cause.** A bug fix must tell why the bug occurred. Do not add a guard that only hides the symptom.
-- **Make sure that the bug can occur.** Before you report or fix a bug, make sure that the firmware can get into that state in real use. Tell how it gets there, for example with a configuration, a sequence of actions or bad data from a device. If the state cannot occur in real use, do not call the change a bug fix.
 - **Refactors do not change behaviour.** If a refactor or cleanup changes behaviour, say so in the pull request. Better, put the behaviour change in a different pull request.
 - **No duplicate code.** If the same code is in two or more places, put it in one function.
 - **No dead code.** Do not add commented-out code, `#if 0` blocks, unused variables or unused functions.
@@ -60,7 +80,7 @@ Betaflight has a framework for most tasks. Use it. Do not write a second solutio
   - Define a capability flag in `src/platform/<VENDOR>/target/<MCU>/target.h`. New flags obey the *Feature flags* rules below.
   - Test that flag in `src/main`. For example, `USE_PID_DENOM_CHECK` is defined in the APM32F405 `target.h` and tested in `src/main/config/config.c`.
   - Put the MCU-specific implementation in `src/platform/<VENDOR>/`, behind a common function that `src/main` calls.
-  - For the simulator, use `ENABLE_SIMULATOR`, not `SIMULATOR_BUILD`.
+  - The simulator and the unit tests are platforms too. Do not test `UNIT_TEST`, `ENABLE_SIMULATOR`, `SIMULATOR_BUILD` or `SITL` in `src/main`. Use a capability flag that the SITL `target.h`, `src/test/unit/platform.h` or a test's `_DEFINES` in `src/test/Makefile` sets, or `HOSTED_BUILD` for code that cannot build under a host OS. `make checks` finds these.
   - `make checks` finds only full target names (for example `STM32F405`). It does not find family names such as `STM32F7`. Check your change yourself.
 - **Real time.** Do not use dynamic memory allocation. Do not block or wait in interrupt handlers or scheduler tasks.
 - **Hot path.** Do not add work to the gyro or PID task without a measurement of the cycle cost. Use the `tasks` CLI command or a debug mode. Tell the result in the pull request.
@@ -100,6 +120,13 @@ The CLI, MSP, blackbox logs and saved configurations must stay compatible. Obey 
   `git show <last release tag>:src/main/msp/msp_protocol.h | grep API_VERSION_MINOR`
   If `master` already has a higher value, do not change it again.
 - **Debug fields.** Each `DEBUG_SET()` call needs a `//!<` annotation that tells the label and unit of the field. The app and the blackbox log viewer read these annotations. The grammar is in `src/main/build/debug.h`. See [Debug Field Annotations](https://betaflight.com/docs/development/debugging/Debug-Field-Annotations).
+- **MAVLink follows the specification.** Ground stations such as QGroundControl and Mission Planner depend on it. Obey these rules:
+  - Use messages, commands, enums and microservices (mission, parameter, command) as [mavlink.io](https://mavlink.io/en/) and `message_definitions/common.xml` in `lib/modules/mavlink` define them. Do not give a field a meaning that the specification does not give it.
+  - Do not add custom messages or commands.
+  - Do not use a message, command or enum value that `common.xml` marks as `deprecated`. Use its replacement.
+  - If Betaflight does not support a command, item or value, reply with the result that the specification gives, for example `MAV_RESULT_UNSUPPORTED`, `MAV_RESULT_DENIED` or `MAV_MISSION_UNSUPPORTED`. Do not accept it and then ignore it.
+  - Check the range of all command and mission item parameters. Check for `NaN` with `floatIsFinite()`, except where the specification gives `NaN` a meaning, for example "no change".
+  - In the pull request, link the part of the specification that you implemented.
 - **Other repositories.** If the change needs work in the app, blackbox log viewer or Lua scripts, tell this in the pull request and link the matching pull request. For example, a new MSP message, debug mode or OSD item.
 
 ## 4. Verification
@@ -108,11 +135,11 @@ Do these checks before you open a pull request. All checks must pass with no new
 
 | Check | Command |
 |-------|---------|
-| Unit tests | `make test`. CI runs `make EXTRA_FLAGS=-Werror test-all`, which also runs the tests for each target. |
+| Checks and unit tests | `make test`. CI runs the same command. It runs the static checks (`make checks`), the PG ID check, all unit tests and the CH32 regression tests. The CH32 tests need `gcc` and `python3` on the host. |
 | Build an MCU target | `make TARGET=<MCU>`, for example `make TARGET=STM32F405` |
 | Build a board | `make CONFIG=<board>`, for example `make CONFIG=MATEKF411`. The board comes from the `src/config` submodule. Run `make configs` first if the submodule is empty. |
 | Representative CI subset | `make preview`. It builds the targets in `PREVIEW_TARGETS` in the `Makefile` and runs `make test`. `make targets` shows the list. If you change a platform that is not in the list, build it with `make TARGET=<MCU>`. |
-| Static checks | `make checks`. CI runs `make EXTRA_FLAGS=-Werror checks`. |
+| Static checks only | `make checks` |
 | Simulator | `make TARGET=SITL` |
 
 - **Build what you change.** Build at least one target for each MCU family that the change affects.
@@ -162,7 +189,7 @@ Review tools (for example CodeRabbit) and reviewers find problems. A finding is 
    - *Nit*: fix it if the fix is small. If not, give a reason in one line.
    - *No value*: give the reason only.
 3. **Security and data loss.** Do not give a security or data-loss finding the level *No value* until you examine it again.
-4. **Make the smallest fix.** It is better to remove or narrow code than to add code.
+4. **Make the smallest fix that removes the cause.** It is better to remove or narrow code than to add code.
 5. **Stay in scope.** Fix a correct finding in the same code path now. For a problem in other code, write one line about it. Do not fix it in this pull request.
 6. **Do not agree only to stop a discussion.** If you disagree, give evidence: a `file:line`, a test or the reference document.
 7. **Give a reason for each finding that you do not fix.** Do not mark the thread of a review tool as resolved yourself.
@@ -176,6 +203,7 @@ Source: [discussion #15961](https://github.com/betaflight/betaflight/discussions
 We close pull requests without a full review if they:
 
 - Change files outside the scope of the change.
+- Work around a problem without maintainer agreement (section 3).
 - Duplicate existing code, or do not use the existing infrastructure in section 2.
 - Break compatibility (section 3).
 - Reformat files that the change does not need.

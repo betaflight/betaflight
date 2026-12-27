@@ -24,10 +24,10 @@
 #include "common/time.h"
 #include "common/vector.h"
 
+#include "pg/autopilot.h"
+
 
 #ifndef USE_WING
-
-#define AP_HOVER_THROTTLE_DEFAULT 1275U
 
 extern float autopilotAngle[RP_AXIS_COUNT]; // degrees
 

@@ -23,8 +23,8 @@
  * WARNING: This is an auto-generated file, please do not edit directly!
  *
  * Generator    : `src/utils/make-build-info.py`
- * Source       : https://build.betaflight.com/api/options/2026.12
- * Input hash   : ec29b3428a61184bf200bff590fc476f
+ * Source       : https://build.betaflight.com/api/options/2027.6
+ * Input hash   : 1cc556042f4ed554d70cb565f0595f27
  */
 
 #include <stdint.h>
@@ -140,6 +140,9 @@ static const uint16_t buildOptions[] = {
 #endif
 #ifdef USE_MAG
         BUILD_OPTION_MAG,
+#endif
+#ifdef USE_MAVLINK_GCS_CONTROL
+        BUILD_OPTION_MAVLINK_GCS_CONTROL,
 #endif
 #ifdef USE_OPTICALFLOW
         BUILD_OPTION_OPTICALFLOW,

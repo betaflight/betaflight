@@ -327,7 +327,7 @@
 #endif
 #endif
 
-#if ENABLE_RX_SPI && !defined(CLOUD_BUILD) && !defined(USE_CONFIG) && !defined(SITL) && !defined(USE_RX_SPI)
+#if ENABLE_RX_SPI && !defined(CLOUD_BUILD) && !defined(USE_CONFIG) && !defined(HOSTED_BUILD) && !defined(USE_RX_SPI)
 #define USE_RX_SPI
 #define USE_RX_CC2500
 #define USE_RX_EXPRESSLRS
@@ -724,11 +724,6 @@
 #define USE_WS2811_SINGLE_COLOUR
 #endif
 
-#if !defined(ENABLE_SIMULATOR)
-#define ENABLE_SIMULATOR 0
-#endif
-
-#if ENABLE_SIMULATOR
 #if !defined(ENABLE_SIMULATOR_MULTITHREAD)
 #define ENABLE_SIMULATOR_MULTITHREAD 0
 #endif
@@ -737,28 +732,6 @@
 #endif
 #if !defined(ENABLE_SIMULATOR_GYROPID_SYNC)
 #define ENABLE_SIMULATOR_GYROPID_SYNC 0
-#endif
-#else
-#if defined(ENABLE_SIMULATOR_MULTITHREAD)
-#warning ENABLE_SIMULATOR_MULTITHREAD defined without ENABLE_SIMULATOR
-#else
-#define ENABLE_SIMULATOR_MULTITHREAD 0
-#endif
-#if defined(ENABLE_SIMULATOR_IMU_SYNC)
-#warning ENABLE_SIMULATOR_IMU_SYNC defined without ENABLE_SIMULATOR
-#else
-#define ENABLE_SIMULATOR_IMU_SYNC 0
-#endif
-#if defined(ENABLE_SIMULATOR_GYROPID_SYNC)
-#warning ENABLE_SIMULATOR_GYROPID_SYNC defined without ENABLE_SIMULATOR
-#else
-#define ENABLE_SIMULATOR_GYROPID_SYNC 0
-#endif
-#endif
-
-#if ENABLE_SIMULATOR || defined(UNIT_TEST)
-// This feature uses 'arm_math.h', which does not exist for x86.
-#undef USE_DYN_NOTCH_FILTER
 #endif
 
 #ifndef USE_CMS
@@ -838,8 +811,12 @@
 #endif
 #endif // USE_OPTICALFLOW_XXX
 
+#if !defined(ENABLE_VIRTUAL_PITOT)
+#define ENABLE_VIRTUAL_PITOT 0
+#endif
+
 // Bottom-up: individual pitot drivers → USE_PITOT
-#if defined(USE_PITOT_MS4525)
+#if defined(USE_PITOT_MS4525) || ENABLE_VIRTUAL_PITOT
 #ifndef USE_PITOT
 #define USE_PITOT
 #endif
@@ -986,12 +963,22 @@ extern struct linker_symbol __fontdata_end;
 #define ENABLE_LED_STRIP_INVERSION 0
 #endif
 
+#if !defined(ENABLE_RTC6705_DYNAMIC_POWER_CTRL)
+#define ENABLE_RTC6705_DYNAMIC_POWER_CTRL 0
+#endif
+
 // STM32C5: drive boot source from the BOOT0 pin rather than the BOOT0
 // option bit. Default on so a BF crash never strands the board without
 // DFU recovery — set this to 0 in config.h for boards that wire BOOT0
 // to VDD/float, where forcing BOOT_SEL=1 would land in DFU on every boot.
 #if !defined(ENABLE_BOOT0_PIN_SELECT)
 #define ENABLE_BOOT0_PIN_SELECT 1
+#endif
+
+#if defined(USE_OSD_CUSTOM_TEXT) && !defined(ENABLE_OSD_CUSTOM_TEXT)
+#define ENABLE_OSD_CUSTOM_TEXT 1
+#elif !defined(ENABLE_OSD_CUSTOM_TEXT)
+#define ENABLE_OSD_CUSTOM_TEXT 0
 #endif
 
 #if defined(USE_FLIGHT_PLAN) && !defined(ENABLE_FLIGHT_PLAN)
@@ -1055,12 +1042,36 @@ extern struct linker_symbol __fontdata_end;
 #endif
 #endif
 
+#if !defined(ENABLE_TELEMETRY_MAVLINK_PARAM)
+#if defined(USE_TELEMETRY_MAVLINK)
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 1
+#else
+#define ENABLE_TELEMETRY_MAVLINK_PARAM 0
+#endif
+#endif
+
 // Remote arming over MAVLink is opt-in at compile time for safety. The disarm
 // path is always compiled in when commands are enabled; only the arm path is
 // gated. When enabled, arming still routes through tryArm() and honours every
 // arming-disable flag — there is no bypass.
 #if !defined(ENABLE_REMOTE_ARM)
 #define ENABLE_REMOTE_ARM 0
+#endif
+
+#if !defined(ENABLE_MSP_ARMING_DISABLE)
+#define ENABLE_MSP_ARMING_DISABLE 1
+#elif !ENABLE_MSP_ARMING_DISABLE && !defined(HOSTED_BUILD)
+#error "ENABLE_MSP_ARMING_DISABLE 0 needs a hosted build"
+#endif
+
+// GCS-loss failsafe over MAVLink is opt-in at compile time.
+#if !defined(ENABLE_MAVLINK_GCS_FAILSAFE) || !defined(USE_TELEMETRY_MAVLINK)
+#undef ENABLE_MAVLINK_GCS_FAILSAFE
+#define ENABLE_MAVLINK_GCS_FAILSAFE 0
+#endif
+
+#if defined(USE_MAVLINK_GCS_CONTROL) && !(defined(USE_SERIALRX_MAVLINK) && defined(USE_TELEMETRY_MAVLINK) && ENABLE_FLIGHT_PLAN)
+#error "USE_MAVLINK_GCS_CONTROL needs MAVLink serial RX, MAVLink telemetry and the flight plan, which this target removes"
 #endif
 
 #if !defined(ENABLE_RX_UDP)
