@@ -760,7 +760,6 @@ TEST_F(PosHoldTest, GpsRescueFromPosHoldDoesNotSteerToAStaleHeading)
 {
     initAndSettleAt(0.0f, 0.0f, 2150);
     armingFlags = ARMED;
-    autopilotSetYawTarget(0.0f);
 
     flightModeFlags = POS_HOLD_MODE;
     for (int i = 0; i < SETTLE_ITERATIONS; i++) {
@@ -768,6 +767,7 @@ TEST_F(PosHoldTest, GpsRescueFromPosHoldDoesNotSteerToAStaleHeading)
     }
     EXPECT_NEAR(autopilotGetYawRate(), 0.0f, 0.1f);
 
+    autopilotSetYawTarget(0.0f);
     flightModeFlags = GPS_RESCUE_MODE;
     updatePosHold(0);
     EXPECT_NEAR(autopilotGetYawRate(), 0.0f, 0.1f);
