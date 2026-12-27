@@ -27,11 +27,15 @@
 
 #include "build/build_config.h"
 
+#include "common/utils.h"
+
 #include "drivers/bus_i2c.h"
 #include "drivers/io.h"
+#include "drivers/time.h"
 
-// Software I2C driver, using same pins as hardware I2C, with hw i2c module disabled.
-// Can be configured for I2C2 pinout (SCL: PB10, SDA: PB11) or I2C1 pinout (SCL: PB6, SDA: PB7)
+#include "pg/bus_i2c.h"
+
+// Software I2C driver, bit-banged on SOFT_I2C_SCL / SOFT_I2C_SDA.
 
 static IO_t scl;
 static IO_t sda;
@@ -46,21 +50,22 @@ static volatile uint16_t i2cErrorCount = 0;
 #define SCL_read      IORead(scl)
 #define SDA_read      IORead(sda)
 
+#define I2C_DIR_WRITE 0
+#define I2C_DIR_READ  1
+
 #if !defined(SOFT_I2C_SCL) || !defined(SOFT_I2C_SDA)
 #error "Must define the software i2c pins (SOFT_I2C_SCL and SOFT_I2C_SDA) in target.h"
 #endif
 
 static void I2C_delay(void)
 {
-    volatile int i = 7;
-    while (i) {
-        i--;
-    }
+    delayMicroseconds(2);
 }
 
 static bool I2C_Start(void)
 {
     SDA_H;
+    I2C_delay();
     SCL_H;
     I2C_delay();
     if (!SDA_read) {
@@ -71,7 +76,7 @@ static bool I2C_Start(void)
     if (SDA_read) {
         return false;
     }
-    SDA_L;
+    SCL_L;
     I2C_delay();
     return true;
 }
@@ -168,34 +173,68 @@ static uint8_t I2C_ReceiveByte(void)
     return byte;
 }
 
+void i2cPinConfigure(const i2cConfig_t *i2cConfig)
+{
+    UNUSED(i2cConfig);
+}
+
 void i2cInit(i2cDevice_e device)
 {
-    UNUSED(device);
+    if (device != I2CDEV_1) {
+        return;
+    }
 
     scl = IOGetByTag(IO_TAG(SOFT_I2C_SCL));
     sda = IOGetByTag(IO_TAG(SOFT_I2C_SDA));
 
+    if (!scl || !sda) {
+        return;
+    }
+
+    IOInit(scl, OWNER_I2C_SCL, RESOURCE_INDEX(device));
+    IOInit(sda, OWNER_I2C_SDA, RESOURCE_INDEX(device));
+
+    SCL_H;
+    SDA_H;
     IOConfigGPIO(scl, IOCFG_OUT_OD);
     IOConfigGPIO(sda, IOCFG_OUT_OD);
 }
 
-bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t * data)
+bool i2cBusy(i2cDevice_e device, bool *error)
 {
     UNUSED(device);
 
-    int i;
+    if (error) {
+        *error = false;
+    }
+    return false;
+}
+
+bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *data)
+{
+    UNUSED(device);
+
+    if (!scl || !sda) {
+        return false;
+    }
+
     if (!I2C_Start()) {
         i2cErrorCount++;
         return false;
     }
-    I2C_SendByte(addr << 1 | I2C_Direction_Transmitter);
+    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
     if (!I2C_WaitAck()) {
         I2C_Stop();
+        i2cErrorCount++;
         return false;
     }
     I2C_SendByte(reg);
-    I2C_WaitAck();
-    for (i = 0; i < len; i++) {
+    if (!I2C_WaitAck()) {
+        I2C_Stop();
+        i2cErrorCount++;
+        return false;
+    }
+    for (uint8_t i = 0; i < len; i++) {
         I2C_SendByte(data[i]);
         if (!I2C_WaitAck()) {
             I2C_Stop();
@@ -209,43 +248,44 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, 
 
 bool i2cWrite(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t data)
 {
-    UNUSED(device);
-
-    if (!I2C_Start()) {
-        return false;
-    }
-    I2C_SendByte(addr << 1 | I2C_Direction_Transmitter);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        return false;
-    }
-    I2C_SendByte(reg);
-    I2C_WaitAck();
-    I2C_SendByte(data);
-    I2C_WaitAck();
-    I2C_Stop();
-    return true;
+    return i2cWriteBuffer(device, addr, reg, 1, &data);
 }
 
 bool i2cRead(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *buf)
 {
     UNUSED(device);
 
-    if (!I2C_Start()) {
+    if (!scl || !sda) {
         return false;
     }
-    I2C_SendByte(addr << 1 | I2C_Direction_Transmitter);
+
+    if (!I2C_Start()) {
+        i2cErrorCount++;
+        return false;
+    }
+    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
     if (!I2C_WaitAck()) {
         I2C_Stop();
         i2cErrorCount++;
         return false;
     }
     I2C_SendByte(reg);
-    I2C_WaitAck();
-    I2C_Start();
-    I2C_SendByte(addr << 1 | I2C_Direction_Receiver);
-    I2C_WaitAck();
+    if (!I2C_WaitAck()) {
+        I2C_Stop();
+        i2cErrorCount++;
+        return false;
+    }
+    if (!I2C_Start()) {
+        I2C_Stop();
+        i2cErrorCount++;
+        return false;
+    }
+    I2C_SendByte((addr << 1) | I2C_DIR_READ);
+    if (!I2C_WaitAck()) {
+        I2C_Stop();
+        i2cErrorCount++;
+        return false;
+    }
     while (len) {
         *buf = I2C_ReceiveByte();
         if (len == 1) {
@@ -259,6 +299,11 @@ bool i2cRead(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t
     }
     I2C_Stop();
     return true;
+}
+
+bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *buf)
+{
+    return i2cRead(device, addr, reg, len, buf);
 }
 
 uint16_t i2cGetErrorCounter(void)

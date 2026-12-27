@@ -28,7 +28,7 @@
 
 #include "platform.h"
 
-#if defined(USE_I2C) && !defined(USE_SOFT_I2C)
+#if defined(USE_I2C)
 
 #include "common/utils.h"
 
@@ -165,4 +165,4 @@ void pgResetFn_i2cConfig(i2cConfig_t *i2cConfig)
     }
 }
 
-#endif // defined(USE_I2C) && !defined(USE_SOFT_I2C)
+#endif // defined(USE_I2C)
