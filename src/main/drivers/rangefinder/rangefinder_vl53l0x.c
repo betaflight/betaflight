@@ -114,6 +114,7 @@
 #define VL53L0X_TIMING_BUDGET_US                        33000 // 33 ms timing budget (~30 Hz)
 #define VL53L0X_MIN_TIMING_BUDGET_US                    20000 // Minimum supported timing budget (STSW-IMG005)
 #define VL53L0X_SIGNAL_RATE_LIMIT_Q9_7                  32    // 0.25 MCPS default limit in Q9.7 fixed point (0.25 * 128)
+#define VL53L0X_LONG_RANGE_SIGNAL_RATE_LIMIT_Q9_7       13    // 0.1 MCPS long-range limit in Q9.7 fixed point (0.1 * 128)
 #define VL53L0X_VCSEL_PRE_RANGE_PCLKS                   18    // Long-range pre-range VCSEL pulse period
 #define VL53L0X_VCSEL_FINAL_RANGE_PCLKS                 14    // Long-range final-range VCSEL pulse period
 
@@ -124,6 +125,7 @@
 #define VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR              0x0B
 #define VL53L0X_REG_RESULT_INTERRUPT_STATUS             0x13
 #define VL53L0X_REG_RESULT_RANGE_STATUS                 0x14
+#define VL53L0X_REG_RESULT_RANGE_MM                     0x1E // RESULT_RANGE_STATUS + 10 (uint16_t big-endian mm)
 
 #define VL53L0X_REG_ALGO_PHASECAL_LIM                   0x30 // page 1 (0x130)
 #define VL53L0X_REG_ALGO_PHASECAL_CONFIG_TIMEOUT        0x30
@@ -147,6 +149,7 @@
 #define VL53L0X_REG_VHV_CONFIG_PAD_SCL_SDA_EXTSUP_HV    0x89
 #define VL53L0X_REG_GLOBAL_CONFIG_SPAD_ENABLES_REF_0    0xB0
 #define VL53L0X_REG_GLOBAL_CONFIG_REF_EN_START_SELECT   0xB6
+#define VL53L0X_REG_SOFT_RESET_GO2_SOFT_RESET_N         0xBF
 #define VL53L0X_REG_IDENTIFICATION_MODEL_ID             0xC0
 #define VL53L0X_REG_PAGE_SELECT                         0xFF // Internal register bank select (STSW-IMG005 vl53l0x_tuning.h)
 
@@ -166,8 +169,6 @@
 #define VL53L0X_INTERRUPT_STATUS_MASK                   0x07 // Interrupt status bits in RESULT_INTERRUPT_STATUS (VL53L0X_GetInterruptMaskStatus)
 #define VL53L0X_INTERRUPT_RANGE_ERROR_MASK              0x18 // Range error bits in RESULT_INTERRUPT_STATUS (VL53L0X_GetInterruptMaskStatus)
 
-#define VL53L0X_RESULT_BUFFER_SIZE                      12   // 12-byte burst from 0x14 (VL53L0X_GetRangingMeasurementData)
-#define VL53L0X_RESULT_DISTANCE_OFFSET                  10   // Range in mm is at bytes [10..11] of the 0x14 burst (0x1E..0x1F)
 #define VL53L0X_RANGE_STATUS_MASK                       0x78 // DeviceRangeStatusInternal bits [6:3] (VL53L0X_get_pal_range_status)
 #define VL53L0X_RANGE_STATUS_SHIFT                      3
 #define VL53L0X_RANGE_STATUS_VALID                      11   // VL53L0X_DEVICEERROR_RANGECOMPLETE (vl53l0x_device.h)
@@ -244,11 +245,22 @@ static const uint8_t vl53l0xDefaultTuningSettings[][2] = {
     { 0x80, 0x00 },
 };
 
+typedef enum {
+    VL53L0X_STATE_CHECK_INT,
+    VL53L0X_STATE_READ_STATUS,
+    VL53L0X_STATE_READ_RANGE,
+    VL53L0X_STATE_CLEAR_INT,
+} vl53l0xReadState_e;
+
 static int32_t lastMeasurementCm = RANGEFINDER_OUT_OF_RANGE;
 static bool lastMeasurementIsNew = false;
 static bool isInitialized = false;
 static uint8_t stopVariable = 0;
 static uint32_t measurementTimingBudgetUs = VL53L0X_TIMING_BUDGET_US;
+static vl53l0xReadState_e readState = VL53L0X_STATE_CHECK_INT;
+static uint8_t interruptStatusBuf = 0;
+static uint8_t rangeStatusBuf = 0;
+static uint8_t rangeMmBuf[2] = { 0 };
 
 static bool vl53l0xReadReg(const extDevice_t *dev, uint8_t reg, uint8_t *value)
 {
@@ -674,9 +686,54 @@ static bool vl53l0xStartContinuous(const extDevice_t *dev)
         && vl53l0xWriteReg(dev, VL53L0X_REG_SYSRANGE_START, VL53L0X_SYSRANGE_MODE_BACKTOBACK);
 }
 
+static bool vl53l0xSoftReset(const extDevice_t *dev)
+{
+    if (!vl53l0xWriteReg(dev, VL53L0X_REG_SOFT_RESET_GO2_SOFT_RESET_N, 0x00)) {
+        return false;
+    }
+
+    const timeMs_t resetDeadlineMs = millis() + VL53L0X_INIT_TIMEOUT_MS;
+    uint8_t modelId = 0;
+    do {
+        if (vl53l0xReadReg(dev, VL53L0X_REG_IDENTIFICATION_MODEL_ID, &modelId) && modelId == 0x00) {
+            break;
+        }
+        if (cmpTimeMs(millis(), resetDeadlineMs) > 0) {
+            return false;
+        }
+        delay(1);
+    } while (true);
+
+    delay(1);
+
+    if (!vl53l0xWriteReg(dev, VL53L0X_REG_SOFT_RESET_GO2_SOFT_RESET_N, 0x01)) {
+        return false;
+    }
+
+    // DS11555 t_boot max is 1.2 ms; wait before polling 0xC0 to avoid an initial NACK.
+    delay(2);
+
+    const timeMs_t bootDeadlineMs = millis() + VL53L0X_INIT_TIMEOUT_MS;
+    do {
+        if (vl53l0xReadReg(dev, VL53L0X_REG_IDENTIFICATION_MODEL_ID, &modelId) && modelId == VL53L0X_MODEL_ID) {
+            break;
+        }
+        if (cmpTimeMs(millis(), bootDeadlineMs) > 0) {
+            return false;
+        }
+        delay(1);
+    } while (true);
+
+    return true;
+}
+
 static bool vl53l0xSensorInit(const extDevice_t *dev)
 {
     uint8_t byte = 0;
+
+    if (!vl53l0xSoftReset(dev)) {
+        return false;
+    }
 
     // DataInit: enable 2.8V I/O mode and standard I2C mode
     if (!vl53l0xReadReg(dev, VL53L0X_REG_VHV_CONFIG_PAD_SCL_SDA_EXTSUP_HV, &byte)
@@ -767,8 +824,13 @@ static bool vl53l0xSensorInit(const extDevice_t *dev)
         return false;
     }
 
-    // Configure long-range VCSEL pulse periods
-    if (!setVcselPulsePeriod(dev, VL53L0X_VCSEL_PRE_RANGE, VL53L0X_VCSEL_PRE_RANGE_PCLKS)
+    // Configure long-range profile: re-disable MSRC/pre-range signal rate limit
+    // checks (reset to 0x00 by default tuning settings), lower final-range signal
+    // rate limit to 0.1 MCPS, and set long-range VCSEL pulse periods (18 / 14).
+    if (!vl53l0xReadReg(dev, VL53L0X_REG_MSRC_CONFIG_CONTROL, &byte)
+        || !vl53l0xWriteReg(dev, VL53L0X_REG_MSRC_CONFIG_CONTROL, byte | 0x12)
+        || !vl53l0xWriteReg16(dev, VL53L0X_REG_FINAL_RANGE_CONFIG_MIN_COUNT_RATE, VL53L0X_LONG_RANGE_SIGNAL_RATE_LIMIT_Q9_7)
+        || !setVcselPulsePeriod(dev, VL53L0X_VCSEL_PRE_RANGE, VL53L0X_VCSEL_PRE_RANGE_PCLKS)
         || !setVcselPulsePeriod(dev, VL53L0X_VCSEL_FINAL_RANGE, VL53L0X_VCSEL_FINAL_RANGE_PCLKS)) {
         return false;
     }
@@ -781,8 +843,16 @@ static void vl53l0xInit(rangefinderDev_t *rangefinder)
     isInitialized = false;
     lastMeasurementIsNew = false;
     lastMeasurementCm = RANGEFINDER_OUT_OF_RANGE;
+    readState = VL53L0X_STATE_CHECK_INT;
 
     isInitialized = vl53l0xSensorInit(&rangefinder->dev);
+}
+
+static void vl53l0xRecordHardwareFailure(void)
+{
+    lastMeasurementIsNew = false;
+    lastMeasurementCm = RANGEFINDER_HARDWARE_FAILURE;
+    readState = VL53L0X_STATE_CHECK_INT;
 }
 
 static void vl53l0xUpdate(rangefinderDev_t *rangefinder)
@@ -793,43 +863,67 @@ static void vl53l0xUpdate(rangefinderDev_t *rangefinder)
 
     const extDevice_t *dev = &rangefinder->dev;
 
-    // Do not start a transfer while another device uses the bus. Try again at the next call.
-    if (busBusy(dev, NULL)) {
+    // Do not start a transfer while another device or our previous async step uses the bus.
+    bool busError = false;
+    if (busBusy(dev, &busError)) {
         return;
     }
 
-    uint8_t interruptStatus = 0;
-    if (!vl53l0xReadReg(dev, VL53L0X_REG_RESULT_INTERRUPT_STATUS, &interruptStatus)) {
-        lastMeasurementIsNew = false;
-        lastMeasurementCm = RANGEFINDER_HARDWARE_FAILURE;
+    // If our previous non-blocking transfer ended in a bus error, discard its buffer and restart.
+    if (busError && readState != VL53L0X_STATE_CHECK_INT) {
+        vl53l0xRecordHardwareFailure();
         return;
     }
 
-    if ((interruptStatus & VL53L0X_INTERRUPT_STATUS_MASK) == 0) {
-        return;
+    switch (readState) {
+    default:
+    case VL53L0X_STATE_CHECK_INT:
+        if (!busReadRegisterBufferStart(dev, VL53L0X_REG_RESULT_INTERRUPT_STATUS, &interruptStatusBuf, sizeof(interruptStatusBuf))) {
+            vl53l0xRecordHardwareFailure();
+            return;
+        }
+        readState = VL53L0X_STATE_READ_STATUS;
+        break;
+
+    case VL53L0X_STATE_READ_STATUS:
+        if ((interruptStatusBuf & VL53L0X_INTERRUPT_STATUS_MASK) == 0) {
+            if (!busReadRegisterBufferStart(dev, VL53L0X_REG_RESULT_INTERRUPT_STATUS, &interruptStatusBuf, sizeof(interruptStatusBuf))) {
+                vl53l0xRecordHardwareFailure();
+            }
+            return;
+        }
+        if (!busReadRegisterBufferStart(dev, VL53L0X_REG_RESULT_RANGE_STATUS, &rangeStatusBuf, sizeof(rangeStatusBuf))) {
+            vl53l0xRecordHardwareFailure();
+            return;
+        }
+        readState = VL53L0X_STATE_READ_RANGE;
+        break;
+
+    case VL53L0X_STATE_READ_RANGE:
+        if (!busReadRegisterBufferStart(dev, VL53L0X_REG_RESULT_RANGE_MM, rangeMmBuf, sizeof(rangeMmBuf))) {
+            vl53l0xRecordHardwareFailure();
+            return;
+        }
+        readState = VL53L0X_STATE_CLEAR_INT;
+        break;
+
+    case VL53L0X_STATE_CLEAR_INT: {
+        const uint8_t rangeStatus = (rangeStatusBuf & VL53L0X_RANGE_STATUS_MASK) >> VL53L0X_RANGE_STATUS_SHIFT;
+        const uint16_t distanceMm = ((uint16_t)rangeMmBuf[0] << 8) | rangeMmBuf[1];
+
+        if (!busWriteRegisterStart(dev, VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, VL53L0X_INTERRUPT_CLEAR)) {
+            vl53l0xRecordHardwareFailure();
+            return;
+        }
+
+        const bool rangeValid = (rangeStatus == VL53L0X_RANGE_STATUS_VALID)
+            && ((interruptStatusBuf & VL53L0X_INTERRUPT_RANGE_ERROR_MASK) == 0);
+        lastMeasurementCm = rangeValid ? (int32_t)(distanceMm / 10) : RANGEFINDER_OUT_OF_RANGE;
+        lastMeasurementIsNew = true;
+        readState = VL53L0X_STATE_CHECK_INT;
+        break;
     }
-
-    uint8_t resultBuf[VL53L0X_RESULT_BUFFER_SIZE];
-    if (!vl53l0xReadMulti(dev, VL53L0X_REG_RESULT_RANGE_STATUS, resultBuf, sizeof(resultBuf))) {
-        lastMeasurementIsNew = false;
-        lastMeasurementCm = RANGEFINDER_HARDWARE_FAILURE;
-        return;
     }
-
-    const uint8_t rangeStatus = (resultBuf[0] & VL53L0X_RANGE_STATUS_MASK) >> VL53L0X_RANGE_STATUS_SHIFT;
-    const uint16_t distanceMm = ((uint16_t)resultBuf[VL53L0X_RESULT_DISTANCE_OFFSET] << 8)
-        | resultBuf[VL53L0X_RESULT_DISTANCE_OFFSET + 1];
-
-    if (!vl53l0xWriteReg(dev, VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, VL53L0X_INTERRUPT_CLEAR)) {
-        lastMeasurementIsNew = false;
-        lastMeasurementCm = RANGEFINDER_HARDWARE_FAILURE;
-        return;
-    }
-
-    const bool rangeValid = (rangeStatus == VL53L0X_RANGE_STATUS_VALID)
-        && ((interruptStatus & VL53L0X_INTERRUPT_RANGE_ERROR_MASK) == 0);
-    lastMeasurementCm = rangeValid ? (int32_t)(distanceMm / 10) : RANGEFINDER_OUT_OF_RANGE;
-    lastMeasurementIsNew = true;
 }
 
 static int32_t vl53l0xGetDistance(rangefinderDev_t *dev)

@@ -43,6 +43,10 @@ constexpr uint8_t VL53L0X_REG_SYSRANGE_START = 0x00;
 constexpr uint8_t VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR = 0x0B;
 constexpr uint8_t VL53L0X_REG_RESULT_INTERRUPT_STATUS = 0x13;
 constexpr uint8_t VL53L0X_REG_RESULT_RANGE_STATUS = 0x14;
+constexpr uint8_t VL53L0X_REG_RESULT_RANGE_MM = 0x1E;
+constexpr uint8_t VL53L0X_REG_FINAL_RANGE_CONFIG_MIN_COUNT_RATE = 0x44;
+constexpr uint8_t VL53L0X_REG_MSRC_CONFIG_CONTROL = 0x60;
+constexpr uint8_t VL53L0X_REG_SOFT_RESET_GO2_SOFT_RESET_N = 0xBF;
 constexpr uint8_t VL53L0X_REG_IDENTIFICATION_MODEL_ID = 0xC0;
 constexpr uint8_t VL53L0X_MODEL_ID = 0xEE;
 constexpr uint8_t VL53L0X_RANGE_STATUS_VALID = 11;
@@ -57,6 +61,7 @@ struct MockSensor {
     uint8_t regs[256];
     uint8_t currentPage;
     bool busy;
+    bool busyError;
     bool failReads;
     bool failWrites;
     int failReadsRemaining;
@@ -97,6 +102,7 @@ void resetMock(void)
 
     mock.currentPage = 0;
     mock.busy = false;
+    mock.busyError = false;
     mock.failReads = false;
     mock.failWrites = false;
     mock.failReadsRemaining = 0;
@@ -126,8 +132,16 @@ void setMeasurementSample(uint8_t interruptStatus, uint8_t rangeStatusCode, uint
 {
     mock.regs[VL53L0X_REG_RESULT_INTERRUPT_STATUS] = interruptStatus;
     mock.regs[VL53L0X_REG_RESULT_RANGE_STATUS] = (uint8_t)(rangeStatusCode << 3);
-    mock.regs[VL53L0X_REG_RESULT_RANGE_STATUS + 10] = (uint8_t)((distanceMm >> 8) & 0xFF);
-    mock.regs[VL53L0X_REG_RESULT_RANGE_STATUS + 11] = (uint8_t)(distanceMm & 0xFF);
+    mock.regs[VL53L0X_REG_RESULT_RANGE_MM] = (uint8_t)((distanceMm >> 8) & 0xFF);
+    mock.regs[VL53L0X_REG_RESULT_RANGE_MM + 1] = (uint8_t)(distanceMm & 0xFF);
+}
+
+void runUpdateCycle(rangefinderDev_t *rf)
+{
+    // 4-step non-blocking state machine: check int -> read status -> read range -> publish & clear int
+    for (int i = 0; i < 4; i++) {
+        rf->update(rf);
+    }
 }
 
 class Vl53l0xTest : public ::testing::Test {
@@ -235,6 +249,10 @@ TEST_F(Vl53l0xTest, InitSucceedsAndStartsContinuousBackToBackRanging)
     ASSERT_FALSE(mock.writes.empty());
     EXPECT_EQ(VL53L0X_REG_SYSRANGE_START, mock.writes.back().reg);
     EXPECT_EQ(VL53L0X_SYSRANGE_MODE_BACKTOBACK, mock.writes.back().data);
+    // Long-range profile: 0.1 MCPS (13 in Q9.7) and MSRC/pre-range signal rate checks disabled
+    EXPECT_EQ(0x00, mock.regs[VL53L0X_REG_FINAL_RANGE_CONFIG_MIN_COUNT_RATE]);
+    EXPECT_EQ(13, mock.regs[VL53L0X_REG_FINAL_RANGE_CONFIG_MIN_COUNT_RATE + 1]);
+    EXPECT_EQ(0x12, mock.regs[VL53L0X_REG_MSRC_CONFIG_CONTROL] & 0x12);
 }
 
 TEST_F(Vl53l0xTest, InitFailsCleanlyOnWriteError)
@@ -294,7 +312,7 @@ TEST_F(Vl53l0xTest, UpdateDoesNotClearInterruptWhenNoDataReady)
     mock.regs[VL53L0X_REG_RESULT_INTERRUPT_STATUS] = 0x00;
     const int writesBefore = mock.writeCalls;
 
-    rf.update(&rf);
+    runUpdateCycle(&rf);
 
     EXPECT_EQ(writesBefore, mock.writeCalls);
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, rf.read(&rf));
@@ -311,7 +329,7 @@ TEST_F(Vl53l0xTest, UpdateReadsValidDistanceAndClearsInterrupt)
     setMeasurementSample(0x04, VL53L0X_RANGE_STATUS_VALID, 1234);
     mock.writes.clear();
 
-    rf.update(&rf);
+    runUpdateCycle(&rf);
 
     EXPECT_EQ(123, rf.read(&rf));
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, rf.read(&rf));
@@ -331,7 +349,7 @@ TEST_F(Vl53l0xTest, UpdateRejectsInvalidRangeStatusAsOutOfRange)
     // Phase fail (code 6) with a plausible short distance must not be published as valid altitude.
     setMeasurementSample(0x04, 6, 450);
 
-    rf.update(&rf);
+    runUpdateCycle(&rf);
 
     EXPECT_EQ(RANGEFINDER_OUT_OF_RANGE, rf.read(&rf));
 }
@@ -347,7 +365,7 @@ TEST_F(Vl53l0xTest, UpdateRejectsRangeErrorInterruptBitAsOutOfRange)
     // Interrupt status bits [4:3] set indicates a range error interrupt.
     setMeasurementSample(0x04 | 0x08, VL53L0X_RANGE_STATUS_VALID, 500);
 
-    rf.update(&rf);
+    runUpdateCycle(&rf);
 
     EXPECT_EQ(RANGEFINDER_OUT_OF_RANGE, rf.read(&rf));
 }
@@ -362,7 +380,7 @@ TEST_F(Vl53l0xTest, UpdateClampsDistanceAboveMaxRangeToOutOfRange)
 
     setMeasurementSample(0x04, VL53L0X_RANGE_STATUS_VALID, 2500);
 
-    rf.update(&rf);
+    runUpdateCycle(&rf);
 
     EXPECT_EQ(RANGEFINDER_OUT_OF_RANGE, rf.read(&rf));
 }
@@ -377,22 +395,23 @@ TEST_F(Vl53l0xTest, UpdateReportsHardwareFailureOnResultReadErrorAndRecovers)
 
     // First deliver a valid sample and consume it
     setMeasurementSample(0x04, VL53L0X_RANGE_STATUS_VALID, 750);
-    rf.update(&rf);
+    runUpdateCycle(&rf);
     EXPECT_EQ(75, rf.read(&rf));
 
-    // Now a new sample is ready, but the result burst read (0x14) fails.
+    // Now a new sample is ready, but the result status read (0x14) fails.
     // The interrupt must stay uncleared and read must report HW failure.
     setMeasurementSample(0x04, VL53L0X_RANGE_STATUS_VALID, 850);
     mock.failReadOnReg = VL53L0X_REG_RESULT_RANGE_STATUS;
     mock.writes.clear();
-    rf.update(&rf);
+    rf.update(&rf); // starts 0x13 read
+    rf.update(&rf); // sees 0x13 ready, 0x14 read fails
 
     EXPECT_TRUE(mock.writes.empty());
     EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, rf.read(&rf));
 
-    // Next read succeeds (interrupt was kept set) and restores normal reporting
+    // Next cycle succeeds (interrupt was kept set) and restores normal reporting
     mock.failReadOnReg = -1;
-    rf.update(&rf);
+    runUpdateCycle(&rf);
 
     EXPECT_EQ(85, rf.read(&rf));
 }
@@ -409,6 +428,27 @@ TEST_F(Vl53l0xTest, UpdateReportsHardwareFailureOnInterruptReadError)
     rf.update(&rf);
 
     EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, rf.read(&rf));
+}
+
+TEST_F(Vl53l0xTest, UpdateHandlesAsyncBusErrorAndRecovers)
+{
+    rangefinderDev_t rf;
+    busDevice_t bus;
+    initRangefinderDev(&rf, &bus, 0);
+    ASSERT_TRUE(vl53l0xDetect(&rf));
+    rf.init(&rf);
+
+    setMeasurementSample(0x04, VL53L0X_RANGE_STATUS_VALID, 640);
+    rf.update(&rf); // starts 0x13 read
+
+    // Simulate async transfer completing with an I2C bus error
+    mock.busyError = true;
+    rf.update(&rf);
+    EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, rf.read(&rf));
+
+    // Next cycle starts a fresh transfer (clearing busyError) and recovers
+    runUpdateCycle(&rf);
+    EXPECT_EQ(64, rf.read(&rf));
 }
 
 } // namespace
@@ -429,7 +469,7 @@ void delay(uint32_t ms)
 bool busBusy(const extDevice_t *, bool *error)
 {
     if (error) {
-        *error = false;
+        *error = mock.busyError;
     }
     return mock.busy;
 }
@@ -441,6 +481,7 @@ void busDeviceRegister(const extDevice_t *)
 
 bool busWriteRegister(const extDevice_t *, uint8_t reg, uint8_t data)
 {
+    mock.busyError = false;
     mock.writeCalls++;
     if (mock.failWrites) {
         return false;
@@ -458,13 +499,21 @@ bool busWriteRegister(const extDevice_t *, uint8_t reg, uint8_t data)
             mock.regs[VL53L0X_REG_RESULT_INTERRUPT_STATUS] = mock.calibrationReady ? 0x04 : 0x00;
         } else if (reg == VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR && data == 0x01) {
             mock.regs[VL53L0X_REG_RESULT_INTERRUPT_STATUS] = 0x00;
+        } else if (reg == VL53L0X_REG_SOFT_RESET_GO2_SOFT_RESET_N) {
+            mock.regs[VL53L0X_REG_IDENTIFICATION_MODEL_ID] = (data == 0x00) ? 0x00 : VL53L0X_MODEL_ID;
         }
     }
     return true;
 }
 
+bool busWriteRegisterStart(const extDevice_t *dev, uint8_t reg, uint8_t data)
+{
+    return busWriteRegister(dev, reg, data);
+}
+
 bool busReadRegisterBuffer(const extDevice_t *dev, uint8_t reg, uint8_t *buf, uint8_t len)
 {
+    mock.busyError = false;
     mock.readCalls++;
     mock.lastReadAddress = dev->busType_u.i2c.address;
 
@@ -504,6 +553,11 @@ bool busReadRegisterBuffer(const extDevice_t *dev, uint8_t reg, uint8_t *buf, ui
         }
     }
     return true;
+}
+
+bool busReadRegisterBufferStart(const extDevice_t *dev, uint8_t reg, uint8_t *buf, uint8_t len)
+{
+    return busReadRegisterBuffer(dev, reg, buf, len);
 }
 
 } // extern "C"

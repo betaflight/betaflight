@@ -23,6 +23,6 @@
 
 #include "drivers/rangefinder/rangefinder.h"
 
-#define RANGEFINDER_VL53L0X_TASK_PERIOD_MS  33
+#define RANGEFINDER_VL53L0X_TASK_PERIOD_MS  8
 
 bool vl53l0xDetect(rangefinderDev_t *dev);
