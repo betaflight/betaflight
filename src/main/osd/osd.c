@@ -181,7 +181,7 @@ STATIC_ASSERT(OSD_POS_MAX == OSD_POS(63,31), OSD_POS_MAX_incorrect);
 
 PG_REGISTER_WITH_RESET_FN(osdConfig_t, osdConfig, PG_OSD_CONFIG, 13);
 
-PG_REGISTER_WITH_RESET_FN(osdElementConfig_t, osdElementConfig, PG_OSD_ELEMENT_CONFIG, 4);
+PG_REGISTER_WITH_RESET_FN(osdElementConfig_t, osdElementConfig, PG_OSD_ELEMENT_CONFIG, 5);
 
 // Controls the display order of the OSD post-flight statistics.
 // Adjust the ordering here to control how the post-flight stats are presented.
@@ -805,11 +805,14 @@ static void osdGetBlackboxStatusString(char * buff)
         break;
     }
 
-    if (storageDeviceIsWorking) {
+    if (!storageDeviceIsWorking) {
+        tfp_sprintf(buff, "FAULT");
+    } else if (storageTotal == 0) {
+        // Only SD card and flash report a size (the stats screen leaves out serial devices)
+        tfp_sprintf(buff, "OK");
+    } else {
         const uint16_t storageUsedPercent = (storageUsed * 100) / storageTotal;
         tfp_sprintf(buff, "%d%%", storageUsedPercent);
-    } else {
-        tfp_sprintf(buff, "FAULT");
     }
 }
 #endif

@@ -963,12 +963,22 @@ extern struct linker_symbol __fontdata_end;
 #define ENABLE_LED_STRIP_INVERSION 0
 #endif
 
+#if !defined(ENABLE_RTC6705_DYNAMIC_POWER_CTRL)
+#define ENABLE_RTC6705_DYNAMIC_POWER_CTRL 0
+#endif
+
 // STM32C5: drive boot source from the BOOT0 pin rather than the BOOT0
 // option bit. Default on so a BF crash never strands the board without
 // DFU recovery — set this to 0 in config.h for boards that wire BOOT0
 // to VDD/float, where forcing BOOT_SEL=1 would land in DFU on every boot.
 #if !defined(ENABLE_BOOT0_PIN_SELECT)
 #define ENABLE_BOOT0_PIN_SELECT 1
+#endif
+
+#if defined(USE_OSD_CUSTOM_TEXT) && !defined(ENABLE_OSD_CUSTOM_TEXT)
+#define ENABLE_OSD_CUSTOM_TEXT 1
+#elif !defined(ENABLE_OSD_CUSTOM_TEXT)
+#define ENABLE_OSD_CUSTOM_TEXT 0
 #endif
 
 #if defined(USE_FLIGHT_PLAN) && !defined(ENABLE_FLIGHT_PLAN)
