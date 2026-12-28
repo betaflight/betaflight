@@ -454,16 +454,24 @@ static float FAST_CODE_NOINLINE computePower(float speedRelation, uint8_t power)
 
 static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psasProfile)
 {
-    if (psasProfile->psas_speed_curve_enabled_mask == 0) {
-        // Curve disabled: neutral gains. Reset the cache key so re-enabling
-        // the curve recomputes instead of hitting a stale entry.
-        if (lastSpeedCacheKey.speedRelationQ != INT32_MIN) {
-            for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-                psasRuntime.speed_gains.main[axis] = 1.0f;
-                psasRuntime.speed_gains.stick[axis] = 1.0f;
-            }
-            lastSpeedCacheKey.speedRelationQ = INT32_MIN;
+    // Reset every disabled gain to unity before any early return.
+    // CLI `set` can clear enable bits without calling psasInit(), and the TPA
+    // branch never updates the cache key, so neither the mask==0 branch nor
+    // cache validity can be relied on to restore neutral gains.
+    for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        if ((psasProfile->psas_speed_curve_enabled_mask & (1 << axis)) == 0) {
+            psasRuntime.speed_gains.main[axis] = 1.0f;
         }
+        if ((psasProfile->psas_speed_curve_enabled_mask & (1 << (axis + XYZ_AXIS_COUNT))) == 0) {
+            psasRuntime.speed_gains.stick[axis] = 1.0f;
+        }
+    }
+
+    if (psasProfile->psas_speed_curve_enabled_mask == 0) {
+        // Curve disabled: gains already reset to unity above.
+        // Reset the cache key so re-enabling the curve recomputes
+        // instead of hitting a stale entry.
+        lastSpeedCacheKey.speedRelationQ = INT32_MIN;
         return;
     }
 
