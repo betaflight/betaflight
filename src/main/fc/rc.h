@@ -62,3 +62,4 @@ float getCurrentRxRateHz(void);
 bool getRxRateValid(void);
 
 float getStickDeflectionWithCurves(int axis);
+void updateMaxRcRate(void);

@@ -592,6 +592,7 @@ static uint8_t applySelectAdjustment(adjustmentFunction_e adjustmentFunction, ui
     case ADJUSTMENT_RATE_PROFILE:
         if (getCurrentControlRateProfileIndex() != position) {
             changeControlRateProfile(position);
+            updateMaxRcRate();
             blackboxLogInflightAdjustmentEvent(ADJUSTMENT_RATE_PROFILE, position);
 
             beeps = position + 1;
@@ -803,6 +804,7 @@ static void processStepwiseAdjustments(controlRateConfig_t *controlRateConfig, c
             setConfigDirty();
 
             pidInitConfig(currentPidProfile);
+            updateMaxRcRate();
 
             adjustmentState->ready = false;
 
@@ -862,6 +864,7 @@ static void processContinuosAdjustments(controlRateConfig_t *controlRateConfig)
                         setConfigDirtyIfNotPermanent(&adjustmentRange->range);
 
                         pidInitConfig(currentPidProfile);
+                        updateMaxRcRate();
                     }
                 }
 #if defined(USE_OSD) && defined(USE_OSD_ADJUSTMENTS)

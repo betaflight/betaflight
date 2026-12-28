@@ -870,6 +870,16 @@ static float quadraticBezier(float x, float p0x, float p1x, float p2x, float p0y
     return (1.0f - t) * (1.0f - t) * p0y + 2.0f * (1.0f - t) * t * p1y + t * t * p2y;
 }
 
+void updateMaxRcRate(void)
+{
+    for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
+        maxRcRate[i] = applyRates(i, 1.0f, 1.0f);
+    }
+#if ENABLE_PSAS
+    refreshUnlimitedSetpoint();
+#endif
+}
+
 void initRcProcessing(void)
 {
     float thrMid   = currentControlRateProfile->thrMid8   / 100.0f;  // normalized x coordinate for hover point
@@ -953,7 +963,6 @@ void initRcProcessing(void)
 #endif // USE_FEEDFORWARD
 
     for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
-        maxRcRate[i] = applyRates(i, 1.0f, 1.0f);
 #ifdef USE_FEEDFORWARD
         feedforwardSmoothed[i] = 0.0f;
         feedforwardRaw[i] = 0.0f;
@@ -963,9 +972,7 @@ void initRcProcessing(void)
 #endif // USE_FEEDFORWARD
     }
 
-#if ENABLE_PSAS
-    refreshUnlimitedSetpoint();
-#endif
+    updateMaxRcRate();
 
 #ifdef USE_YAW_SPIN_RECOVERY
     const int maxYawRate = (int)maxRcRate[FD_YAW];
