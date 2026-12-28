@@ -34,6 +34,7 @@ void altitudeControl(float targetAltitudeCm, timeUs_t taskIntervalUs, float targ
 timeUs_t autopilotTaskIntervalUs(timeUs_t nominalIntervalUs);
 
 bool isBelowLandingAltitude(void);
+bool autopilotIsLanding(void);
 float getAutopilotThrottle(void);
 // Body pitch rate a level turn at the measured bank needs, in the angle loop's sign (deg/s).
 float autopilotGetTurnPitchRateDps(void);
@@ -73,10 +74,8 @@ float autopilotWingAttitudePitchDeg(void);
 // The most nose-up from trim at which the throttle for a climb rate's path still idles.
 float autopilotWingIdlePitchDeg(float climbRateCmS);
 
-#ifdef UNIT_TEST
 float autopilotWingGetPitchIntegratorDeg(void);
 float autopilotWingGetClimbDemandCmS(void);
-#endif
 
 // Lateral guidance geometry for the leg planner: how far ahead the guidance looks at the current
 // groundspeed, the tightest turn it flies at the cruise speed, how early a turn through turnDeg has

@@ -44,9 +44,13 @@ void persistentObjectWrite(persistentObjectId_e id, uint32_t value)
 
 void persistentObjectRTCEnable(void)
 {
-    // HAL2: TAMP backup registers are accessible without explicit
-    // RTC/PWR clock enable or write-protection dance on C5.
-    // The TAMP peripheral clock is enabled by default after reset.
+    // The TAMP backup registers sit in the RTC domain, which is write
+    // protected after reset (see "RTC domain access" in stm32c5xx_hal_tamp.c).
+    // Clock the RTC/TAMP APB interface and lift the write protection, or
+    // writes are dropped and reads return 0, so no reset reason (bootloader,
+    // MSC) survives a reboot.
+    HAL_RCC_RTCAPB_EnableClock();
+    LL_PWR_DisableRTCDomainWriteProtection();
 }
 
 void persistentObjectInit(void)

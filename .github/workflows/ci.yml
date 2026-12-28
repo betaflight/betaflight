@@ -81,11 +81,11 @@ jobs:
       - name: Install dependencies
         run: sudo apt-get install -y libblocksruntime-dev clang-18
 
-      - name: Run sanity checks
-        run: make EXTRA_FLAGS=-Werror checks
+      - name: Run checks and unit tests
+        run: make test
 
-      - name: Run all unit tests
-        run: make EXTRA_FLAGS=-Werror test-all
+      - name: Build SITL with the OSD
+        run: make EXTRA_FLAGS=-Werror OPTIONS=ENABLE_SITL_OSD=1 SITL
 
   result:
     name: Complete

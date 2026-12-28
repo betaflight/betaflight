@@ -44,6 +44,7 @@ extern "C" {
 
     #include "rx/rx.h"
     #include "scheduler/scheduler.h"
+    #include "sensors/acceleration.h"
     #include "sensors/gyro.h"
 
     #include "pg/autopilot.h"
@@ -56,6 +57,8 @@ extern "C" {
     PG_REGISTER(positionConfig_t, positionConfig, PG_POSITION, 0);
     PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
     PG_REGISTER(rcControlsConfig_t, rcControlsConfig, PG_RC_CONTROLS_CONFIG, 0);
+
+    timeUs_t micros(void) { return 0; }
 
     // Test-controllable estimate
     static positionEstimate3d_t testEstimate;
