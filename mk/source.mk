@@ -496,6 +496,7 @@ SPEED_OPTIMISED_SRC += \
             fc/rc.c \
             fc/rc_controls.c \
             fc/runtime_config.c \
+            flight/adrc.c \
             flight/dyn_notch_filter.c \
             flight/imu.c \
             flight/mixer.c \

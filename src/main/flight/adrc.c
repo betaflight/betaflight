@@ -741,8 +741,8 @@ void adrcSetB0ScaleMin(adrcRuntime_t *adrcRuntime, uint8_t minPercent)
     }
 }
 
-adrcOutput_t adrcApplyControl(adrcRuntime_t *adrcRuntime, int axis, float gyroRate, float currentPidSetpoint,
-    float dT, float pidSumLimit)
+static adrcOutput_t adrcApplyControlInternal(adrcRuntime_t *adrcRuntime, int axis, float gyroRate,
+    float currentPidSetpoint, float dT, float pidSumLimit, float rateErrorLimit)
 {
     const adrcCoefficient_t *c = &adrcRuntime->coefficient[axis];
     const float finiteDt = (adrcIsFinite(dT) && dT > 0.0f) ? dT : 0.0f;
@@ -882,8 +882,12 @@ adrcOutput_t adrcApplyControl(adrcRuntime_t *adrcRuntime, int axis, float gyroRa
     const float wcEff = c->groundWc + (c->wc - c->groundWc) * adrcRuntime->wcBlend;
     const float kp = wcEff * wcEff;
     const float kd = 2.0f * wcEff;
+    float rateError = adrcRuntime->vRef[axis] - adrcRuntime->z1[axis];
+    if (adrcIsFinite(rateErrorLimit) && rateErrorLimit >= 0.0f) {
+        rateError = constrainf(rateError, -rateErrorLimit, rateErrorLimit);
+    }
     adrcOutput_t output = {
-        .P = (kp * (adrcRuntime->vRef[axis] - adrcRuntime->z1[axis])) / b0,
+        .P = (kp * rateError) / b0,
         .D = (-kd * adrcRuntime->z2[axis]) / b0,
         .I = (-adrcRuntime->z3[axis]) / b0,
     };
@@ -918,8 +922,15 @@ adrcOutput_t adrcApplyControl(adrcRuntime_t *adrcRuntime, int axis, float gyroRa
     return output;
 }
 
+adrcOutput_t adrcApplyControl(adrcRuntime_t *adrcRuntime, int axis, float gyroRate, float currentPidSetpoint,
+    float dT, float pidSumLimit)
+{
+    return adrcApplyControlInternal(adrcRuntime, axis, gyroRate, currentPidSetpoint, dT, pidSumLimit, -1.0f);
+}
+
 adrcOutput_t adrcApplyControlWithRecovery(adrcRuntime_t *adrcRuntime, int axis, float gyroRate,
-    float currentPidSetpoint, float dT, float pidSumLimit, bool yawSpinRecoveryActive, bool crashRecoveryActive)
+    float currentPidSetpoint, float dT, float pidSumLimit, bool yawSpinRecoveryActive, bool crashRecoveryActive,
+    float rateErrorLimit)
 {
     // Remove a pre-recovery disturbance estimate before the ESO step so stale z3 cannot enter z2
     // once. lastOutput is kept: it is the real command applied during recovery and remains valid
@@ -928,7 +939,8 @@ adrcOutput_t adrcApplyControlWithRecovery(adrcRuntime_t *adrcRuntime, int axis, 
         adrcRuntime->z3[axis] = 0.0f;
     }
 
-    adrcOutput_t output = adrcApplyControl(adrcRuntime, axis, gyroRate, currentPidSetpoint, dT, pidSumLimit);
+    adrcOutput_t output = adrcApplyControlInternal(adrcRuntime, axis, gyroRate, currentPidSetpoint, dT, pidSumLimit,
+        rateErrorLimit);
 
     if (yawSpinRecoveryActive) {
         // The ESO step above may estimate a fresh disturbance from the recovery transient.

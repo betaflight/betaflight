@@ -302,8 +302,11 @@ adrcOutput_t adrcApplyControl(adrcRuntime_t *adrcRuntime, int axis, float gyroRa
 
 // adrcApplyControl() plus the yaw-spin/crash recovery disturbance policy (see adrc.c). This is
 // the entry point pid.c uses; the recovery flags simply pass through as false when the respective
-// feature is compiled out or inactive.
+// feature is compiled out or inactive. A non-negative rateErrorLimit clamps the P-term rate error
+// (vRef - z1) to [-rateErrorLimit, +rateErrorLimit] (used to honor crash_limit_yaw on FD_YAW);
+// pass a negative value when no rate-error clamp applies.
 adrcOutput_t adrcApplyControlWithRecovery(adrcRuntime_t *adrcRuntime, int axis, float gyroRate,
-    float currentPidSetpoint, float dT, float pidSumLimit, bool yawSpinRecoveryActive, bool crashRecoveryActive);
+    float currentPidSetpoint, float dT, float pidSumLimit, bool yawSpinRecoveryActive, bool crashRecoveryActive,
+    float rateErrorLimit);
 
 #endif // USE_ADRC

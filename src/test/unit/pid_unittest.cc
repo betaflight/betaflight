@@ -258,6 +258,7 @@ void resetTest(void)
 {
     loopIter = 0;
     pidRuntime.tpaFactor = 1.0f;
+    pidRuntime.inCrashRecoveryMode = false;
 #ifdef USE_WING
     for (int axis = FD_ROLL; axis <= FD_YAW; ++axis) {
         pidRuntime.tpaFactorSterm[axis] = 1.0f;
@@ -265,6 +266,7 @@ void resetTest(void)
 #endif
     simulatedMotorMixRange = 0.0f;
     simulatedYawSpinDetected = false;
+    simulatedThrottle = 0.0f;
     simulatedCommandedThrottle = 0.0f;
 
     pidStabilisationState(PID_STABILISATION_OFF);
@@ -298,6 +300,10 @@ void resetTest(void)
     unitCrashFlipModeActive = false;
     pidProfile->launchControlMode = unitLaunchControlMode;
     pidInit(pidProfile);
+#ifdef USE_ADRC
+    adrcResetAll(&pidRuntime.adrc);
+    pidRuntime.adrc.wasArmed = false;
+#endif
     loadControlRateProfile();
 
     // Run pidloop for a while after reset
@@ -1040,6 +1046,52 @@ TEST(pidControllerTest, testAdrcCrashRecoveryExitKeepsItermBumpless)
     }
 }
 
+TEST(pidControllerTest, testAdrcCrashRecoveryEnforcesCrashLimitYaw)
+{
+    prepareCrashRecoveryTest(PID_TYPE_ADRC, PID_CRASH_RECOVERY_ON, false);
+    pidProfile->adrc.gyroFilterHz = 0;
+    pidProfile->crash_limit_yaw = 0;
+    pidProfile->adrc.tdHz = 50;
+    pidInitConfig(pidProfile);
+
+    // Prime armed epoch and liftoff so ground wc blend does not alter kp.
+    pidController(pidProfile, 3000000);
+    pidRuntime.adrc.liftoff = true;
+    pidRuntime.adrc.wcBlend = 1.0f;
+
+    const timeUs_t crashTimeUs = 3100000;
+    pidRuntime.inCrashRecoveryMode = true;
+    pidRuntime.crashDetectedAtUs = crashTimeUs;
+    gyro.gyroADCf[FD_YAW] = 800.0f;
+    pidRuntime.adrc.z1[FD_YAW] = 800.0f;
+    pidRuntime.adrc.z2[FD_YAW] = 0.0f;
+    pidRuntime.adrc.z3[FD_YAW] = 0.0f;
+    pidRuntime.adrc.vRef[FD_YAW] = 0.0f;
+
+    const timeUs_t pastDelayUs = crashTimeUs + pidRuntime.crashTimeDelayUs + targetPidLooptime;
+    pidController(pidProfile, pastDelayUs);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_YAW].P);
+
+    // With a positive crash_limit_yaw, P must be bounded by that rate-error limit.
+    pidProfile->crash_limit_yaw = 200;
+    pidProfile->adrc.tdHz = 0;
+    pidInitConfig(pidProfile);
+    pidRuntime.adrc.liftoff = true;
+    pidRuntime.adrc.wcBlend = 1.0f;
+    pidRuntime.inCrashRecoveryMode = true;
+    pidRuntime.crashDetectedAtUs = crashTimeUs;
+    gyro.gyroADCf[FD_YAW] = 800.0f;
+    pidRuntime.adrc.z1[FD_YAW] = 800.0f;
+    pidRuntime.adrc.z2[FD_YAW] = 0.0f;
+    pidRuntime.adrc.z3[FD_YAW] = 0.0f;
+    pidRuntime.adrc.vRef[FD_YAW] = 0.0f;
+
+    pidController(pidProfile, pastDelayUs + targetPidLooptime);
+    const float expectedYawP = (pidRuntime.adrc.coefficient[FD_YAW].kp * (-200.0f))
+        / (pidRuntime.adrc.coefficient[FD_YAW].b0 * pidRuntime.adrc.b0ThrottleScale);
+    EXPECT_NEAR(expectedYawP, pidData[FD_YAW].P, 1.0e-3f);
+}
+
 #ifdef USE_YAW_SPIN_RECOVERY
 TEST(pidControllerTest, testAdrcYawSpinRecoveryExitKeepsDisturbanceItermBumpless)
 {
@@ -1053,6 +1105,10 @@ TEST(pidControllerTest, testAdrcYawSpinRecoveryExitKeepsDisturbanceItermBumpless
     ENABLE_ARMING_FLAG(ARMED);
     pidStabilisationState(PID_STABILISATION_ON);
     simulatedThrottle = pidProfile->adrc.hoverThrottlePercent * 0.01f;
+
+    // Prime the armed epoch before seeding recovery state so the first armed loop's
+    // disarm->arm transition does not wipe lastOutput/z3/liftoff when this test runs alone.
+    pidController(pidProfile, currentTestTime());
 
     const float recoveryOutput[XYZ_AXIS_COUNT] = { 100.0f, -125.0f, 150.0f };
     for (int axis = FD_ROLL; axis <= FD_YAW; ++axis) {
