@@ -284,6 +284,14 @@ blackbox_encoding_unittest_SRC :=  \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c
 
+blackbox_sdcard_unittest_SRC :=  \
+		$(USER_DIR)/blackbox/blackbox_io.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/io/asyncfatfs/fat_standard.c
+
+blackbox_sdcard_unittest_DEFINES := \
+		USE_SDCARD=
+
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/cli/settings_value.c \
@@ -546,6 +554,7 @@ osd_unittest_SRC := \
 		$(USER_DIR)/fc/runtime_config.c
 
 osd_unittest_DEFINES := \
+		USE_BLACKBOX= \
 		USE_OSD= \
 		USE_GPS= \
 		USE_RTC_TIME= \
@@ -669,6 +678,19 @@ rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/rx/sumd.c
 
+rx_udp_unittest_SRC := \
+		$(USER_DIR)/rx/rx.c \
+		$(USER_DIR)/fc/rc_modes.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/pg/rx.c
+
+rx_udp_unittest_DEFINES := \
+		ENABLE_RX_UDP=1 \
+		USE_RX_LINK_QUALITY_INFO= \
+		SIMULATOR_MAX_RC_CHANNELS=16
+
 rx_xbus_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
@@ -684,6 +706,12 @@ scheduler_unittest_DEFINES := \
 		USE_OSD= \
 		SCHEDULER_GYRO_SPIN_WAIT=0 \
 		TASK_QUEUE_RESERVE=1
+
+scheduler_gyro_catch_up_unittest_SRC := $(scheduler_unittest_SRC)
+
+scheduler_gyro_catch_up_unittest_DEFINES := \
+		$(scheduler_unittest_DEFINES) \
+		SCHED_GYRO_CATCH_UP_PERIODS=4
 
 serial_feature_map_unittest_SRC := \
 		$(USER_DIR)/io/serial_feature_map.c
@@ -755,6 +783,12 @@ sitl_attitude_unittest_SRC := \
 sitl_attitude_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
+sitl_dshot_unittest_SRC := \
+		$(TEST_DIR)/sitl_dshot_unittest_c.c
+
+sitl_dshot_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
@@ -765,6 +799,12 @@ sitl_rate_unittest_SRC := \
 		$(TEST_DIR)/sitl_rate_unittest_c.c
 
 sitl_rate_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
+sitl_sensors_unittest_SRC := \
+		$(TEST_DIR)/sitl_sensors_unittest_c.c
+
+sitl_sensors_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
 telemetry_crsf_unittest_SRC := \
@@ -1332,6 +1372,17 @@ vtx_msp_unittest_DEFINES := \
 		USE_VTX_CONTROL= \
 		USE_VTX_TABLE= \
 		USE_VTX_MSP=
+
+vtx_rtc6705_unittest_SRC := \
+		$(USER_DIR)/drivers/vtx_rtc6705.c
+
+vtx_rtc6705_unittest_DEFINES := \
+		USE_VTX_RTC6705= \
+		USE_VTX_RTC6705_SOFTSPI= \
+		ENABLE_RTC6705_DYNAMIC_POWER_CTRL=1 \
+		USE_SPI= \
+		SPIDEV_COUNT=1 \
+		MAX_SPI_PIN_SEL=1
 
 um32_uart_bidir_unittest_SRC := \
         $(TEST_DIR)/um32_uart_bidir_test.c \
