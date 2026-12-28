@@ -412,13 +412,13 @@ void adcInit(const adcConfig_t *config)
         // (e.g. ADC2 for internal VBAT when only ADC1_DMA_OPT is set). Bail out
         // before dereferencing it — otherwise dmaSpec->ref faults at address 4.
         if (!dmaSpec) {
-            return;
+            continue;
         }
 
         dmaIdentifier_e dmaIdentifier = dmaGetIdentifier(dmaSpec->ref);
 
         if (!dmaAllocate(dmaIdentifier, OWNER_ADC, RESOURCE_INDEX(dev))) {
-            return;
+            continue;
         }
 
         adc->DmaHandle.Instance                 = (DMA_Channel_TypeDef *)dmaSpec->ref;
@@ -427,7 +427,7 @@ void adcInit(const adcConfig_t *config)
         dmaIdentifier_e dmaIdentifier = dmaGetIdentifier(adc->dmaResource);
 
         if (!dmaAllocate(dmaIdentifier, OWNER_ADC, RESOURCE_INDEX(dev))) {
-            return;
+            continue;
         }
 
         adc->DmaHandle.Instance                 = (DMA_ARCH_TYPE *)adc->dmaResource;
@@ -512,7 +512,7 @@ void adcInit(const adcConfig_t *config)
 
         // Start conversion in DMA mode
 
-        if (HAL_ADC_Start_DMA(&adc->ADCHandle, (uint32_t *)&adcConversionBuffer[dmaBufferIndex], popcount(adc->channelBits)) != HAL_OK) {
+        if (adc->ADCHandle.DMA_Handle && HAL_ADC_Start_DMA(&adc->ADCHandle, (uint32_t *)&adcConversionBuffer[dmaBufferIndex], popcount(adc->channelBits)) != HAL_OK) {
             errorHandler();
         }
 
