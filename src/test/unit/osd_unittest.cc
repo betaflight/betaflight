@@ -2360,6 +2360,62 @@ TEST_F(OsdTest, TestAslAltitudeElements)
     // then
     displayPortTestBufferSubstring(3, 7, " ");
 }
+
+TEST_F(OsdTest, AslAltitudeStateLetterDoesNotMoveTheReading)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+
+    const auto previousState = stateFlags;
+    const bool hadGps = sensors(SENSOR_GPS);
+    const auto previousAslState = aslSimulationState;
+    sensorsSet(SENSOR_GPS);
+    stateFlags |= GPS_FIX;
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(20, 7) | (OSD_ELEMENT_TYPE_3 << 14) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    simulationAltitude = 1000;
+    aslSimulationState = ALTITUDE_ASL_NORMAL;
+    osdRefresh();
+    displayPortTestBufferSubstring(20, 7, "%c10.0%c", SYM_ALTITUDE, SYM_M);
+
+    aslSimulationState = ALTITUDE_ASL_ESTIMATED;
+    osdRefresh();
+    displayPortTestBufferSubstring(20, 7, "%c10.0%cE", SYM_ALTITUDE, SYM_M);
+
+    aslSimulationState = ALTITUDE_ASL_RELATIVE;
+    osdRefresh();
+    displayPortTestBufferSubstring(20, 7, "%c10.0%cR", SYM_ALTITUDE, SYM_M);
+
+    aslSimulationState = ALTITUDE_ASL_NORMAL;
+    osdRefresh();
+    displayPortTestBufferSubstring(20, 7, "%c10.0%c ", SYM_ALTITUDE, SYM_M);
+
+    // At the right edge, the number gets the last spare cell.
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(24, 7) | (OSD_ELEMENT_TYPE_3 << 14) | OSD_PROFILE_1_FLAG;
+    simulationAltitude = 950;
+    osdRefresh();
+    displayPortTestBufferSubstring(24, 7, "%c 9.5%c", SYM_ALTITUDE, SYM_M);
+
+    // The unit also stays in its column with the Right anchor.
+    osdSetElementAlignment(osdConfigMutable(), OSD_ALTITUDE, OSD_ALIGN_RIGHT);
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(20, 7) | (OSD_ELEMENT_TYPE_3 << 14) | OSD_PROFILE_1_FLAG;
+    simulationAltitude = 1000;
+    osdRefresh();
+    displayPortTestBufferSubstring(14, 7, "%c10.0%c ", SYM_ALTITUDE, SYM_M);
+
+    aslSimulationState = ALTITUDE_ASL_ESTIMATED;
+    osdRefresh();
+    displayPortTestBufferSubstring(14, 7, "%c10.0%cE", SYM_ALTITUDE, SYM_M);
+
+    stateFlags = previousState;
+    aslSimulationState = previousAslState;
+    if (!hadGps) {
+        sensorsClear(SENSOR_GPS);
+    }
+}
 /*
  * Tests the blackbox statistic with a device that does not give its size (the virtual blackbox of SITL).
  */

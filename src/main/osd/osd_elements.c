@@ -2551,7 +2551,7 @@ void osdAddActiveElements(void)
 #if ENABLE_OSD_ELEMENT_ALIGNMENT
 // The display clears between frames. Keep only the widths, not a copy of the last readings.
 static struct {
-    uint8_t altitude, vario, roll, gForce, throttle, aux, lidar;
+    uint8_t altitude, altitudeSuffix, vario, roll, gForce, throttle, aux, lidar;
     uint8_t voltage, cellVoltage, current, power, batteryPercent, mah, wattHours;
     uint8_t rssiDbm, rfMode, linkQuality, txPower;
     uint8_t gpsSpeed, satellites, pdop, latitude, longitude, homeDistance, flightDistance;
@@ -2621,7 +2621,12 @@ static int padReadout(const osdElementParms_t *element, int width, int room)
         peak = &peakWidth.linkQuality;
         break;
     }
-    case OSD_ALTITUDE: peak = &peakWidth.altitude; break;
+    case OSD_ALTITUDE: {
+        // The state letter of an ASL altitude (E or R) is a field of its own.
+        const int suffixWidth = (text[width - 1] == 'E' || text[width - 1] == 'R') ? 1 : 0;
+        const int added = padField(text + 1, width - suffixWidth - 1, &peakWidth.altitude, room);
+        return added + padField(text + added + width - suffixWidth, suffixWidth, &peakWidth.altitudeSuffix, room - added);
+    }
     case OSD_NUMERICAL_VARIO: peak = &peakWidth.vario; break;
     // Pitch has a sign cell and two digits up to 90 degrees. Only roll can need a third digit.
     case OSD_ROLL_ANGLE: peak = &peakWidth.roll; break;
