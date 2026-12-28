@@ -750,6 +750,7 @@ void initPhase3(void)
 
     pidInit(currentPidProfile);
 #if ENABLE_PSAS
+    loadPsasProfile();
     psasInit(currentPsasProfile);
 #endif
 
