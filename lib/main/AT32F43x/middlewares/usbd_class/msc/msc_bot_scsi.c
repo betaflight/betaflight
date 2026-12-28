@@ -312,7 +312,7 @@ usb_sts_type bot_scsi_check_address(void *udev, uint8_t lun, uint32_t blk_offset
 {
   usbd_core_type *pudev = (usbd_core_type *)udev;
   msc_type *pmsc = (msc_type *)pudev->class_handler->pdata;
-  if((blk_offset + blk_count) > pmsc->blk_nbr[lun])
+  if((blk_offset > pmsc->blk_nbr[lun]) || (blk_count > pmsc->blk_nbr[lun] - blk_offset))
   {
     bot_scsi_sense_code(udev, SENSE_KEY_ILLEGAL_REQUEST, ADDRESS_OUT_OF_RANGE);
     return USB_FAIL;
@@ -599,7 +599,7 @@ usb_sts_type bot_scsi_verify(void *udev, uint8_t lun)
     return USB_FAIL;
   }
 
-  pmsc->blk_addr = cmd[2] << 24 | cmd[3] << 16 | cmd[4] << 8 | cmd[5];
+  pmsc->blk_addr = (uint32_t)cmd[2] << 24 | cmd[3] << 16 | cmd[4] << 8 | cmd[5];
   pmsc->blk_len = cmd[7] << 8 | cmd[8];
 
   if(bot_scsi_check_address(udev, lun, pmsc->blk_addr, pmsc->blk_len) != USB_OK)
@@ -631,7 +631,7 @@ usb_sts_type bot_scsi_read10(void *udev, uint8_t lun)
       return USB_FAIL;
     }
 
-    pmsc->blk_addr = cmd[2] << 24 | cmd[3] << 16 | cmd[4] << 8 | cmd[5];
+    pmsc->blk_addr = (uint32_t)cmd[2] << 24 | cmd[3] << 16 | cmd[4] << 8 | cmd[5];
     pmsc->blk_len = cmd[7] << 8 | cmd[8];
 
     if(bot_scsi_check_address(udev, lun, pmsc->blk_addr, pmsc->blk_len) != USB_OK)
@@ -639,7 +639,6 @@ usb_sts_type bot_scsi_read10(void *udev, uint8_t lun)
       return USB_FAIL;
     }
 
-    pmsc->blk_addr *= pmsc->blk_size[lun];
     pmsc->blk_len *= pmsc->blk_size[lun];
 
     if(pmsc->cbw_struct.dCBWDataTransferLength != pmsc->blk_len)
@@ -652,13 +651,14 @@ usb_sts_type bot_scsi_read10(void *udev, uint8_t lun)
   pmsc->data_len = MSC_MAX_DATA_BUF_LEN;
 
   len = MIN(pmsc->blk_len, MSC_MAX_DATA_BUF_LEN);
-  if( msc_disk_read(lun, pmsc->blk_addr / pmsc->blk_size[lun], pmsc->data, len / pmsc->blk_size[lun]) != USB_OK)
+  uint16_t blocks = len / pmsc->blk_size[lun];
+  if( msc_disk_read(lun, pmsc->blk_addr, pmsc->data, blocks) != USB_OK)
   {
     bot_scsi_sense_code(udev, SENSE_KEY_HARDWARE_ERROR, MEDIUM_NOT_PRESENT);
     return USB_FAIL;
   }
   usbd_ept_send(pudev, USBD_MSC_BULK_IN_EPT, pmsc->data, len);
-  pmsc->blk_addr += len;
+  pmsc->blk_addr += blocks;
   pmsc->blk_len -= len;
 
   pmsc->csw_struct.dCSWDataResidue -= len;
@@ -692,7 +692,7 @@ usb_sts_type bot_scsi_write10(void *udev, uint8_t lun)
       return USB_FAIL;
     }
 
-    pmsc->blk_addr = cmd[2] << 24 | cmd[3] << 16 | cmd[4] << 8 | cmd[5];
+    pmsc->blk_addr = (uint32_t)cmd[2] << 24 | cmd[3] << 16 | cmd[4] << 8 | cmd[5];
     pmsc->blk_len = cmd[7] << 8 | cmd[8];
 
     if(bot_scsi_check_address(udev, lun, pmsc->blk_addr, pmsc->blk_len) != USB_OK)
@@ -700,7 +700,6 @@ usb_sts_type bot_scsi_write10(void *udev, uint8_t lun)
       return USB_FAIL;
     }
 
-    pmsc->blk_addr *= pmsc->blk_size[lun];
     pmsc->blk_len *= pmsc->blk_size[lun];
 
     if(pmsc->cbw_struct.dCBWDataTransferLength != pmsc->blk_len)
@@ -717,13 +716,14 @@ usb_sts_type bot_scsi_write10(void *udev, uint8_t lun)
   else
   {
     len = MIN(pmsc->blk_len, MSC_MAX_DATA_BUF_LEN);
-    if(msc_disk_write(lun, pmsc->blk_addr / pmsc->blk_size[lun], pmsc->data, len / pmsc->blk_size[lun]) != USB_OK)
+    uint16_t blocks = len / pmsc->blk_size[lun];
+    if(msc_disk_write(lun, pmsc->blk_addr, pmsc->data, blocks) != USB_OK)
     {
       bot_scsi_sense_code(udev, SENSE_KEY_HARDWARE_ERROR, MEDIUM_NOT_PRESENT);
       return USB_FAIL;
     }
 
-    pmsc->blk_addr += len;
+    pmsc->blk_addr += blocks;
     pmsc->blk_len -= len;
 
     pmsc->csw_struct.dCSWDataResidue -= len;

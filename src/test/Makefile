@@ -278,6 +278,14 @@ blackbox_encoding_unittest_SRC :=  \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c
 
+blackbox_sdcard_unittest_SRC :=  \
+		$(USER_DIR)/blackbox/blackbox_io.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/io/asyncfatfs/fat_standard.c
+
+blackbox_sdcard_unittest_DEFINES := \
+		USE_SDCARD=
+
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/cli/settings_value.c \
@@ -525,6 +533,7 @@ osd_unittest_SRC := \
 		$(USER_DIR)/fc/runtime_config.c
 
 osd_unittest_DEFINES := \
+		USE_BLACKBOX= \
 		USE_OSD= \
 		USE_GPS= \
 		USE_RTC_TIME= \
@@ -751,6 +760,12 @@ sitl_attitude_unittest_SRC := \
 		$(TEST_DIR)/sitl_attitude_unittest_c.c
 
 sitl_attitude_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
+sitl_dshot_unittest_SRC := \
+		$(TEST_DIR)/sitl_dshot_unittest_c.c
+
+sitl_dshot_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
 sitl_gyro_unittest_SRC := \
@@ -1306,6 +1321,17 @@ vtx_msp_unittest_DEFINES := \
 		USE_VTX_TABLE= \
 		USE_VTX_MSP=
 
+vtx_rtc6705_unittest_SRC := \
+		$(USER_DIR)/drivers/vtx_rtc6705.c
+
+vtx_rtc6705_unittest_DEFINES := \
+		USE_VTX_RTC6705= \
+		USE_VTX_RTC6705_SOFTSPI= \
+		ENABLE_RTC6705_DYNAMIC_POWER_CTRL=1 \
+		USE_SPI= \
+		SPIDEV_COUNT=1 \
+		MAX_SPI_PIN_SEL=1
+
 um32_uart_bidir_unittest_SRC := \
         $(TEST_DIR)/um32_uart_bidir_test.c \
         $(USER_DIR)/drivers/serial_impl.c
@@ -1326,6 +1352,12 @@ um32_adc_unittest_SRC := \
 um32_adc_unittest_INCLUDE_DIRS := \
         $(TEST_DIR)/um32_adc \
         ../platform/common/stm32
+
+um32_sdio_unittest_SRC := \
+        $(TEST_DIR)/um32_sdio_test.c
+
+um32_sdio_unittest_INCLUDE_DIRS := \
+        $(TEST_DIR)/um32_sdio
 
 pwl_unittest_SRC := \
 		$(USER_DIR)/common/pwl.c
