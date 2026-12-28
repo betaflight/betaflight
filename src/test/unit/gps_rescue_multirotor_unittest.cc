@@ -65,6 +65,7 @@ extern "C" {
 
 static timeUs_t simulatedTimeUs = 1000000;
 static float simulatedAltitudeCm;
+static float simulatedControlAltitudeOffsetCm;
 static bool simulatedRxSignal;
 static bool simulatedGcsLoss;
 static bool simulatedGpsHealthy;
@@ -87,7 +88,8 @@ extern "C" {
     bool failsafeGcsLossActive(void) { return simulatedGcsLoss; }
 
     float getAltitudeCm(void) { return simulatedAltitudeCm; }
-    float getAltitudeCmControl(void) { return simulatedAltitudeCm; }
+    float getAltitudeCmControl(void) { return simulatedAltitudeCm - simulatedControlAltitudeOffsetCm; }
+    float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm) { return estimatorAltitudeCm - simulatedControlAltitudeOffsetCm; }
     bool isAltitudeAvailable(void) { return true; }
     bool isBelowLandingAltitude(void) { return simulatedAltitudeCm < 100.0f * autopilotConfig()->landingAltitudeM; }
 
@@ -133,6 +135,7 @@ protected:
         pgResetAll();
         simulatedTimeUs += 60000000;
         simulatedAltitudeCm = 2000.0f;
+        simulatedControlAltitudeOffsetCm = 0.0f;
         simulatedRxSignal = false;
         simulatedGcsLoss = false;
         simulatedGpsHealthy = false;

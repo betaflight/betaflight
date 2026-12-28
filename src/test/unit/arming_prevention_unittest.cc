@@ -1396,6 +1396,7 @@ extern "C" {
     float getAltitudeCm(void) {return 0.0f;}
     float getAltitudeDerivative(void) {return 0.0f;}
     float getAltitudeCmControl(void) { return 0.0f; }
+    float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm) { return estimatorAltitudeCm; }
     float getAltitudeDerivativeControl(void) { return 0.0f; }
     float getAltitudeAccelerationControl(void) { return 0.0f; }
 

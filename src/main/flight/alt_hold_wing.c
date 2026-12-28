@@ -159,7 +159,7 @@ static void altHoldUpdate(timeUs_t taskIntervalUs)
     if (positionNavHasActiveTarget()) {
         const positionNavCommand_t *navCmd = positionNavGetActiveCommand();
         if (navCmd->includeAltitude) {
-            targetAltitudeCm = positionNavGetTargetAltitudeCm();
+            targetAltitudeCm = getAltitudeCmControlFromEstimator(positionNavGetTargetAltitudeCm());
             targetAltitudeVelocity = positionNavGetTargetVelocityCmS().z;
             velLimitCmS = positionNavGetVerticalRateLimitCmS();
             // track it, so alt hold does not revert to a pre-nav target altitude when the leg ends

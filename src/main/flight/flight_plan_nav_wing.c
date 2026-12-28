@@ -37,6 +37,7 @@
 #include "flight/imu.h"
 #include "flight/landing_wing.h"
 #include "flight/position.h"
+#include "flight/position_estimator.h"
 #include "flight/position_nav.h"
 
 #include "pg/autopilot.h"
@@ -89,7 +90,7 @@ void flightPlanWingFlyLine(const vector2_t *startEnuM, const vector2_t *endEnuM,
 
 float flightPlanWingCommandedAltitudeM(void)
 {
-    return (positionNavHasActiveTarget() ? positionNavGetTargetAltitudeCm() : getAltitudeCmControl()) * 0.01f;
+    return (positionNavHasActiveTarget() ? positionNavGetTargetAltitudeCm() : positionEstimatorGetAltitudeCm()) * 0.01f;
 }
 
 void flightPlanWingReset(void)

@@ -201,7 +201,7 @@ static void altHoldUpdate(timeUs_t taskIntervalUs)
     // commanding right now (already ramped at the leg's rate), the rate that goes with it, and the
     // cap on that rate. Nothing here re-derives any of it, or asks what the leg is for.
     if (navLegOwnsAltitude()) {
-        targetAltitudeCm = positionNavGetTargetAltitudeCm();
+        targetAltitudeCm = getAltitudeCmControlFromEstimator(positionNavGetTargetAltitudeCm());
         targetAltitudeVelocity = positionNavGetTargetVelocityCmS().z;
         velLimitCmS = positionNavGetVerticalRateLimitCmS();
         // track it, so alt hold does not revert to a pre-nav target altitude when the leg ends

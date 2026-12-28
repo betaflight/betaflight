@@ -32,12 +32,20 @@ typedef enum {
     ALTITUDE_SOURCE_RANGEFINDER_ONLY
 } altitudeSource_e;
 
+// The altitude datum is independent of the GPS home-point reset policy.
+typedef enum {
+    ALTITUDE_REFERENCE_EACH_ARM = 0,
+    ALTITUDE_REFERENCE_FIRST_ARM, // Keep the displayed altitude datum from the first arm after boot.
+    ALTITUDE_REFERENCE_POWER_ON // Keep the displayed altitude datum from sensor startup.
+} altitudeReference_e;
+
 typedef struct positionConfig_s {
     uint8_t altitude_source;
     uint8_t altitude_prefer_baro;
     uint16_t altitude_lpf;                // lowpass cutoff (value / 100) Hz for altitude smoothing
     uint16_t altitude_d_lpf;              // lowpass for (value / 100) Hz for altitude derivative smoothing
     uint16_t rangefinder_max_range_cm;    // Maximum rangefinder range to trust (cm)
+    uint8_t altitude_reference;
 } positionConfig_t;
 
 PG_DECLARE(positionConfig_t, positionConfig);
@@ -46,6 +54,8 @@ float getAltitudeCm(void);
 float getAltitudeDerivative(void);
 // Raw Kalman Z state for low-latency altitude control (no display PT2).
 float getAltitudeCmControl(void);
+// Convert an altitude in the estimator frame to the per-arm control frame.
+float getAltitudeCmControlFromEstimator(float estimatorAltitudeCm);
 float getAltitudeDerivativeControl(void);
 float getAltitudeAccelerationControl(void);
 // TASK_POSITION: runs the position estimator and everything derived from it.

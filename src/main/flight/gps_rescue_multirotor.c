@@ -410,7 +410,7 @@ static void performSanityChecks(void)
         rescueState.intent.secondsFailing += altitudeControlError > 0.5f ? -1 : 1;
         rescueState.intent.secondsFailing = MAX(0, rescueState.intent.secondsFailing);
         if (rescueState.intent.secondsFailing >= 10) {
-            rescueState.intent.targetAltitudeCm = getAltitudeCm();
+            rescueState.intent.targetAltitudeCm = getAltitudeCmControlFromEstimator(getAltitudeCm());
             rescueState.failure = RESCUE_STALLED;
             rescueState.intent.secondsFailing = 0;
         }
