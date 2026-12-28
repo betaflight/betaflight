@@ -22,6 +22,8 @@
 
 #ifdef USE_PINIOBOX
 
+#include "common/utils.h"
+
 #include "drivers/io.h"
 
 #include "msp/msp_box.h"
@@ -66,16 +68,14 @@ PG_REGISTER_WITH_RESET_FN(pinioBoxConfig_t, pinioBoxConfig, PG_PINIOBOX_CONFIG, 
 
 void pgResetFn_pinioBoxConfig(pinioBoxConfig_t *config)
 {
-    config->permanentId[0] = PINIO1_BOX;
-    config->permanentId[1] = PINIO2_BOX;
-    config->permanentId[2] = PINIO3_BOX;
-    config->permanentId[3] = PINIO4_BOX;
-#if PINIO_COUNT > 4
-    config->permanentId[4] = PINIO5_BOX;
-    config->permanentId[5] = PINIO6_BOX;
-    config->permanentId[6] = PINIO7_BOX;
-    config->permanentId[7] = PINIO8_BOX;
-#endif
+    static const uint8_t defaults[] = {
+        PINIO1_BOX, PINIO2_BOX, PINIO3_BOX, PINIO4_BOX,
+        PINIO5_BOX, PINIO6_BOX, PINIO7_BOX, PINIO8_BOX,
+    };
+
+    for (unsigned i = 0; i < PINIO_COUNT; i++) {
+        config->permanentId[i] = i < ARRAYLEN(defaults) ? defaults[i] : PERMANENT_ID_NONE;
+    }
 }
 
 #endif
