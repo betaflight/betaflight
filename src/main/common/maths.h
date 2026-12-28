@@ -209,6 +209,16 @@ static inline bool floatIsFinite(float x)
     return (bits & 0x7f800000u) != 0x7f800000u;
 }
 
+// A quiet NaN, for a protocol field where NaN means "default". Pass it on, do
+// not compute with it: under -ffast-math the compiler assumes no NaN.
+static inline float floatNan(void)
+{
+    const uint32_t bits = 0x7fc00000u;
+    float x;
+    memcpy(&x, &bits, sizeof(x));
+    return x;
+}
+
 // An angle in degrees brought into [-180, 180).
 static inline float wrapDeg180f(float deg)
 {
