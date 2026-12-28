@@ -155,12 +155,7 @@ bool i2cWrite(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t data)
         return false;
     }
 
-    HAL_StatusTypeDef status;
-
-    if (reg_ == 0xFF)
-        status = HAL_I2C_EX_Master_Transmit(pHandle ,addr_, &data, 1, I2C_TIMEOUT_SYS_TICKS);
-    else
-        status = HAL_I2C_EX_Mem_Write(pHandle ,addr_ , reg_, I2C_EX_MEMADD_SIZE_8BIT, &data, 1, I2C_TIMEOUT_SYS_TICKS);
+    HAL_StatusTypeDef status = HAL_I2C_EX_Mem_Write(pHandle, addr_, reg_, I2C_EX_MEMADD_SIZE_8BIT, &data, 1, I2C_TIMEOUT_SYS_TICKS);
     if (status != HAL_OK)
          return i2cHandleHardwareFailure(device);
 #endif
