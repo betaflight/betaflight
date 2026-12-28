@@ -82,6 +82,9 @@
 
 #ifdef USE_SDCARD
 #define USE_SDCARD_SDIO
+#ifndef AFATFS_NUM_CACHE_SECTORS
+#define AFATFS_NUM_CACHE_SECTORS 16
+#endif
 #endif
 
 // DShot bit-band decode: reads telemetry samples through the Cortex-M
