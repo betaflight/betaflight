@@ -35,6 +35,9 @@ extern "C" {
     #include "config/feature.h"
 
     #include "drivers/osd_symbols.h"
+#ifdef USE_DSHOT_TELEMETRY
+    #include "drivers/dshot.h"
+#endif
     #include "drivers/persistent.h"
     #include "drivers/serial.h"
 
@@ -91,6 +94,13 @@ extern "C" {
     int32_t GPS_coord[2];
     gpsSolutionData_t gpsSol;
     float motor[8];
+    uint8_t simulationMotorCount;
+#ifdef USE_DSHOT_TELEMETRY
+    float simulationDshotRpm[MAX_SUPPORTED_MOTORS];
+    unsigned simulationDshotRpmReads;
+    bool useDshotTelemetry;
+    dshotTelemetryState_t dshotTelemetryState;
+#endif
 
     linkQualitySource_e linkQualitySource;
 
@@ -161,6 +171,13 @@ void setDefaultSimulationState()
     simulationRssiDbm = -50;
     simulationVerticalSpeed = 0;
     simulationCoreTemperature = 0;
+    simulationMotorCount = 4;
+#ifdef USE_DSHOT_TELEMETRY
+    memset(simulationDshotRpm, 0, sizeof(simulationDshotRpm));
+    simulationDshotRpmReads = 0;
+    useDshotTelemetry = false;
+    memset(&dshotTelemetryState, 0, sizeof(dshotTelemetryState));
+#endif
     simulationGpsHealthy = false;
 
     rcData[PITCH] = rcUsToNorm(1500);
@@ -1212,6 +1229,68 @@ TEST_F(OsdTest, CameraFrameRestartsWhenTheLayoutChangesBetweenRows)
     displayPortTestBufferSubstring(22, 9, "%c%c", SYM_STICK_OVERLAY_HORIZONTAL, SYM_STICK_OVERLAY_CENTER);
 }
 
+#ifdef USE_DSHOT_TELEMETRY
+TEST_F(OsdTest, EscRpmRowsAreIndependentAndSkippedWithoutMotors)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+    useDshotTelemetry = true;
+    osdElementConfigMutable()->item_pos[OSD_ESC_RPM] = OSD_POS(5, 2) | OSD_PROFILE_1_FLAG;
+    osdElementConfigMutable()->item_pos[OSD_ESC_RPM_FREQ] = OSD_POS(15, 2) | OSD_PROFILE_1_FLAG;
+
+    simulationMotorCount = 0;
+    osdAnalyzeActiveElements();
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    simulationTime += 0.2e6;
+    osdRefresh();
+    EXPECT_EQ(0, simulationDshotRpmReads);
+    displayPortTestBufferIsEmpty();
+
+    simulationMotorCount = 2;
+    simulationDshotRpm[0] = 999;
+    simulationDshotRpm[1] = 60000;
+    osdAnalyzeActiveElements();
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    for (int i = 0; i < 10; i++) {
+        simulationTime += 0.2e6;
+        osdRefresh();
+    }
+    displayPortTestBufferSubstring(5, 2, "999");
+    displayPortTestBufferSubstring(5, 3, "60000");
+    displayPortTestBufferSubstring(15, 2, "16");
+    displayPortTestBufferSubstring(15, 3, "1000");
+
+    simulationDshotRpm[0] = 9;
+    simulationDshotRpm[1] = 9800;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    for (int i = 0; i < 10; i++) {
+        simulationTime += 0.2e6;
+        osdRefresh();
+    }
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    displayPortTestBufferSubstring(5, 2, "  9");
+    displayPortTestBufferSubstring(15, 2, " 0");
+    displayPortTestBufferSubstring(15, 3, " 163");
+#else
+    displayPortTestBufferSubstring(5, 2, "9");
+    displayPortTestBufferSubstring(15, 2, "0");
+    displayPortTestBufferSubstring(15, 3, "163");
+#endif
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    displayPortTestBufferSubstring(5, 3, " 9800");
+#else
+    displayPortTestBufferSubstring(5, 3, "9800");
+#endif
+
+    useDshotTelemetry = false;
+    simulationMotorCount = 4;
+    osdElementConfigMutable()->item_pos[OSD_ESC_RPM] = 0;
+    osdElementConfigMutable()->item_pos[OSD_ESC_RPM_FREQ] = 0;
+    osdAnalyzeActiveElements();
+}
+#endif // USE_DSHOT_TELEMETRY
+
 #if ENABLE_OSD_ELEMENT_ALIGNMENT
 TEST_F(OsdTest, BackgroundLayerKeepsAlignedNamesAndGraphicPartsAcrossFrames)
 {
@@ -1564,6 +1643,72 @@ TEST_F(OsdTest, CenteredAltitudeClampsToCanvas)
     osdRefresh();
     displayPortTestBufferSubstring(24, 7, "%c42.5%c", SYM_ALTITUDE, SYM_M);
     sensorsClear(SENSOR_BARO);
+}
+
+TEST_F(OsdTest, GpsSatellitePdopKeepsCountAndPdopWidths)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+    const auto previousState = stateFlags;
+    const bool hadGps = sensors(SENSOR_GPS);
+    const bool previousHealthy = simulationGpsHealthy;
+    const bool previousPdop = osdConfigMutable()->gps_sats_show_pdop;
+    const gpsSolutionData_t previousGps = gpsSol;
+
+    sensorsSet(SENSOR_GPS);
+    stateFlags |= GPS_FIX;
+    simulationGpsHealthy = true;
+    osdConfigMutable()->gps_sats_show_pdop = true;
+    osdElementConfigMutable()->item_pos[OSD_GPS_SATS] = OSD_POS(2, 4) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    gpsSol.numSat = 12;
+    gpsSol.dop.pdop = 1000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+    displayPortTestBufferSubstring(2, 4, "%c%c12 10.0", SYM_SAT_L, SYM_SAT_R);
+
+    gpsSol.numSat = 9;
+    gpsSol.dop.pdop = 150;
+    osdRefresh();
+    displayPortTestBufferSubstring(2, 4, "%c%c 9  1.5", SYM_SAT_L, SYM_SAT_R);
+
+    gpsSol = previousGps;
+    simulationGpsHealthy = previousHealthy;
+    osdConfigMutable()->gps_sats_show_pdop = previousPdop;
+    stateFlags = previousState;
+    if (!hadGps) {
+        sensorsClear(SENSOR_GPS);
+    }
+}
+
+TEST_F(OsdTest, RollPidKeepsOtherFieldsWhenFeedforwardShrinks)
+{
+    osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
+    osdRefresh();
+    simulationTime += 4e6;
+    pidProfile_t profile = {};
+    pidProfile_t *previousProfile = currentPidProfile;
+    currentPidProfile = &profile;
+    profile.pid[PID_ROLL].P = 45;
+    profile.pid[PID_ROLL].I = 80;
+    profile.pid[PID_ROLL].D = 30;
+    profile.d_max[PID_ROLL] = 40;
+    profile.pid[PID_ROLL].F = 1000;
+    osdElementConfigMutable()->item_pos[OSD_ROLL_PIDS] = OSD_POS(2, 4) | OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+    displayPortTestBufferSubstring(2, 4, "ROL  45  80  30  40 1000");
+
+    profile.pid[PID_ROLL].F = 125;
+    osdRefresh();
+    displayPortTestBufferSubstring(2, 4, "ROL  45  80  30  40  125");
+    osdElementConfigMutable()->item_pos[OSD_ROLL_PIDS] = 0;
+    osdAnalyzeActiveElements();
+    currentPidProfile = previousProfile;
 }
 
 TEST_F(OsdTest, PitchKeepsItsSignCellWhenRollGrows)
@@ -2389,13 +2534,22 @@ extern "C" {
     bool isCrashFlipModeActive(void) { return false; }
 
     float pidItermAccelerator(void) { return 1.0; }
-    uint8_t getMotorCount(void){ return 4; }
+    uint8_t getMotorCount(void){ return simulationMotorCount; }
     bool areMotorsRunning(void){ return true; }
     bool pidOsdAntiGravityActive(void) { return false; }
     bool failsafeIsActive(void) { return false; }
     bool gpsRescueIsConfigured(void) { return false; }
     bool gpsIsHealthy(void) { return simulationGpsHealthy; }
     int8_t calculateThrottlePercent(void) { return 0; }
+#ifdef USE_DSHOT_TELEMETRY
+    float getDshotRpm(uint8_t motorIndex)
+    {
+        simulationDshotRpmReads++;
+        return simulationDshotRpm[motorIndex];
+    }
+    float getDshotRpmAverage(void) { return 0; }
+#endif
+
     uint32_t persistentObjectRead(persistentObjectId_e) { return 0; }
     void persistentObjectWrite(persistentObjectId_e, uint32_t) {}
     bool isUpright(void) { return true; }

@@ -58,6 +58,7 @@
     If the new element utilizes the accelerometer, add it to the osdElementsNeedAccelerometer() function.
 
     Finally add a CLI parameter for the new element in cli/settings.c.
+    If a numeric readout can gain and lose digits, add a case to padReadout().
     CLI parameters should be added before line #endif // end of #ifdef USE_OSD
 */
 
@@ -2522,8 +2523,10 @@ void osdAddActiveElements(void)
 #if defined(USE_DSHOT_TELEMETRY) || defined(USE_ESC_SENSOR)
     if (featureIsEnabled(FEATURE_ESC_SENSOR) || isDshotTelemetryConfigured()) {
         osdAddActiveElement(OSD_ESC_TMP);
-        osdAddActiveElement(OSD_ESC_RPM);
-        osdAddActiveElement(OSD_ESC_RPM_FREQ);
+        if (getMotorCount() > 0) {
+            osdAddActiveElement(OSD_ESC_RPM);
+            osdAddActiveElement(OSD_ESC_RPM_FREQ);
+        }
     }
 #endif
 
