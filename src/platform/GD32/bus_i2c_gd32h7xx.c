@@ -189,11 +189,12 @@ static bool i2cHandleHardwareFailure(i2cDevice_e device)
 
 /*
  * I2C write operation
- * Flow: START -> address -> register(optional) -> data -> AUTOEND auto STOP -> STPDET
+ * Flow: START -> address -> register -> data -> AUTOEND auto STOP -> STPDET
  */
 bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data)
 {
-    if (device == I2CINVALID || device >= I2CDEV_COUNT) {
+    // Hardware BYTENUM is 8-bit and includes the register byte, so at most 254 data bytes fit.
+    if (device == I2CINVALID || device >= I2CDEV_COUNT || len_ == UINT8_MAX) {
         return false;
     }
 
@@ -243,7 +244,7 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len
 
     // Initialize transfer context
     ctx->subaddress_sent = 0;
-    ctx->index = (reg_ != 0xFF) ? -1 : 0;  // -1: need to send reg first; 0: send data directly
+    ctx->index = -1;                       // -1: send register byte first
     ctx->final_stop = 1;                   // Write operation requires STOP at end
     ctx->phase = 1;                        // Write operation has only one phase
 
@@ -251,10 +252,7 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len
     I2C_STAT(I2Cx) |= I2C_STAT_TBE;
 
     // Calculate total transfer bytes (including register address)
-    uint32_t total_bytes = state->bytes;
-    if (state->reg != 0xFF) {
-        total_bytes++;  // Add 1 byte for register address
-    }
+    uint32_t total_bytes = state->bytes + 1;
 
     // Configure CTL1 register atomically (avoid read-modify-write race)
     uint32_t ctl1_new = 0;
