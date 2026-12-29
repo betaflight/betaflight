@@ -1092,6 +1092,58 @@ TEST(pidControllerTest, testAdrcCrashRecoveryEnforcesCrashLimitYaw)
     EXPECT_NEAR(expectedYawP, pidData[FD_YAW].P, 1.0e-3f);
 }
 
+TEST(pidControllerTest, testAdrcYawCrashRecoveryExitDoesNotPolluteTdReference)
+{
+    prepareCrashRecoveryTest(PID_TYPE_ADRC, PID_CRASH_RECOVERY_ON, false);
+    pidProfile->adrc.gyroFilterHz = 0;
+    pidProfile->crash_limit_yaw = 0;
+    pidProfile->adrc.tdHz = 50;
+    pidInitConfig(pidProfile);
+
+    // Prime armed epoch and liftoff.
+    pidController(pidProfile, 3000000);
+    pidRuntime.adrc.liftoff = true;
+    pidRuntime.adrc.wcBlend = 1.0f;
+
+    const timeUs_t crashTimeUs = 3100000;
+    pidRuntime.inCrashRecoveryMode = true;
+    pidRuntime.crashDetectedAtUs = crashTimeUs;
+    gyro.gyroADCf[FD_YAW] = 800.0f;
+    pidRuntime.adrc.z1[FD_YAW] = 800.0f;
+    pidRuntime.adrc.z2[FD_YAW] = 0.0f;
+    pidRuntime.adrc.z3[FD_YAW] = 0.0f;
+    pidRuntime.adrc.vRef[FD_YAW] = 0.0f;
+
+    // Run several yaw crash-recovery loops with zero pilot setpoint; TD vRef must stay at 0
+    // rather than tracking the recovery-clamped target (800 dps).
+    timeUs_t nowUs = crashTimeUs + pidRuntime.crashTimeDelayUs + targetPidLooptime;
+    for (int i = 0; i < 5; ++i) {
+        pidController(pidProfile, nowUs);
+        EXPECT_TRUE(crashRecoveryModeActive());
+        EXPECT_FLOAT_EQ(0.0f, pidData[FD_YAW].P);
+        EXPECT_FLOAT_EQ(0.0f, pidRuntime.adrc.vRef[FD_YAW]);
+        nowUs += targetPidLooptime;
+    }
+
+    // Exit crash recovery with zero gyro and zero pilot setpoint; TD vRef must stay at 0 and
+    // yaw P must match the observer-only term (-kp * z1 / b0) with no reference-driven transient.
+    simulatedMotorMixRange = 0.0f;
+    gyro.gyroADCf[FD_YAW] = 0.0f;
+    pidController(pidProfile, nowUs);
+    EXPECT_FALSE(crashRecoveryModeActive());
+    EXPECT_FLOAT_EQ(0.0f, pidRuntime.adrc.vRef[FD_YAW]);
+    const float b0Yaw = pidRuntime.adrc.coefficient[FD_YAW].b0 * pidRuntime.adrc.b0ThrottleScale;
+    const float expectedExitP = (pidRuntime.adrc.coefficient[FD_YAW].kp * (-pidRuntime.adrc.z1[FD_YAW])) / b0Yaw;
+    EXPECT_NEAR(expectedExitP, pidData[FD_YAW].P, 1.0e-3f);
+
+    nowUs += targetPidLooptime;
+    pidController(pidProfile, nowUs);
+    EXPECT_FLOAT_EQ(0.0f, pidRuntime.adrc.vRef[FD_YAW]);
+    const float b0YawNext = pidRuntime.adrc.coefficient[FD_YAW].b0 * pidRuntime.adrc.b0ThrottleScale;
+    const float expectedNextP = (pidRuntime.adrc.coefficient[FD_YAW].kp * (-pidRuntime.adrc.z1[FD_YAW])) / b0YawNext;
+    EXPECT_NEAR(expectedNextP, pidData[FD_YAW].P, 1.0e-3f);
+}
+
 #ifdef USE_YAW_SPIN_RECOVERY
 TEST(pidControllerTest, testAdrcYawSpinRecoveryExitKeepsDisturbanceItermBumpless)
 {

@@ -1702,7 +1702,6 @@ void FAST_CODE pidController(const pidProfile_t *pidProfile, timeUs_t currentTim
             // lives in adrc.c; pid.c only reports which recovery modes are active this loop.
             bool adrcYawSpinRecoveryActive = false;
             bool adrcCrashRecoveryActive = false;
-            float adrcSetpoint = currentPidSetpoint;
             float adrcRateErrorLimit = -1.0f;
 #if defined(USE_YAW_SPIN_RECOVERY)
             adrcYawSpinRecoveryActive = adrcYawSpinRecoveryActiveThisLoop;
@@ -1711,13 +1710,12 @@ void FAST_CODE pidController(const pidProfile_t *pidProfile, timeUs_t currentTim
             adrcCrashRecoveryActive = adrcCrashRecoveryActiveThisLoop;
             if (adrcYawCrashErrorLimited) {
                 // handleCrashRecovery() clamps yaw errorRate to crash_limit_yaw without modifying
-                // currentPidSetpoint; carry both the clamped effective setpoint (for vRef) and the
-                // rate-error limit (for P even under TD or observer lag) into ADRC.
-                adrcSetpoint = gyroRate + errorRate;
+                // currentPidSetpoint; pass the rate-error limit to clamp ADRC P while keeping the
+                // pilot setpoint as the TD (vRef) input so recovery exit does not retain a stale target.
                 adrcRateErrorLimit = pidRuntime.crashLimitYaw;
             }
 #endif
-            applyAdrcControl(axis, gyroRate, adrcSetpoint, pidProfile,
+            applyAdrcControl(axis, gyroRate, currentPidSetpoint, pidProfile,
                 adrcYawSpinRecoveryActive, adrcCrashRecoveryActive, adrcRateErrorLimit);
         }
 #endif
