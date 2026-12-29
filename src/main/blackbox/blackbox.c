@@ -1874,7 +1874,17 @@ static bool blackboxWriteSysinfo(void)
                                                                                     currentPidProfile->pidSumLimitYaw));
         BLACKBOX_PRINT_HEADER_LINE("adrc_pid_sum_scale", "%d",                  ADRC_PID_SUM_LOG_SCALE);
         BLACKBOX_PRINT_HEADER_LINE("adrc_collective_scale", "%d",               ADRC_COLLECTIVE_LOG_SCALE);
-        BLACKBOX_PRINT_HEADER_LINE("adrc_state_schema", "%s",                    "liftoff=1,throttle_idle=2,z3_inhibited_rpy=4|8|16,gate_cause_mask=96,gate_cause_shift=5");
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            static const char adrcStateSchema[] =
+                "liftoff=1,throttle_idle=2,z3_inhibited_rpy=4|8|16,gate_cause_mask=96,gate_cause_shift=5";
+            // "H adrc_state_schema:<schema>\n" is 108 bytes, exceeding the 64-byte common reserve above.
+            const int32_t adrcStateSchemaLineLen =
+                (int32_t)(sizeof("H adrc_state_schema:\n") - 1 + sizeof(adrcStateSchema) - 1);
+            if (blackboxDeviceReserveBufferSpace(adrcStateSchemaLineLen) != BLACKBOX_RESERVE_SUCCESS) {
+                return false;
+            }
+            blackboxPrintfHeaderLine("adrc_state_schema", "%s", adrcStateSchema);
+        );
         BLACKBOX_PRINT_HEADER_LINE("adrc_gate_cause_schema", "%s",               "none=0,commanded=1,gyro=2,applied=3");
 #endif
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_DTERM_LPF1_TYPE, "%d",        currentPidProfile->dterm_lpf1_type);
