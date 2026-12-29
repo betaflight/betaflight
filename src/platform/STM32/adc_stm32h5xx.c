@@ -409,8 +409,8 @@ void adcInit(const adcConfig_t *config)
         const dmaChannelSpec_t *dmaSpec = dmaGetChannelSpecByPeripheral(DMA_PERIPH_ADC, dev, config->dmaopt[dev]);
 
         // dmaSpec is NULL when this ADC device has no DMA option configured
-        // (e.g. ADC2 for internal VBAT when only ADC1_DMA_OPT is set). Bail out
-        // before dereferencing it — otherwise dmaSpec->ref faults at address 4.
+        // (e.g. ADC2 for internal VBAT when only ADC1_DMA_OPT is set). Skip this
+        // ADC, because dmaSpec->ref faults at address 4. Its channels read 0.
         if (!dmaSpec) {
             continue;
         }
