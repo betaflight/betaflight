@@ -1717,6 +1717,12 @@ void FAST_CODE pidController(const pidProfile_t *pidProfile, timeUs_t currentTim
 #endif
             applyAdrcControl(axis, gyroRate, currentPidSetpoint, pidProfile,
                 adrcYawSpinRecoveryActive, adrcCrashRecoveryActive, adrcRateErrorLimit);
+            if (launchControlActive) {
+                // Classic PID disables D on all axes while launch control is active (dTermEnabled
+                // above). Match that after ADRC overwrites pidData[axis].D so launch control
+                // (especially PITCHONLY, which only zeroes roll/yaw P and I below) never leaks D.
+                pidData[axis].D = 0.0f;
+            }
         }
 #endif
 
