@@ -30,6 +30,7 @@
 #include "common/utils.h"
 
 #include "drivers/bus_i2c.h"
+#include "drivers/bus_i2c_utils.h"
 #include "drivers/io.h"
 #include "drivers/system.h"
 
@@ -223,10 +224,8 @@ void i2cInit(i2cDevice_e device)
     IOInit(scl, OWNER_I2C_SCL, RESOURCE_INDEX(device));
     IOInit(sda, OWNER_I2C_SDA, RESOURCE_INDEX(device));
 
-    SCL_H;
-    SDA_H;
-    IOConfigGPIO(scl, IOCFG_OUT_OD);
-    IOConfigGPIO(sda, IOCFG_OUT_OD);
+    // Clock out a stuck device. This leaves both pins as open-drain outputs, released high.
+    i2cUnstick(scl, sda);
 }
 
 static void i2cAsyncAbort(void)
