@@ -68,6 +68,7 @@ static struct {
 
 #define I2C_DIR_WRITE 0
 #define I2C_DIR_READ  1
+#define SOFT_I2C_READ_CHUNK_BYTES 2
 
 #if !defined(SOFT_I2C_SCL) || !defined(SOFT_I2C_SDA)
 #error "Must define the software i2c pins (SOFT_I2C_SCL and SOFT_I2C_SDA) in target.h"
@@ -252,7 +253,7 @@ static void i2cAsyncStepRead(void)
     }
 
     // Receive up to 2 bytes per scheduler tick so each step fits inside an 8 kHz gyro slot.
-    uint8_t chunk = (softI2cAsync.remaining > 2) ? 2 : softI2cAsync.remaining;
+    uint8_t chunk = (softI2cAsync.remaining > SOFT_I2C_READ_CHUNK_BYTES) ? SOFT_I2C_READ_CHUNK_BYTES : softI2cAsync.remaining;
     while (chunk--) {
         *softI2cAsync.buf++ = I2C_ReceiveByte();
         softI2cAsync.remaining--;
