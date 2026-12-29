@@ -1002,14 +1002,12 @@ static void gpsConfigureNmea(void)
             // skip trailing whitespaces
             while (*cmd && strcspn(cmd, " \0") == 0) cmd++;
             if (*cmd) {
-                // more commands to send
+                // more commands to send on the next call
                 commandOffset = cmd - commands;
             } else {
-                gpsData.state_position++;
                 commandOffset = 0;
+                gpsSetState(GPS_STATE_RECEIVING_DATA);
             }
-            gpsData.state_position++;
-            gpsSetState(GPS_STATE_RECEIVING_DATA);
         }
 #else // !GPS_NMEA_TX_ONLY
         gpsSetState(GPS_STATE_RECEIVING_DATA);

@@ -274,53 +274,34 @@ bool i2cWrite(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t data)
 
     timeUs_t timeoutStartUs = microsISR();
 
-    if (reg_ == 0xFF) {
-        // No register address, just send data byte
-        LL_I2C_HandleTransfer(I2Cx, addr_ << 1, LL_I2C_ADDRSLAVE_7BIT,
-                              1, LL_I2C_MODE_AUTOEND,
-                              LL_I2C_GENERATE_START_WRITE);
+    // Send register address + data byte
+    LL_I2C_HandleTransfer(I2Cx, addr_ << 1, LL_I2C_ADDRSLAVE_7BIT,
+                          2, LL_I2C_MODE_AUTOEND,
+                          LL_I2C_GENERATE_START_WRITE);
 
-        // Wait for TXIS
-        while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
-            if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
-                LL_I2C_ClearFlag_NACK(I2Cx);
-                return i2cHandleHardwareFailure(device);
-            }
-            if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
-                return i2cHandleHardwareFailure(device);
-            }
+    // Wait for TXIS then send register address
+    while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
+        if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
+            LL_I2C_ClearFlag_NACK(I2Cx);
+            return i2cHandleHardwareFailure(device);
         }
-        LL_I2C_TransmitData8(I2Cx, data);
-    } else {
-        // Send register address + data byte
-        LL_I2C_HandleTransfer(I2Cx, addr_ << 1, LL_I2C_ADDRSLAVE_7BIT,
-                              2, LL_I2C_MODE_AUTOEND,
-                              LL_I2C_GENERATE_START_WRITE);
-
-        // Wait for TXIS then send register address
-        while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
-            if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
-                LL_I2C_ClearFlag_NACK(I2Cx);
-                return i2cHandleHardwareFailure(device);
-            }
-            if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
-                return i2cHandleHardwareFailure(device);
-            }
+        if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
+            return i2cHandleHardwareFailure(device);
         }
-        LL_I2C_TransmitData8(I2Cx, reg_);
-
-        // Wait for TXIS then send data byte
-        while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
-            if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
-                LL_I2C_ClearFlag_NACK(I2Cx);
-                return i2cHandleHardwareFailure(device);
-            }
-            if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
-                return i2cHandleHardwareFailure(device);
-            }
-        }
-        LL_I2C_TransmitData8(I2Cx, data);
     }
+    LL_I2C_TransmitData8(I2Cx, reg_);
+
+    // Wait for TXIS then send data byte
+    while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
+        if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
+            LL_I2C_ClearFlag_NACK(I2Cx);
+            return i2cHandleHardwareFailure(device);
+        }
+        if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
+            return i2cHandleHardwareFailure(device);
+        }
+    }
+    LL_I2C_TransmitData8(I2Cx, data);
 
     // Wait for STOP flag (AUTOEND generates stop automatically)
     while (!LL_I2C_IsActiveFlag_STOP(I2Cx)) {
@@ -342,7 +323,8 @@ bool i2cWrite(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t data)
 // Non-blocking write
 bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data)
 {
-    if (device == I2CINVALID || device >= I2CDEV_COUNT) {
+    // Hardware NBYTES is 8-bit and includes the register byte, so at most 254 data bytes fit.
+    if (device == I2CINVALID || device >= I2CDEV_COUNT || len_ == UINT8_MAX) {
         return false;
     }
 
@@ -369,32 +351,25 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len
     state->error = false;
     state->transactionStartUs = microsISR();
 
-    if (reg_ == 0xFF) {
-        // No register address, just send data bytes
-        LL_I2C_HandleTransfer(I2Cx, state->addr, LL_I2C_ADDRSLAVE_7BIT,
-                              len_, LL_I2C_MODE_AUTOEND,
-                              LL_I2C_GENERATE_START_WRITE);
-    } else {
-        // Send register address + data bytes
-        // First byte is register address, transmitted in ISR before data
-        LL_I2C_HandleTransfer(I2Cx, state->addr, LL_I2C_ADDRSLAVE_7BIT,
-                              1 + len_, LL_I2C_MODE_AUTOEND,
-                              LL_I2C_GENERATE_START_WRITE);
+    // Send register address + data bytes
+    // First byte is register address, transmitted synchronously before the ISR sends data
+    LL_I2C_HandleTransfer(I2Cx, state->addr, LL_I2C_ADDRSLAVE_7BIT,
+                          1 + len_, LL_I2C_MODE_AUTOEND,
+                          LL_I2C_GENERATE_START_WRITE);
 
-        // Wait for TXIS to send the register address byte synchronously
-        // so the ISR only deals with data bytes
-        timeUs_t timeoutStartUs = microsISR();
-        while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
-            if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
-                LL_I2C_ClearFlag_NACK(I2Cx);
-                return i2cHandleHardwareFailure(device);
-            }
-            if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
-                return i2cHandleHardwareFailure(device);
-            }
+    // Wait for TXIS to send the register address byte synchronously
+    // so the ISR only deals with data bytes
+    timeUs_t timeoutStartUs = microsISR();
+    while (!LL_I2C_IsActiveFlag_TXIS(I2Cx)) {
+        if (LL_I2C_IsActiveFlag_NACK(I2Cx)) {
+            LL_I2C_ClearFlag_NACK(I2Cx);
+            return i2cHandleHardwareFailure(device);
         }
-        LL_I2C_TransmitData8(I2Cx, reg_);
+        if (cmpTimeUs(microsISR(), timeoutStartUs) >= I2C_TIMEOUT_US) {
+            return i2cHandleHardwareFailure(device);
+        }
     }
+    LL_I2C_TransmitData8(I2Cx, reg_);
 
     // Enable interrupts in a single atomic CR1 write — the LL Enable*
     // helpers are RMW (LDR/ORR/STR). The IRQ runs at the highest NVIC
