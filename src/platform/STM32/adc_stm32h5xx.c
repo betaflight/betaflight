@@ -512,6 +512,8 @@ void adcInit(const adcConfig_t *config)
 
         // Start conversion in DMA mode
 
+        // An ADC that was skipped above has no DMA handle linked. Do not start it:
+        // HAL_ADC_Start_DMA() dereferences the handle.
         if (adc->ADCHandle.DMA_Handle && HAL_ADC_Start_DMA(&adc->ADCHandle, (uint32_t *)&adcConversionBuffer[dmaBufferIndex], popcount(adc->channelBits)) != HAL_OK) {
             errorHandler();
         }
