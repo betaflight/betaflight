@@ -22,6 +22,8 @@
 
 #ifdef USE_PINIO
 
+#include "common/utils.h"
+
 #include "pg/pg_ids.h"
 #include "pinio.h"
 #include "drivers/io.h"
@@ -38,7 +40,6 @@
 #ifndef PINIO4_PIN
 #define PINIO4_PIN NONE
 #endif
-#if PINIO_COUNT > 4
 #ifndef PINIO5_PIN
 #define PINIO5_PIN NONE
 #endif
@@ -50,7 +51,6 @@
 #endif
 #ifndef PINIO8_PIN
 #define PINIO8_PIN NONE
-#endif
 #endif
 
 #ifndef PINIO1_CONFIG
@@ -89,26 +89,18 @@ PG_REGISTER_WITH_RESET_FN(pinioConfig_t, pinioConfig, PG_PINIO_CONFIG, 0);
 
 void pgResetFn_pinioConfig(pinioConfig_t *config)
 {
-    config->ioTag[0] = IO_TAG(PINIO1_PIN);
-    config->ioTag[1] = IO_TAG(PINIO2_PIN);
-    config->ioTag[2] = IO_TAG(PINIO3_PIN);
-    config->ioTag[3] = IO_TAG(PINIO4_PIN);
-#if PINIO_COUNT > 4
-    config->ioTag[4] = IO_TAG(PINIO5_PIN);
-    config->ioTag[5] = IO_TAG(PINIO6_PIN);
-    config->ioTag[6] = IO_TAG(PINIO7_PIN);
-    config->ioTag[7] = IO_TAG(PINIO8_PIN);
-#endif
+    static const ioTag_t ioTagDefaults[] = {
+        IO_TAG(PINIO1_PIN), IO_TAG(PINIO2_PIN), IO_TAG(PINIO3_PIN), IO_TAG(PINIO4_PIN),
+        IO_TAG(PINIO5_PIN), IO_TAG(PINIO6_PIN), IO_TAG(PINIO7_PIN), IO_TAG(PINIO8_PIN),
+    };
+    static const uint8_t configDefaults[] = {
+        PINIO1_CONFIG, PINIO2_CONFIG, PINIO3_CONFIG, PINIO4_CONFIG,
+        PINIO5_CONFIG, PINIO6_CONFIG, PINIO7_CONFIG, PINIO8_CONFIG,
+    };
 
-    config->config[0] = PINIO1_CONFIG;
-    config->config[1] = PINIO2_CONFIG;
-    config->config[2] = PINIO3_CONFIG;
-    config->config[3] = PINIO4_CONFIG;
-#if PINIO_COUNT > 4
-    config->config[4] = PINIO5_CONFIG;
-    config->config[5] = PINIO6_CONFIG;
-    config->config[6] = PINIO7_CONFIG;
-    config->config[7] = PINIO8_CONFIG;
-#endif
+    for (unsigned i = 0; i < PINIO_COUNT; i++) {
+        config->ioTag[i] = i < ARRAYLEN(ioTagDefaults) ? ioTagDefaults[i] : IO_TAG_NONE;
+        config->config[i] = i < ARRAYLEN(configDefaults) ? configDefaults[i] : PINIO_CONFIG_MODE_OUT_PP;
+    }
 }
 #endif
