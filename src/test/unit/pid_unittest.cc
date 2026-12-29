@@ -1589,6 +1589,51 @@ TEST(pidControllerTest, testLaunchControl)
     EXPECT_NEAR(1.56,   pidData[FD_YAW].I,  calculateTolerance(1.56));
 }
 
+#ifdef USE_LAUNCH_CONTROL
+TEST(pidControllerTest, testAdrcLaunchControlPitchOnlySuppressesDAndRollYawSums)
+{
+    unitLaunchControlMode = LAUNCH_CONTROL_MODE_PITCHONLY;
+    resetTest();
+
+    pidProfile->pid_type = PID_TYPE_ADRC;
+    pidProfile->adrc.gyroFilterHz = 0;
+    pidInitConfig(pidProfile);
+
+    unitLaunchControlActive = true;
+    ENABLE_ARMING_FLAG(ARMED);
+    pidStabilisationState(PID_STABILISATION_ON);
+
+    // Prime the armed epoch with zero gyro.
+    pidController(pidProfile, currentTestTime());
+
+    // Induce roll, pitch, and yaw gyro rate changes (so ADRC ESO z2 is non-zero on all axes)
+    // and stick deflection; launch control must suppress D on all axes and keep roll/yaw Sum at 0.
+    setStickPosition(FD_ROLL, 0.5f);
+    setStickPosition(FD_PITCH, -0.5f);
+    setStickPosition(FD_YAW, -0.5f);
+    gyro.gyroADCf[FD_ROLL] = -200.0f;
+    gyro.gyroADCf[FD_PITCH] = -200.0f;
+    gyro.gyroADCf[FD_YAW] = 200.0f;
+
+    pidController(pidProfile, currentTestTime());
+
+    EXPECT_NE(0.0f, pidRuntime.adrc.z2[FD_ROLL]);
+    EXPECT_NE(0.0f, pidRuntime.adrc.z2[FD_PITCH]);
+    EXPECT_NE(0.0f, pidRuntime.adrc.z2[FD_YAW]);
+
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_ROLL].D);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_PITCH].D);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_YAW].D);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_ROLL].F);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_PITCH].F);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_YAW].F);
+
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_ROLL].Sum);
+    EXPECT_FLOAT_EQ(0.0f, pidData[FD_YAW].Sum);
+    EXPECT_NE(0.0f, pidData[FD_PITCH].Sum);
+}
+#endif
+
 TEST(pidControllerTest, testTpaClassic)
 {
     resetTest();
