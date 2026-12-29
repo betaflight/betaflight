@@ -69,6 +69,7 @@ static struct {
 
 #define I2C_DIR_WRITE 0
 #define I2C_DIR_READ  1
+#define I2C_NO_REGISTER 0xFF
 #define SOFT_I2C_READ_CHUNK_BYTES 2
 
 #if !defined(SOFT_I2C_SCL) || !defined(SOFT_I2C_SDA)
@@ -306,10 +307,12 @@ static bool i2cSendRegister(uint8_t addr, uint8_t reg)
         i2cAsyncAbort();
         return false;
     }
-    I2C_SendByte(reg);
-    if (!I2C_WaitAck()) {
-        i2cAsyncAbort();
-        return false;
+    if (reg != I2C_NO_REGISTER) {
+        I2C_SendByte(reg);
+        if (!I2C_WaitAck()) {
+            i2cAsyncAbort();
+            return false;
+        }
     }
     return true;
 }
@@ -357,9 +360,13 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
         return false;
     }
 
-    // Phase 1: send device address + register pointer and hold SCL low until i2cBusy() completes Phase 2.
-    if (!i2cSendRegister(addr, reg)) {
-        return false;
+    softI2cAsync.error = false;
+
+    if (reg != I2C_NO_REGISTER) {
+        // Phase 1: send device address + register pointer and hold SCL low until i2cBusy() completes Phase 2.
+        if (!i2cSendRegister(addr, reg)) {
+            return false;
+        }
     }
 
     softI2cAsync.addr = addr;
