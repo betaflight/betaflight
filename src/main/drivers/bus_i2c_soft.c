@@ -255,7 +255,7 @@ static void i2cAsyncStepRead(void)
         softI2cAsync.state = SOFT_I2C_READ_DATA;
     }
 
-    // Receive one chung per scheduler tick so each step fits inside an 8 kHz gyro slot.
+    // Receive one chunk per scheduler tick so each step fits inside an 8 kHz gyro slot.
     uint8_t chunk = (softI2cAsync.remaining > SOFT_I2C_READ_CHUNK_BYTES) ? SOFT_I2C_READ_CHUNK_BYTES : softI2cAsync.remaining;
     while (chunk--) {
         *softI2cAsync.buf++ = I2C_ReceiveByte();
