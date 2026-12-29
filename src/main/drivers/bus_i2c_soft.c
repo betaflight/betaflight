@@ -195,6 +195,7 @@ static uint8_t I2C_ReceiveByte(void)
 
 void i2cPinConfigure(const i2cConfig_t *i2cConfig)
 {
+    // SOFT_I2C_SCL and SOFT_I2C_SDA set the pins at build time. The settings in i2cConfig have no effect.
     UNUSED(i2cConfig);
 }
 
