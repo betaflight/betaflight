@@ -2205,51 +2205,107 @@ static bool blackboxWriteSysinfo(void)
 #endif // USE_WING
 
 #if ENABLE_PSAS
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_STICK_GAIN, "%d", psasProfileSnapshot.psas_stick_gain[FD_PITCH]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_DAMPING_GAIN, "%d", psasProfileSnapshot.psas_damping_gain[FD_PITCH]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_DAMPING_FILTER_FREQ, "%d", psasProfileSnapshot.psas_pitch_damping_filter_freq);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ACCEL_Z_FILTER_FREQ, "%d", psasProfileSnapshot.psas_accel_z_filter_freq);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_STABILITY_GAIN, "%d", psasProfileSnapshot.psas_pitch_stability_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_STICK_GAINS, "%d,%d,%d",     psasProfileSnapshot.psas_stick_gain[ROLL],
+                                                                                psasProfileSnapshot.psas_stick_gain[PITCH],
+                                                                                psasProfileSnapshot.psas_stick_gain[YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_DAMPING_GAINS, "%d,%d,%d",   psasProfileSnapshot.psas_damping_gain[ROLL],
+                                                                                psasProfileSnapshot.psas_damping_gain[PITCH],
+                                                                                psasProfileSnapshot.psas_damping_gain[YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_STABILITY_GAINS, "%d,%d",    psasProfileSnapshot.psas_pitch_stability_gain,
+                                                                                psasProfileSnapshot.psas_yaw_stability_gain);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_DAMPING_FILTERS_FREQ, "%d,%d",   psasProfileSnapshot.psas_pitch_damping_filter_freq,
+                                                                                    psasProfileSnapshot.psas_yaw_damping_filter_freq);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ACCEL_FILTERS_FREQ, "%d,%d",     psasProfileSnapshot.psas_accel_y_filter_freq,
+                                                                                    psasProfileSnapshot.psas_accel_z_filter_freq);
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_pitch_accel_i_gain) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_PITCH_ACCEL_I_GAIN, "%d", psasProfileSnapshot.psas_pitch_accel_i_gain);
+            } else {
+                xmitState.headerIndex += 3; // Miss the next 3 lines
+            }
+        );
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_P_GAIN, "%d", psasProfileSnapshot.psas_pitch_accel_p_gain);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_I_GAIN, "%d", psasProfileSnapshot.psas_pitch_accel_i_gain);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_MAX, "%d", psasProfileSnapshot.psas_pitch_accel_max);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_PITCH_ACCEL_MIN, "%d", psasProfileSnapshot.psas_pitch_accel_min);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_STICK_GAIN, "%d", psasProfileSnapshot.psas_stick_gain[FD_ROLL]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_DAMPING_GAIN, "%d", psasProfileSnapshot.psas_damping_gain[FD_ROLL]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_STICK_GAIN, "%d", psasProfileSnapshot.psas_stick_gain[FD_YAW]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_DAMPING_GAIN, "%d", psasProfileSnapshot.psas_damping_gain[FD_YAW]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_DAMPING_FILTER_FREQ, "%d", psasProfileSnapshot.psas_yaw_damping_filter_freq);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ACCEL_Y_FILTER_FREQ, "%d", psasProfileSnapshot.psas_accel_y_filter_freq);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_YAW_STABILITY_GAIN, "%d", psasProfileSnapshot.psas_yaw_stability_gain);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_WING_LOAD, "%d", psasProfileSnapshot.psas_wing_load);
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_wing_load) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_WING_LOAD, "%d", psasProfileSnapshot.psas_wing_load);
+            } else {
+                xmitState.headerIndex += 6; // Miss the next 6 lines
+            }
+        );
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AIR_DENSITY, "%d", psasProfileSnapshot.psas_air_density);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_LIFT_C_LIMIT, "%d", psasProfileSnapshot.psas_lift_c_limit);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AOA_LIMITER_GAIN, "%d", psasProfileSnapshot.psas_aoa_limiter_gain);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_LIFT_COEF_FILTER_FREQ, "%d", psasProfileSnapshot.psas_lift_coef_filter_freq);
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_wing_load && psasProfileSnapshot.psas_aoa_limiter_gain) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_AOA_LIMITER_GAIN, "%d", psasProfileSnapshot.psas_aoa_limiter_gain);
+            } else {
+                xmitState.headerIndex += 3; // Miss the next 3 lines
+            }
+        );
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_LIFT_C_LIMIT, "%d", psasProfileSnapshot.psas_lift_c_limit);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AOA_LIMITER_FORECAST_TIME, "%d", psasProfileSnapshot.psas_aoa_limiter_forecast_time);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_AOA_LIMITER_TAU_RETURN, "%d", psasProfileSnapshot.psas_aoa_limiter_tau_return);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SERVO_TIME, "%d", psasProfileSnapshot.psas_servo_time);
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_pitch_accel_i_gain ||
+                (psasProfileSnapshot.psas_wing_load && psasProfileSnapshot.psas_aoa_limiter_gain)) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_SERVO_TIME, "%d", psasProfileSnapshot.psas_servo_time);
+            }
+        );
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_roll_to_yaw_link) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_ROLL_TO_YAW_LINK, "%d", psasProfileSnapshot.psas_roll_to_yaw_link);
+            } else {
+                xmitState.headerIndex += 2; // Miss the next 2 lines
+            }
+        );
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_YAW_CLIFT_START, "%d", psasProfileSnapshot.psas_roll_yaw_clift_start);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_YAW_CLIFT_STOP, "%d", psasProfileSnapshot.psas_roll_yaw_clift_stop);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_ROLL_TO_YAW_LINK, "%d", psasProfileSnapshot.psas_roll_to_yaw_link);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_CURVE_ENABLED_MASK, "%d", psasProfileSnapshot.psas_speed_curve_enabled_mask);
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_speed_curve_enabled_mask) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_SPEED_CURVE_ENABLED_MASK, "%d", psasProfileSnapshot.psas_speed_curve_enabled_mask);
+            } else {
+                xmitState.headerIndex += 8; // Miss the next 8 lines
+            }
+        );
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_CURVE_MODE, "%d", psasProfileSnapshot.psas_speed_curve_mode);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_OPTIMUM_VREF, "%d", psasProfileSnapshot.psas_speed_optimum_vref);
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_speed_curve_enabled_mask && psasProfileSnapshot.psas_speed_curve_mode != SPEED_CURVE_MODE_TPA) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_SPEED_OPTIMUM_VREF, "%d", psasProfileSnapshot.psas_speed_optimum_vref);
+            } else {
+                xmitState.headerIndex += 6; // Miss the next 6 lines
+            }
+        );
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_MAIN_CURVE_POWER, "%d", psasProfileSnapshot.psas_speed_main_curve_power);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_ROLL_STICK_CURVE_POWER, "%d", psasProfileSnapshot.psas_speed_roll_stick_curve_power);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_MAIN_CURVE_MIN, "%d", psasProfileSnapshot.psas_speed_main_curve_min);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_MAIN_CURVE_MAX, "%d", psasProfileSnapshot.psas_speed_main_curve_max);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_ROLL_STICK_CURVE_POWER, "%d", psasProfileSnapshot.psas_speed_roll_stick_curve_power);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_STICK_CURVE_MIN, "%d", psasProfileSnapshot.psas_speed_stick_curve_min);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_SPEED_STICK_CURVE_MAX, "%d", psasProfileSnapshot.psas_speed_stick_curve_max);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_ENABLED_MASK, "%d", psasProfileSnapshot.psas_trim_enabled_mask);
+
+
+        BLACKBOX_PRINT_HEADER_LINE_CUSTOM(
+            if (psasProfileSnapshot.psas_trim_enabled_mask) {
+                blackboxPrintfHeaderLine(PARAM_NAME_PSAS_TRIM_ENABLED_MASK, "%d", psasProfileSnapshot.psas_trim_enabled_mask);
+            } else {
+                xmitState.headerIndex += 7; // Miss the next 7 lines
+            }
+        );
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_DEADBAND, "%d", psasProfileSnapshot.psas_trim_deadband);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_LOWPASS_TIME, "%d", psasProfileSnapshot.psas_trim_lowpass_time);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_RATE, "%d", psasProfileSnapshot.psas_trim_rate);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_LIMIT, "%d", psasProfileSnapshot.psas_trim_limit);
         BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_TAU_RESET, "%d", psasProfileSnapshot.psas_trim_tau_reset);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_ROLL_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_ROLL]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_PITCH]);
-        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL, "%d", psasProfileSnapshot.psas_trim_neutral[FD_YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_NEUTRALS, "%d,%d,%d",   psasProfileSnapshot.psas_trim_neutral[FD_ROLL],
+                                                                                psasProfileSnapshot.psas_trim_neutral[FD_PITCH],
+                                                                                psasProfileSnapshot.psas_trim_neutral[FD_YAW]);
+        BLACKBOX_PRINT_HEADER_LINE(PARAM_NAME_PSAS_TRIM_ENTRY_MODE, "%d", psasProfileSnapshot.psas_trim_entry_mode);
 #endif // ENABLE_PSAS
 
         default:

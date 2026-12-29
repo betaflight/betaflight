@@ -368,6 +368,11 @@
 #endif
 
 #if ENABLE_PSAS
+#define PARAM_NAME_PSAS_STICK_GAINS "psas_stick_gains"
+#define PARAM_NAME_PSAS_DAMPING_GAINS "psas_damping_gains"
+#define PARAM_NAME_PSAS_STABILITY_GAINS "psas_stability_gains"
+#define PARAM_NAME_PSAS_DAMPING_FILTERS_FREQ "psas_damping_filters_freq_centi_hz"
+#define PARAM_NAME_PSAS_ACCEL_FILTERS_FREQ "psas_accel_filters_freq_deci_hz"
 #define PARAM_NAME_PSAS_PITCH_STICK_GAIN "psas_pitch_stick_gain"
 #define PARAM_NAME_PSAS_PITCH_DAMPING_GAIN "psas_pitch_damping_gain"
 #define PARAM_NAME_PSAS_PITCH_DAMPING_FILTER_FREQ "psas_pitch_damping_filter_freq_centi_hz"
@@ -423,6 +428,7 @@
 #define PARAM_NAME_PSAS_TRIM_PITCH_NEUTRAL "psas_trim_pitch_neutral"
 #define PARAM_NAME_PSAS_TRIM_YAW_NEUTRAL "psas_trim_yaw_neutral"
 #define PARAM_NAME_PSAS_TRIM_ENTRY_MODE "psas_trim_entry_mode"
+#define PARAM_NAME_PSAS_TRIM_NEUTRALS "psas_trim_neutrals"
 #endif
 
 #ifdef USE_TRANSPONDER
