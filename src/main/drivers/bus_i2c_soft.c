@@ -94,7 +94,7 @@ static void I2C_delayHigh(void)
 static bool I2C_Start(void)
 {
     SDA_H;
-    I2C_delayHigh();
+    I2C_delayLow();
     SCL_H;
     I2C_delayHigh();
     if (!SDA_read) {
