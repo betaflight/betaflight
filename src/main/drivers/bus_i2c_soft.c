@@ -207,12 +207,15 @@ void i2cInit(i2cDevice_e device)
         return;
     }
 
-    scl = IOGetByTag(IO_TAG(SOFT_I2C_SCL));
-    sda = IOGetByTag(IO_TAG(SOFT_I2C_SDA));
+    const IO_t sclPin = IOGetByTag(IO_TAG(SOFT_I2C_SCL));
+    const IO_t sdaPin = IOGetByTag(IO_TAG(SOFT_I2C_SDA));
 
-    if (!scl || !sda) {
+    if (!sclPin || !sdaPin || IOGetOwner(sclPin) || IOGetOwner(sdaPin)) {
         return;
     }
+
+    scl = sclPin;
+    sda = sdaPin;
 
     // I2C Fast-Mode (400 kHz): t_LOW >= 1.3 us, t_HIGH >= 0.6 us
     const uint32_t cyclesPerUs = clockMicrosToCycles(1);
