@@ -55,11 +55,17 @@
 #else
 #define ADC_TAG_MAP_COUNT 47
 #endif
-#elif defined(STM32H5) || defined(STM32C5)
+#elif defined(STM32H5)
 #ifdef USE_ADC_INTERNAL
 #define ADC_TAG_MAP_COUNT 19
 #else
 #define ADC_TAG_MAP_COUNT 16
+#endif
+#elif defined(STM32C5)
+#ifdef USE_ADC_INTERNAL
+#define ADC_TAG_MAP_COUNT 22
+#else
+#define ADC_TAG_MAP_COUNT 19
 #endif
 #elif defined(STM32N6)
 #ifdef USE_ADC_INTERNAL
@@ -222,6 +228,10 @@ void adcGetChannelValues(void);
 #define TEMPSENSOR_CAL_VREFANALOG          (3300U)
 #define TEMPSENSOR_CAL1_TEMP               ((int32_t)  30)
 #define TEMPSENSOR_CAL2_TEMP               ((int32_t) 110)
+#endif
+
+#ifdef APM32F4
+#define TEMPSENSOR_TYP_SLOPE               (2.47f /* mV/C */)
 #endif
 
 #ifdef AT32F435

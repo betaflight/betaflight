@@ -144,6 +144,13 @@
 // normalize serial ports definitions
 #include "serial_post.h"
 
+// Analog Devices ADIS1657x accgyro. Defaulted here, ahead of the device checks
+// below, because they test it. A board config opts in with
+// ENABLE_ACCGYRO_ADIS1657X=1; that brings in the driver and its detection entry.
+#if !defined(ENABLE_ACCGYRO_ADIS1657X)
+#define ENABLE_ACCGYRO_ADIS1657X 0
+#endif
+
 #if defined(USE_ACC) \
     && !defined(USE_ACC_MPU6000) \
     && !defined(USE_ACC_MPU6050) \
@@ -171,6 +178,7 @@
     && !defined(USE_ACC_SPI_MPU9250) \
     && !defined(USE_ACCGYRO_IIM42652) \
     && !defined(USE_ACCGYRO_IIM42653) \
+    && !ENABLE_ACCGYRO_ADIS1657X \
     && !defined(USE_VIRTUAL_ACC)
 #error At least one USE_ACC device definition required
 #endif
@@ -201,6 +209,7 @@
     && !defined(USE_GYRO_SPI_MPU9250) \
     && !defined(USE_ACCGYRO_IIM42652) \
     && !defined(USE_ACCGYRO_IIM42653) \
+    && !ENABLE_ACCGYRO_ADIS1657X \
     && !defined(USE_VIRTUAL_GYRO)
 #error At least one USE_GYRO device definition required
 #endif
@@ -657,7 +666,8 @@
     || defined(USE_ACCGYRO_ICM56686) \
     || defined(USE_ACCGYRO_ICM40609D) || defined(USE_ACCGYRO_ICM45605) || defined(USE_ACCGYRO_ICM45686) \
     || defined(USE_ACCGYRO_IIM42652) || defined(USE_ACCGYRO_IIM42653) \
-    || defined(USE_ACCGYRO_LSM6DSV16X) || defined(USE_ACCGYRO_LSM6DSV32X) || defined(USE_ACCGYRO_LSM6DSO) || defined(USE_ACCGYRO_LSM6DSK320X)
+    || defined(USE_ACCGYRO_LSM6DSV16X) || defined(USE_ACCGYRO_LSM6DSV32X) || defined(USE_ACCGYRO_LSM6DSO) || defined(USE_ACCGYRO_LSM6DSK320X) \
+    || ENABLE_ACCGYRO_ADIS1657X
 #ifndef USE_SPI_GYRO
 #define USE_SPI_GYRO
 #endif
@@ -811,8 +821,12 @@
 #endif
 #endif // USE_OPTICALFLOW_XXX
 
+#if !defined(ENABLE_VIRTUAL_PITOT)
+#define ENABLE_VIRTUAL_PITOT 0
+#endif
+
 // Bottom-up: individual pitot drivers → USE_PITOT
-#if defined(USE_PITOT_MS4525)
+#if defined(USE_PITOT_MS4525) || ENABLE_VIRTUAL_PITOT
 #ifndef USE_PITOT
 #define USE_PITOT
 #endif
@@ -959,6 +973,10 @@ extern struct linker_symbol __fontdata_end;
 #define ENABLE_LED_STRIP_INVERSION 0
 #endif
 
+#if !defined(ENABLE_RTC6705_DYNAMIC_POWER_CTRL)
+#define ENABLE_RTC6705_DYNAMIC_POWER_CTRL 0
+#endif
+
 // STM32C5: drive boot source from the BOOT0 pin rather than the BOOT0
 // option bit. Default on so a BF crash never strands the board without
 // DFU recovery — set this to 0 in config.h for boards that wire BOOT0
@@ -970,6 +988,12 @@ extern struct linker_symbol __fontdata_end;
 // "set" of a setting that is not in this build is a note, not an error
 #if !defined(ENABLE_CLI_ABSENT_SETTINGS)
 #define ENABLE_CLI_ABSENT_SETTINGS 1
+#endif
+
+#if defined(USE_OSD_CUSTOM_TEXT) && !defined(ENABLE_OSD_CUSTOM_TEXT)
+#define ENABLE_OSD_CUSTOM_TEXT 1
+#elif !defined(ENABLE_OSD_CUSTOM_TEXT)
+#define ENABLE_OSD_CUSTOM_TEXT 0
 #endif
 
 #if defined(USE_FLIGHT_PLAN) && !defined(ENABLE_FLIGHT_PLAN)

@@ -239,6 +239,9 @@
     0xe157, // blackbox_sample_rate
 #endif
 #if !defined(USE_BLACKBOX)
+    0x9e40, // blackbox_log_number_start
+#endif
+#if !defined(USE_BLACKBOX)
     0x1eda, // blackbox_device
 #endif
 #if !defined(USE_BLACKBOX)
@@ -1329,6 +1332,9 @@
 #endif
 #if !defined(USE_OSD)
     0x41c9, // osd_compass_bar_pos
+#endif
+#if !defined(USE_OSD)
+    0x5d12, // osd_decimal_compass_bar_pos
 #endif
 #if !defined(USE_OSD)
     0x46f0, // osd_altitude_pos
