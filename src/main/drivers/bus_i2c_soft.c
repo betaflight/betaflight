@@ -290,39 +290,40 @@ bool i2cBusy(i2cDevice_e device, bool *error)
     return false;
 }
 
+static bool i2cSendRegister(uint8_t addr, uint8_t reg)
+{
+    softI2cAsync.error = false;
+
+    if (!I2C_Start()) {
+        i2cAsyncAbort();
+        return false;
+    }
+    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
+    if (!I2C_WaitAck()) {
+        i2cAsyncAbort();
+        return false;
+    }
+    I2C_SendByte(reg);
+    if (!I2C_WaitAck()) {
+        i2cAsyncAbort();
+        return false;
+    }
+    return true;
+}
+
 bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *data)
 {
     if (device != I2CDEV_1 || !scl || !sda || softI2cAsync.state != SOFT_I2C_IDLE) {
         return false;
     }
 
-    softI2cAsync.error = false;
-
-    if (!I2C_Start()) {
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    I2C_SendByte(reg);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
+    if (!i2cSendRegister(addr, reg)) {
         return false;
     }
     for (uint8_t i = 0; i < len; i++) {
         I2C_SendByte(data[i]);
         if (!I2C_WaitAck()) {
-            I2C_Stop();
-            i2cErrorCount++;
-            softI2cAsync.error = true;
+            i2cAsyncAbort();
             return false;
         }
     }
@@ -337,57 +338,14 @@ bool i2cWrite(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t data)
 
 bool i2cRead(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *buf)
 {
-    if (device != I2CDEV_1 || !scl || !sda || softI2cAsync.state != SOFT_I2C_IDLE) {
+    if (!i2cReadBuffer(device, addr, reg, len, buf)) {
         return false;
     }
-
-    softI2cAsync.error = false;
-
-    if (!I2C_Start()) {
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
+    bool error = false;
+    while (i2cBusy(device, &error)) {
+        // Each call advances or aborts the transfer.
     }
-    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    I2C_SendByte(reg);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    if (!I2C_Start()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    I2C_SendByte((addr << 1) | I2C_DIR_READ);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    while (len) {
-        *buf = I2C_ReceiveByte();
-        if (len == 1) {
-            I2C_NoAck();
-        }
-        else {
-            I2C_Ack();
-        }
-        buf++;
-        len--;
-    }
-    I2C_Stop();
-    return true;
+    return !error;
 }
 
 bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *buf)
@@ -396,26 +354,8 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
         return false;
     }
 
-    softI2cAsync.error = false;
-
     // Phase 1: send device address + register pointer and hold SCL low until i2cBusy() completes Phase 2.
-    if (!I2C_Start()) {
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
-        return false;
-    }
-    I2C_SendByte(reg);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        softI2cAsync.error = true;
+    if (!i2cSendRegister(addr, reg)) {
         return false;
     }
 
