@@ -144,4 +144,5 @@ const char * const debugModeNames[DEBUG_COUNT] = {
     [DEBUG_UART_BIDIR] = "UART_BIDIR",
     [DEBUG_PB04] = "PB04",
     [DEBUG_ADRC] = "ADRC",
+    [DEBUG_MSP_DISPLAYPORT] = "MSP_DISPLAYPORT",
 };
