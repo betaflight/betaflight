@@ -2451,6 +2451,55 @@ TEST_F(FlightPlanNavSafetyTest, GeofenceBreachWithRthActionInjectsReturnPlan)
     EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
 }
 
+// A guided plan uses the injected slot too, but it is not a geofence response.
+TEST_F(FlightPlanNavSafetyTest, GeofenceBreachInGuidedFlightStartsLanding)
+{
+    autopilotConfigMutable()->maxDistanceFromHomeM = 100;
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    stateFlags |= GPS_FIX_HOME;
+    engageDistantLeg();
+    const waypoint_t goTo = makeWaypoint(200000, 0, 15000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&goTo, 1, 0.0f));
+
+    GPS_distanceToHome = 99;
+    g_stubMicros += 10'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+
+    GPS_distanceToHome = 150;
+    g_stubEstimate.position.v[ENU_N] = 34.0f * 100.0f;
+    g_stubMicros += 10'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+    EXPECT_NEAR(g_lastTarget.targetEfM.y, 34.0f, 0.1f);
+}
+
+TEST_F(FlightPlanNavSafetyTest, GeofenceBreachInGuidedFlightInjectsReturnPlanOnce)
+{
+    autopilotConfigMutable()->maxDistanceFromHomeM = 100;
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_RTH;
+    stateFlags |= GPS_FIX_HOME;
+    engageDistantLeg();
+    const waypoint_t goTo = makeWaypoint(200000, 0, 15000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&goTo, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavIsGuided());
+    const int callsBeforeBreach = g_setTargetCalls;
+
+    GPS_distanceToHome = 150;
+    g_stubEstimate.position.v[ENU_N] = 150.0f * 100.0f;
+    g_stubMicros += 10'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_TRUE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_FALSE(flightPlanNavIsGuided());
+    EXPECT_EQ(g_setTargetCalls, callsBeforeBreach + 1);
+    EXPECT_NEAR(g_lastDispatchTargetEfM.z, 30.0f, 0.1f);
+
+    // Still outside the fence on the way home: no re-injection.
+    g_stubMicros += 1'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(g_setTargetCalls, callsBeforeBreach + 1);
+}
+
 TEST_F(FlightPlanNavSafetyTest, GeofenceRthAboveReturnAltReturnsAtCurrentAltitude)
 {
     autopilotConfigMutable()->maxDistanceFromHomeM = 100;

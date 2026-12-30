@@ -2068,9 +2068,9 @@ static void flyMissionReturn(void)
 
 static void checkGeofence(timeUs_t currentTimeUs)
 {
-    // An injected plan is itself the geofence response; evaluating the fence
-    // while flying it would re-trigger every cycle.
-    if (fp.injectedCount > 0) {
+    // An injected plan that is not guided is a return, a landing or a rescue. It can be the
+    // geofence response, and evaluating the fence while flying it would re-trigger every cycle.
+    if (fp.injectedCount > 0 && !fp.isGuidedPlan) {
         return;
     }
 
