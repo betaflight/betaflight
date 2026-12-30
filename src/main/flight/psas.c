@@ -494,6 +494,9 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
         // switching back to a speed source recomputes instead of hitting
         // the key that was left over from before TPA.
         lastSpeedCacheKey.speedRelationQ = INT32_MIN;
+        // Log the factor shared by roll and pitch; yaw can have its own on wings
+        DEBUG_SET(DEBUG_PSAS, 0, saturateToInt16(getTpaFactor(currentPidProfile, FD_PITCH, TERM_D) * 100.0f)); //!< Main speed curve [unit:%]
+        DEBUG_SET(DEBUG_PSAS, 1, saturateToInt16(getTpaFactor(currentPidProfile, FD_PITCH, TERM_D) * 100.0f)); //!< Stick speed curve [unit:%]
         return;
 
     // Use GPS speed for PSAS curves
