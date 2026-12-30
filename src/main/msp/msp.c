@@ -1573,7 +1573,10 @@ case MSP_NAME:
         // API 1.42
         sbufWriteU8(dst, getMotorCount());
         sbufWriteU8(dst, motorConfig()->motorPoleCount);
-#ifdef USE_DSHOT_TELEMETRY
+#if ENABLE_DYNAMIC_DSHOT_TELEMETRY
+        // Report the saved setting even when the driver has no telemetry source.
+        sbufWriteU8(dst, motorConfig()->dev.useDshotTelemetry);
+#elif defined(USE_DSHOT_TELEMETRY)
         sbufWriteU8(dst, useDshotTelemetry);
 #else
         sbufWriteU8(dst, 0);

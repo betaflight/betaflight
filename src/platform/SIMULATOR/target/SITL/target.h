@@ -162,6 +162,17 @@
 #endif
 
 #define USE_DSHOT
+#ifndef ENABLE_SITL_RPM
+#define ENABLE_SITL_RPM 0
+#endif
+#if ENABLE_SITL_RPM
+#define USE_DSHOT_TELEMETRY
+#ifndef ENABLE_DYNAMIC_DSHOT_TELEMETRY
+#define ENABLE_DYNAMIC_DSHOT_TELEMETRY 1
+#endif
+#define USE_DSHOT_TELEMETRY_STATS
+#define USE_RPM_FILTER
+#endif // ENABLE_SITL_RPM
 #define DEFAULT_MOTOR_PROTOCOL MOTOR_PROTOCOL_PWM
 
 #define USE_BLACKBOX
@@ -303,9 +314,17 @@ typedef struct {
     double battery_current;             // A, < 0: not simulated
     double pitot_pressure;              // Pa, along the nose
     double magnetic_field_xyz[3];       // gauss, FRD body frame; 0, 0, 0: not simulated
+#if ENABLE_SITL_RPM
+    float motor_period_us[4];           // Electrical period in motor order, zero when stopped, NaN if unavailable
+#endif // ENABLE_SITL_RPM
 } fdm_packet;
 
 #define FDM_PACKET_SIZE_BASIC offsetof(fdm_packet, battery_voltage)
+#if ENABLE_SITL_RPM
+#define FDM_PACKET_SIZE_LEGACY offsetof(fdm_packet, motor_period_us)
+#else
+#define FDM_PACKET_SIZE_LEGACY sizeof(fdm_packet)
+#endif // ENABLE_SITL_RPM
 
 typedef struct {
     double timestamp;                               // in seconds
