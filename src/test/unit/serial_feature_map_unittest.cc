@@ -23,6 +23,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <string>
+
 extern "C" {
     #include "platform.h"
 
@@ -458,13 +460,26 @@ TEST(SerialFeatureMap, RcdeviceGimbalAndOsdCustomText)
 TEST(SerialFeatureMap, MspOnEverySlot)
 {
     resetAllConfigs();
-    mspConfigMutable()->msp_uart[0] = SERIAL_PORT_USB_VCP;
-    mspConfigMutable()->msp_uart[1] = SERIAL_PORT_USART1;
-    mspConfigMutable()->msp_uart[2] = SERIAL_PORT_USART3;
+    const serialPortIdentifier_e ports[] = {
+        SERIAL_PORT_USB_VCP, SERIAL_PORT_USART1, SERIAL_PORT_USART3, SERIAL_PORT_UART4,
+    };
+    ASSERT_EQ((size_t)MAX_MSP_PORT_COUNT, ARRAYLEN(ports));
 
-    EXPECT_EQ(FUNCTION_MSP, serialSynthesizeFunctionMask(SERIAL_PORT_USB_VCP));
-    EXPECT_EQ(FUNCTION_MSP, serialSynthesizeFunctionMask(SERIAL_PORT_USART1));
-    EXPECT_EQ(FUNCTION_MSP, serialSynthesizeFunctionMask(SERIAL_PORT_USART3));
+    for (unsigned i = 0; i < MAX_MSP_PORT_COUNT; i++) {
+        mspConfigMutable()->msp_uart[i] = ports[i];
+    }
+
+    for (unsigned i = 0; i < MAX_MSP_PORT_COUNT; i++) {
+        EXPECT_EQ(FUNCTION_MSP, serialSynthesizeFunctionMask(ports[i]));
+
+        // Each slot is reported under its own settings.
+        const std::string name = "msp_" + std::to_string(i + 1);
+        serialPortClaim_t claims[SERIAL_PORT_CLAIM_MAX];
+        ASSERT_EQ(1u, serialGetPortClaims(ports[i], claims, ARRAYLEN(claims)));
+        EXPECT_STREQ(name.c_str(), claims[0].name);
+        EXPECT_STREQ((name + "_uart").c_str(), claims[0].setting);
+        EXPECT_STREQ((name + "_baud").c_str(), claims[0].baudSetting);
+    }
     EXPECT_EQ(0u, serialSynthesizeFunctionMask(SERIAL_PORT_USART6));
 }
 

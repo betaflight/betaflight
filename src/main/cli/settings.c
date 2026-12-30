@@ -2310,8 +2310,9 @@ const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
 
 STATIC_ASSERT(LOOKUP_TABLE_COUNT == ARRAYLEN(lookupTables), LOOKUP_TABLE_COUNT_incorrect);
 
-// The msp_N_uart/msp_N_baud entries above are written out one slot at a time,
-// so raising MAX_MSP_PORT_COUNT past 3 means adding a slot's worth of them.
+// The msp_N_uart/msp_N_baud entries above and the MSP claim tables in
+// serial_feature_map.c are written out one slot at a time, so raising
+// MAX_MSP_PORT_COUNT past 4 means adding a slot's worth of them.
 STATIC_ASSERT(MAX_MSP_PORT_COUNT <= 4, msp_port_settings_incomplete);
 
 #ifdef USE_TELEMETRY

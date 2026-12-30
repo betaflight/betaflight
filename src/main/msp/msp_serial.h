@@ -26,7 +26,7 @@
 
 #include "msp/msp.h"
 
-// Each MSP port requires state and a receive buffer, revisit this default if someone needs more than 3 MSP ports.
+// Each MSP port requires state and a receive buffer, revisit this default if someone needs more than 4 MSP ports.
 #ifndef MAX_MSP_PORT_COUNT
 #define MAX_MSP_PORT_COUNT 4
 #endif
