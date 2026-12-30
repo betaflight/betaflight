@@ -47,6 +47,7 @@ extern "C" {
     #include "flight/imu.h"
     #include "flight/mixer.h"
     #include "flight/pid.h"
+    #include "flight/position.h"
 
     #include "io/beeper.h"
     #include "io/gps.h"
@@ -111,6 +112,7 @@ extern "C" {
     int32_t simulationVerticalSpeed;
     uint16_t simulationCoreTemperature;
     bool simulationGpsHealthy;
+    aslAltitudeState_e aslSimulationState = ALTITUDE_ASL_NORMAL;
 }
 
 uint32_t simulationFeatureFlags = FEATURE_GPS;
@@ -1363,6 +1365,48 @@ TEST_F(OsdTest, TestConvertTemperatureUnits)
     EXPECT_EQ(osdConvertTemperatureToSelectedUnit(41), 106);
 }
 
+TEST_F(OsdTest, TestElementEfficiencyUnits)
+{
+    // given
+    osdAnalyzeActiveElements();
+    doTestArm();
+    osdElementConfigMutable()->item_pos[OSD_EFFICIENCY] = OSD_POS(1, 8) | OSD_PROFILE_1_FLAG;
+    sensorsSet(SENSOR_GPS);
+    const uint8_t originalStateFlags = stateFlags;
+    ENABLE_STATE(GPS_FIX);
+    gpsSol.groundSpeed = 1000; // 10 m/s
+    simulationBatteryAmperage = 360; // 3.6 A
+
+    const uint8_t originalUnits = osdConfig()->units;
+    const struct {
+        unit_e units;
+        int efficiency;
+        char symbol;
+    } cases[] = {
+        { UNIT_METRIC, 100, SYM_KM },
+        { UNIT_BRITISH, 100, SYM_KM },
+        { UNIT_IMPERIAL, 164, SYM_MILES },
+    };
+
+    for (const auto &testCase : cases) {
+        // when
+        osdConfigMutable()->units = testCase.units;
+        osdElementsInit(false);
+        osdAnalyzeActiveElements();
+        displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+        // Let the efficiency filter settle at a constant speed and current.
+        for (int i = 0; i < 100; i++) {
+            osdRefresh();
+        }
+
+        // then
+        displayPortTestBufferSubstring(1, 8, "%4d%c/%c", testCase.efficiency, SYM_MAH, testCase.symbol);
+    }
+
+    stateFlags = originalStateFlags;
+    osdConfigMutable()->units = originalUnits;
+}
+
 TEST_F(OsdTest, TestGpsElements)
 {
     // given
@@ -1627,6 +1671,52 @@ TEST_F(OsdTest, TestBatteryUsageCapacityZero)
     displayPortTestBufferAttrBits(2, 1, DISPLAYPORT_SEVERITY_CRITICAL);
 }
 
+TEST_F(OsdTest, TestAslAltitudeElements)
+{
+    // given
+    sensorsSet(SENSOR_GPS);
+    ENABLE_STATE(GPS_FIX);
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(3, 7) | (OSD_ELEMENT_TYPE_3 << 14) |
+                                                        OSD_PROFILE_1_FLAG;
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdAnalyzeActiveElements();
+
+    // when NORMAL
+    aslSimulationState = ALTITUDE_ASL_NORMAL;
+    simulationAltitude = 1000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, "%c10.0%c", SYM_ALTITUDE, SYM_M);
+
+    // when ESTIMATED
+    aslSimulationState = ALTITUDE_ASL_ESTIMATED;
+    simulationAltitude = 2000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, "%c20.0%cE", SYM_ALTITUDE, SYM_M);
+
+    // when RELATIVE
+    aslSimulationState = ALTITUDE_ASL_RELATIVE;
+    simulationAltitude = 3000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, "%c30.0%cR", SYM_ALTITUDE, SYM_M);
+
+    // when FAULT
+    aslSimulationState = ALTITUDE_ASL_FAULT;
+    simulationAltitude = 0;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, " ");
+}
 /*
  * Tests the blackbox statistic with a device that does not give its size (the virtual blackbox of SITL).
  */
@@ -1741,11 +1831,12 @@ extern "C" {
         return simulationAltitude;
     }
 
-    int32_t getAltitudeAsl() {
-        return simulationAltitude;
+    aslAltitudeState_e getAltitudeAsl(int32_t *aslAlt) {
+        *aslAlt = simulationAltitude;
+        return aslSimulationState;
     }
 
-    int32_t getEstimatedVario() {
+    int16_t getEstimatedVario() {
         return simulationVerticalSpeed;
     }
 

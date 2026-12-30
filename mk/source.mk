@@ -328,6 +328,7 @@ COMMON_SRC += \
             drivers/accgyro/accgyro_mpu6050.c \
             drivers/accgyro/accgyro_mpu6500.c \
             drivers/accgyro/accgyro_mpu.c \
+            drivers/accgyro/accgyro_spi_adis1657x.c \
             drivers/accgyro/accgyro_spi_bmi160.c \
             drivers/accgyro/accgyro_spi_bmi270.c \
             drivers/accgyro/accgyro_spi_bmi423.c \
@@ -538,6 +539,7 @@ SIZE_OPTIMISED_SRC += \
             config/config_streamer.c \
             config/simplified_tuning.c \
             io/dashboard.c \
+            io/displayport_msp.c \
             io/serial.c \
             io/serial_feature_map.c \
             io/serial_4way.c \
