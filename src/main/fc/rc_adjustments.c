@@ -20,7 +20,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
 #include <math.h>
 
@@ -687,14 +686,12 @@ static void calcActiveAdjustmentRanges(void)
     // This initialisation upsets the scheduler task duration estimation
     schedulerIgnoreTaskExecTime();
 
-    adjustmentRange_t defaultAdjustmentRange;
-    memset(&defaultAdjustmentRange, 0, sizeof(defaultAdjustmentRange));
-
     stepwiseAdjustmentCount = 0;
     continuosAdjustmentCount = 0;
     for (int i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
         const adjustmentRange_t * const adjustmentRange = adjustmentRanges(i);
-        if (memcmp(adjustmentRange, &defaultAdjustmentRange, sizeof(defaultAdjustmentRange)) != 0) {
+        // ADJUSTMENT_NONE is a valid stored value, but it has no entry in defaultAdjustmentConfigs
+        if (adjustmentRange->adjustmentConfig != ADJUSTMENT_NONE) {
             const adjustmentConfig_t *adjustmentConfig = &defaultAdjustmentConfigs[adjustmentRange->adjustmentConfig - ADJUSTMENT_FUNCTION_CONFIG_INDEX_OFFSET];
             if (adjustmentRange->adjustmentCenter == 0 && adjustmentConfig->mode != ADJUSTMENT_MODE_SELECT) {
                 timedAdjustmentState_t *adjustmentState = &stepwiseAdjustments[stepwiseAdjustmentCount++];
