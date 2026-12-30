@@ -465,7 +465,8 @@ gps_nmea_unittest_SRC := \
 
 gps_nmea_unittest_DEFINES := \
 		USE_GPS= \
-		USE_GPS_NMEA=
+		USE_GPS_NMEA= \
+		USE_RTC_TIME=
 
 rtc_time_unittest_SRC := \
 		$(USER_DIR)/common/time.c \
