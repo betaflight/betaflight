@@ -472,6 +472,8 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
         // Reset the cache key so re-enabling the curve recomputes
         // instead of hitting a stale entry.
         lastSpeedCacheKey.speedRelationQ = INT32_MIN;
+        DEBUG_SET(DEBUG_PSAS, 0, 100); //!< Main speed curve [unit:%]
+        DEBUG_SET(DEBUG_PSAS, 1, 100); //!< Stick speed curve [unit:%]
         return;
     }
 
