@@ -39,6 +39,7 @@ extern "C" {
     #include "scheduler/scheduler.h"
 
     bool gpsNewFrameNMEA(char c);
+    uint32_t grab_fields(const char *src, uint8_t mult);
     extern uint8_t nmeaFixMode;
 
     int16_t debug[DEBUG16_VALUE_COUNT];
@@ -285,4 +286,111 @@ TEST_F(GpsNmeaTest, RmcSetsTheRtcWithHundredthsAsMilliseconds)
     EXPECT_EQ(rtcDateTime.minutes, 35);
     EXPECT_EQ(rtcDateTime.seconds, 19);
     EXPECT_EQ(rtcDateTime.millis, 470) << "the last two digits of the time field are hundredths";
+}
+
+TEST_F(GpsNmeaTest, GrabFieldsScalesToTheRequestedDecimals)
+{
+    static const struct {
+        const char *field;
+        uint8_t mult;
+        uint32_t expected;
+    } cases[] = {
+        // exactly the assumed number of decimals
+        { "123.4",     1, 1234 },
+        { "22.4",      1, 224 },
+        { "123519.00", 2, 12351900 },
+        { "1.50",      2, 150 },
+        // more decimals than asked for: truncated, not rounded
+        { "123.45",    1, 1234 },
+        { "0.004",     1, 0 },
+        { "123519.123", 2, 12351912 },
+        // fewer decimals than asked for: padded
+        { "123",       1, 1230 },
+        { "22",        1, 220 },
+        { "123519",    2, 12351900 },
+        { "123519.5",  2, 12351950 },
+        { "1.5",       2, 150 },
+        { "1",         2, 100 },
+        // integer fields
+        { "12",        0, 12 },
+        { "12.9",      0, 12 },
+        { "",          0, 0 },
+        { "",          2, 0 },
+        // sign
+        { "-12.3",     1, (uint32_t)-123 },
+        { "-5",        1, (uint32_t)-50 },
+        // 15 characters, the most the parser stores in a field
+        { "1234567.8901234", 2, 123456789 },
+        { "0000000000000.5", 2, 50 },
+        { "1234567890.0000", 0, 1234567890 },
+        // a value that does not fit gives 0
+        { "4294967295",      0, 4294967295u },
+        { "4294967296",      0, 0 },
+        { "999999999999999", 1, 0 },
+        { "4294967295",      1, 0 },
+        { "429496729.6",     2, 0 },
+    };
+
+    for (const auto &c : cases) {
+        EXPECT_EQ(grab_fields(c.field, c.mult), c.expected) << "field \"" << c.field << "\" mult " << (int)c.mult;
+    }
+}
+
+TEST_F(GpsNmeaTest, GgaAltitudeIsScaledWhateverTheDecimalCount)
+{
+    static const struct {
+        const char *altitude;
+        int32_t expectedCm;
+    } cases[] = {
+        { "545.4",        54540 },
+        { "545",          54500 },
+        { "545.432",      54540 },
+        { "-12.3",        -1230 },
+        // the largest magnitude whose centimetres fit, then values that do not
+        { "21474836.4",   2147483640 },
+        { "-21474836.4",  -2147483640 },
+        { "42949673",     0 },
+        { "429496729.5",  0 },
+        { "-429496729.5", 0 },
+    };
+
+    for (const auto &c : cases) {
+        char sentence[96];
+        snprintf(sentence, sizeof(sentence), "GNGGA,123519.00,4807.03800,N,01131.00000,E,1,08,0.9,%s,M,46.9,M,,", c.altitude);
+        feed(sentence);
+        EXPECT_EQ(gpsSol.llh.altCm, c.expectedCm) << c.altitude;
+    }
+}
+
+TEST_F(GpsNmeaTest, RmcSpeedIsScaledWhateverTheDecimalCount)
+{
+    feed("GNRMC,123519.00,A,4807.03800,N,01131.00000,E,22.4,084.4,041126,003.1,W");
+    EXPECT_EQ(gpsSol.groundSpeed, 1152) << "22.4 kn in cm/s";
+
+    feed("GNRMC,123519.00,A,4807.03800,N,01131.00000,E,22,084.4,041126,003.1,W");
+    EXPECT_EQ(gpsSol.groundSpeed, 1131) << "22 kn in cm/s";
+}
+
+TEST_F(GpsNmeaTest, RmcTimeIsScaledWhateverTheDecimalCount)
+{
+    static const struct {
+        const char *time;
+        uint16_t millis;
+    } cases[] = {
+        { "123519.00",  0 },
+        { "123519.5",   500 },
+        { "123519",     0 },
+        { "123519.123", 120 },
+    };
+
+    for (const auto &c : cases) {
+        memset(&rtcDateTime, 0, sizeof(rtcDateTime));
+        char sentence[96];
+        snprintf(sentence, sizeof(sentence), "GNRMC,%s,A,4807.03800,N,01131.00000,E,22.4,084.4,041126,003.1,W", c.time);
+        feed(sentence);
+        EXPECT_EQ(rtcDateTime.hours, 12) << c.time;
+        EXPECT_EQ(rtcDateTime.minutes, 35) << c.time;
+        EXPECT_EQ(rtcDateTime.seconds, 19) << c.time;
+        EXPECT_EQ(rtcDateTime.millis, c.millis) << c.time;
+    }
 }
