@@ -43,5 +43,8 @@ void mavMissionSaveIfDisarmed(void);
 bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index);
 // Number of MAVLink mission items, the DO_CHANGE_SPEED items included.
 uint16_t mavMissionItemCount(void);
+// Makes item seq the current one and sends MISSION_CURRENT; a negative seq keeps the
+// current item. A reset lets a completed mission fly again. Returns a MAV_RESULT.
+uint8_t mavMissionSetCurrent(int32_t seq, bool reset);
 
 #endif

@@ -81,6 +81,16 @@ extern "C" {
     void mavMissionUpdate(timeMs_t) {}
     void mavMissionSendCurrent(void) {}
     void mavMissionSaveIfDisarmed(void) {}
+    static int setCurrentCalls;
+    static int32_t setCurrentSeq;
+    static bool setCurrentReset;
+    uint8_t mavMissionSetCurrent(int32_t seq, bool reset)
+    {
+        setCurrentCalls++;
+        setCurrentSeq = seq;
+        setCurrentReset = reset;
+        return MAV_RESULT_ACCEPTED;
+    }
     static unsigned missionItemCount = 20;
     uint16_t mavMissionItemCount(void) { return missionItemCount; }
     bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
@@ -162,6 +172,7 @@ protected:
         resumeResult = false;
         startIndex = -1;
         startResult = true;
+        setCurrentCalls = 0;
         missionTakesOff = false;
         takeoffCheckIndex = -1;
         firstTakeoffCheckIndex = -1;
@@ -456,6 +467,32 @@ TEST_F(MavlinkGuidedTest, PauseHoldsHereAndContinueResumesTheMission)
     EXPECT_EQ(resumeCalls, 2);
 
     EXPECT_EQ(command(MAV_CMD_DO_PAUSE_CONTINUE, 2), MAV_RESULT_DENIED);
+}
+
+TEST_F(MavlinkGuidedTest, SetMissionCurrentDecodesTheItemAndTheReset)
+{
+    const uint32_t before = overrideMask;
+
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 4), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(setCurrentSeq, 4);
+    EXPECT_FALSE(setCurrentReset);
+
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, -1, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(setCurrentSeq, -1);
+    EXPECT_TRUE(setCurrentReset);
+
+    EXPECT_EQ(setCurrentCalls, 2);
+    EXPECT_EQ(overrideMask, before);    // it does not select the mission mode
+}
+
+TEST_F(MavlinkGuidedTest, SetMissionCurrentDeniesInvalidParams)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, -2), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 0, 2), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 0, 0.5f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 0, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(setCurrentCalls, 0);
 }
 
 TEST_F(MavlinkGuidedTest, MissionStartStartsAtTheFirstItem)

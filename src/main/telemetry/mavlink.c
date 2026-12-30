@@ -1408,6 +1408,25 @@ static uint8_t handleMissionStart(float firstItemF, float lastItemF, uint32_t se
     return beginMission(firstIndex, false);
 }
 
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+static uint8_t handleSetMissionCurrent(float seqF, float resetF)
+{
+    int32_t seq = -1;    // the current item
+    if (!floatIsFinite(seqF) || seqF != -1.0f) {
+        uint32_t item;
+        if (!cmdParamToUint32(seqF, INT32_MAX, &item)) {
+            return MAV_RESULT_DENIED;
+        }
+        seq = item;
+    }
+    uint32_t reset;
+    if (!cmdParamToUint32(resetF, 1, &reset) || (float)reset != resetF) {
+        return MAV_RESULT_DENIED;
+    }
+    return mavMissionSetCurrent(seq, reset);
+}
+#endif
+
 static uint8_t handleChangeSpeed(float speedType, float speedMps, float throttle)
 {
     uint16_t speedCmS = 0;
@@ -1534,6 +1553,10 @@ static uint8_t mavlinkExecCommand(const mavlinkCommand_t *cmd)
         return handlePauseContinue(param[0], cmd->senderSysid);
     case MAV_CMD_MISSION_START:
         return handleMissionStart(param[0], param[1], cmd->senderSysid);
+#if ENABLE_TELEMETRY_MAVLINK_MISSION
+    case MAV_CMD_DO_SET_MISSION_CURRENT:
+        return handleSetMissionCurrent(param[0], param[1]);
+#endif
     case MAV_CMD_DO_CHANGE_SPEED:
         return handleChangeSpeed(param[0], param[1], param[2]);
     case MAV_CMD_DO_ORBIT:

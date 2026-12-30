@@ -1181,7 +1181,7 @@ static void onWaypointReached(uint8_t index)
 }
 
 // Pack and send MISSION_CURRENT from live executor state. Sent at 1 Hz from the
-// telemetry stream table and once immediately in response to MISSION_SET_CURRENT.
+// telemetry stream table and once immediately when a ground station sets the current item.
 void mavMissionSendCurrent(void)
 {
     const flightPlanConfig_t *plan = flightPlanConfig();
@@ -1205,6 +1205,29 @@ void mavMissionSendCurrent(void)
     mavlinkSendMessage(&txMsg);
 }
 
+uint8_t mavMissionSetCurrent(int32_t seq, bool reset)
+{
+    const flightPlanConfig_t *plan = flightPlanConfig();
+    const uint16_t total = missionItemCount(plan);
+    if (total == 0 || seq >= total) {
+        return MAV_RESULT_FAILED;
+    }
+    // There are no jump counters, so a reset only has a completed mission to act on.
+    const bool restart = reset && flightPlanNavIsMissionComplete();
+    if (seq >= 0 || restart) {
+        const uint16_t item = (seq >= 0) ? seq : missionItemSeq(plan, missionCursor());
+        uint8_t index;
+        if (!mavMissionItemToWaypointIndex(item, &index)) {
+            return MAV_RESULT_FAILED;
+        }
+        if (!flightPlanNavSetCurrentIndex(index)) {
+            return MAV_RESULT_TEMPORARILY_REJECTED;
+        }
+    }
+    mavMissionSendCurrent();
+    return MAV_RESULT_ACCEPTED;
+}
+
 static void handleSetCurrent(const mavlink_message_t *msg)
 {
     mavlink_mission_set_current_t sc;
@@ -1212,14 +1235,11 @@ static void handleSetCurrent(const mavlink_message_t *msg)
     if (!targetIsUs(sc.target_system, sc.target_component)) {
         return;
     }
-    uint8_t index;
-    if (!mavMissionItemToWaypointIndex(sc.seq, &index) || !flightPlanNavSetCurrentIndex(index)) {
+    // MISSION_CURRENT is the reply to a success.
+    if (mavMissionSetCurrent(sc.seq, false) != MAV_RESULT_ACCEPTED) {
         // Per spec, a failed SET_CURRENT is reported via MISSION_ACK(MAV_MISSION_ERROR).
         sendAck(msg->sysid, msg->compid, MAV_MISSION_TYPE_MISSION, MAV_MISSION_ERROR);
-        return;
     }
-    // Acknowledge by broadcasting the new cursor.
-    mavMissionSendCurrent();
 }
 
 // Runs each time the telemetry link comes up. It ends a transfer; the kept

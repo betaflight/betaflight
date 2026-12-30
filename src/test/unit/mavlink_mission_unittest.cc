@@ -70,7 +70,8 @@ extern "C" {
     bool flightPlanNavIsMissionPaused(void) { return false; }
     bool flightPlanNavIsFlyingMission(void) { return false; }
     bool mavlinkMissionStartPending(void) { return false; }
-    bool flightPlanNavIsMissionComplete(void) { return false; }
+    static bool navComplete;
+    bool flightPlanNavIsMissionComplete(void) { return navComplete; }
     flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_TARGETING; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn) {}
     bool flightPlanNavSetCurrentIndex(uint8_t index) {
@@ -113,6 +114,7 @@ protected:
         navCurrentIndex = 0;
         navSetResult = true;
         navSetIndexArg = -1;
+        navComplete = false;
 
         memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
         mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
@@ -262,6 +264,57 @@ TEST_F(MavMissionTest, SetCurrentPastTheMissionReportsError)
 
     EXPECT_EQ(navSetIndexArg, -1);
     EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
+}
+
+// --- MAV_CMD_DO_SET_MISSION_CURRENT, once its params are decoded ---
+TEST_F(MavMissionTest, SetCurrentCommandSelectsTheItem)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+
+    EXPECT_EQ(mavMissionSetCurrent(3, false), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(navSetIndexArg, 3);
+    EXPECT_NE(lastOf(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
+    EXPECT_EQ(lastOf(MAVLINK_MSG_ID_MISSION_ACK), nullptr);
+}
+
+TEST_F(MavMissionTest, SetCurrentCommandFailsWithoutTheItem)
+{
+    EXPECT_EQ(mavMissionSetCurrent(0, false), MAV_RESULT_FAILED);
+    EXPECT_EQ(mavMissionSetCurrent(-1, false), MAV_RESULT_FAILED);
+
+    flightPlanConfigMutable()->waypointCount = 10;
+    EXPECT_EQ(mavMissionSetCurrent(10, false), MAV_RESULT_FAILED);
+    EXPECT_EQ(mavMissionSetCurrent(65536 + 3, false), MAV_RESULT_FAILED);
+    EXPECT_EQ(navSetIndexArg, -1);
+    EXPECT_TRUE(sent.empty());
+}
+
+TEST_F(MavMissionTest, SetCurrentCommandIsRejectedWhileTheMissionCannotMove)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+    navSetResult = false;
+
+    EXPECT_EQ(mavMissionSetCurrent(3, false), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_TRUE(sent.empty());
+}
+
+TEST_F(MavMissionTest, SetCurrentCommandKeepsTheCurrentItem)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+    navActive = true;
+    navCurrentIndex = 9;
+
+    // The leg that flies is not restarted.
+    EXPECT_EQ(mavMissionSetCurrent(-1, false), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(mavMissionSetCurrent(-1, true), MAV_RESULT_ACCEPTED);
+    navComplete = true;
+    EXPECT_EQ(mavMissionSetCurrent(-1, false), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(navSetIndexArg, -1);
+    EXPECT_NE(lastOf(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
+
+    // Only the reset of a completed mission flies it again.
+    EXPECT_EQ(mavMissionSetCurrent(-1, true), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(navSetIndexArg, 9);
 }
 
 // --- Regression: waypoint mission path still works ---
