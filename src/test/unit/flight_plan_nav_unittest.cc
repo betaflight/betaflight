@@ -1332,6 +1332,30 @@ TEST_F(FlightPlanNavTest, DisarmAndNewMissionRestartAtFirstWaypoint)
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
 }
 
+TEST_F(FlightPlanNavTest, MissionThatEndsWithModifiersCompletesAtItsLastFlownWaypoint)
+{
+    for (const waypointType_e modifier : { WAYPOINT_TYPE_DELAY, WAYPOINT_TYPE_ALT_CHANGE, WAYPOINT_TYPE_YAW_RATE }) {
+        SCOPED_TRACE(modifier);
+        flightPlanNavDisengage();
+        flightPlanConfigMutable()->waypointCount = 0;
+        flightPlanNavMissionChanged();
+        addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 15000, modifier);
+        addWaypoint(0, 0, 15000, modifier);
+
+        flightPlanNavEngage();
+        arriveAtWaypoint();
+        arriveAtWaypoint();
+        ASSERT_TRUE(flightPlanNavIsMissionComplete());
+        EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+
+        ASSERT_TRUE(flightPlanNavSetCurrentIndex(flightPlanNavGetCurrentIndex()));
+        EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+        EXPECT_FALSE(flightPlanNavIsMissionComplete());
+    }
+}
+
 TEST_F(FlightPlanNavTest, DisarmMidMissionRestartsAtFirstWaypointBeforeTheModeDrops)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);

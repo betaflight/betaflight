@@ -1220,7 +1220,8 @@ uint8_t mavMissionSetCurrent(int32_t seq, bool reset)
         if (!mavMissionItemToWaypointIndex(item, &index)) {
             return MAV_RESULT_FAILED;
         }
-        if (!flightPlanNavSetCurrentIndex(index)) {
+        // A ground start that waits for a position flies from the item it was given.
+        if (mavlinkMissionStartPending() || !flightPlanNavSetCurrentIndex(index)) {
             return MAV_RESULT_TEMPORARILY_REJECTED;
         }
     }

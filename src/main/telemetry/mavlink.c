@@ -1414,7 +1414,7 @@ static uint8_t handleSetMissionCurrent(float seqF, float resetF)
     int32_t seq = -1;    // the current item
     if (!floatIsFinite(seqF) || seqF != -1.0f) {
         uint32_t item;
-        if (!cmdParamToUint32(seqF, INT32_MAX, &item)) {
+        if (!cmdParamToUint32(seqF, INT32_MAX, &item) || (float)item != seqF) {
             return MAV_RESULT_DENIED;
         }
         seq = item;

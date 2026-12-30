@@ -69,7 +69,8 @@ extern "C" {
     uint8_t flightPlanNavGetMissionIndex(void) { return 0; }
     bool flightPlanNavIsMissionPaused(void) { return false; }
     bool flightPlanNavIsFlyingMission(void) { return false; }
-    bool mavlinkMissionStartPending(void) { return false; }
+    static bool groundStartPending;
+    bool mavlinkMissionStartPending(void) { return groundStartPending; }
     static bool navComplete;
     bool flightPlanNavIsMissionComplete(void) { return navComplete; }
     flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_TARGETING; }
@@ -115,6 +116,7 @@ protected:
         navSetResult = true;
         navSetIndexArg = -1;
         navComplete = false;
+        groundStartPending = false;
 
         memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
         mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
@@ -296,6 +298,20 @@ TEST_F(MavMissionTest, SetCurrentCommandIsRejectedWhileTheMissionCannotMove)
 
     EXPECT_EQ(mavMissionSetCurrent(3, false), MAV_RESULT_TEMPORARILY_REJECTED);
     EXPECT_TRUE(sent.empty());
+}
+
+TEST_F(MavMissionTest, SetCurrentIsRejectedWhileAGroundStartWaits)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+    groundStartPending = true;
+
+    EXPECT_EQ(mavMissionSetCurrent(3, false), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(navSetIndexArg, -1);
+    EXPECT_TRUE(sent.empty());
+
+    // An item out of range fails, and the current item stays valid.
+    EXPECT_EQ(mavMissionSetCurrent(10, false), MAV_RESULT_FAILED);
+    EXPECT_EQ(mavMissionSetCurrent(-1, false), MAV_RESULT_ACCEPTED);
 }
 
 TEST_F(MavMissionTest, SetCurrentCommandKeepsTheCurrentItem)

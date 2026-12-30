@@ -659,6 +659,22 @@ static const waypoint_t *drainModifiers(void)
     return NULL;
 }
 
+// Modifiers at the end of the mission leave the index past the plan. Its current waypoint is then
+// the last one it flew; a plan of modifiers only has none.
+static void returnToLastFlownWaypoint(void)
+{
+    const flightPlanConfig_t *config = flightPlanConfig();
+    if (fp.currentIndex < config->waypointCount) {
+        return;
+    }
+    for (unsigned i = config->waypointCount; i-- > 0;) {
+        if (!waypointIsModifier(config->waypoints[i].type)) {
+            fp.currentIndex = i;
+            return;
+        }
+    }
+}
+
 // The plan is over. Drop the target and hand the nose back: a leg that commanded a heading would
 // otherwise keep the autopilot steering to it until the mode is switched off.
 static void completePlan(void)
@@ -670,6 +686,7 @@ static void completePlan(void)
         fp.currentIndex = fp.missionIndex;
     }
     if (fp.injectedCount == 0) {
+        returnToLastFlownWaypoint();
         resetMission();
         fp.missionComplete = true;
     }
