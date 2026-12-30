@@ -441,10 +441,23 @@ static void rememberMissionIndex(void)
     }
 }
 
+// A YAW_RATE item applies to all later legs, so a start at `index` uses the last one before it.
+// ALT_CHANGE and DELAY apply to one leg only, and are not carried over.
+static float yawRateCapBeforeDps(uint8_t index)
+{
+    const flightPlanConfig_t *config = flightPlanConfig();
+    for (unsigned i = MIN(index, config->waypointCount); i-- > 0;) {
+        if (config->waypoints[i].type == WAYPOINT_TYPE_YAW_RATE) {
+            return config->waypoints[i].speed;
+        }
+    }
+    return 0.0f;
+}
+
 static void setMissionIndex(uint8_t index)
 {
     fp.missionIndex = index;
-    fp.missionMod = (fpModifiers_t){ 0 };
+    fp.missionMod = (fpModifiers_t){ .yawRateCapDps = yawRateCapBeforeDps(index) };
 }
 
 static void resetMission(void)
