@@ -699,6 +699,13 @@ rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/rx/sumd.c
 
+rx_sbus_unittest_SRC := \
+		$(USER_DIR)/rx/sbus.c \
+		$(USER_DIR)/rx/sbus_channels.c
+
+rx_sbus_unittest_DEFINES := \
+		USE_SBUS_CHANNELS=
+
 rx_udp_unittest_SRC := \
 		$(USER_DIR)/rx/rx.c \
 		$(USER_DIR)/fc/rc_modes.c \
