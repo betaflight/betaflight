@@ -27,7 +27,8 @@
 
 #include "msp.h"
 
-PG_REGISTER_WITH_RESET_FN(mspConfig_t, mspConfig, PG_MSP_CONFIG, 1);
+// A fourth slot moves msp_baud, so that layout has a version of its own.
+PG_REGISTER_WITH_RESET_FN(mspConfig_t, mspConfig, PG_MSP_CONFIG, (MAX_MSP_PORT_COUNT > 3 ? 1 : 0));
 
 static void claimMspPort(mspConfig_t *mspConfig, unsigned *slot, serialPortIdentifier_e identifier)
 {

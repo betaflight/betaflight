@@ -26,9 +26,10 @@
 
 #include "msp/msp.h"
 
-// Each MSP port requires state and a receive buffer, revisit this default if someone needs more than 4 MSP ports.
+// Each MSP port requires state and a receive buffer, so the default is 3.  A
+// board that needs a fourth sets MAX_MSP_PORT_COUNT to 4 in its config.h.
 #ifndef MAX_MSP_PORT_COUNT
-#define MAX_MSP_PORT_COUNT 4
+#define MAX_MSP_PORT_COUNT 3
 #endif
 
 // A feature that speaks MSP over the UART it declares needs an MSP port there,

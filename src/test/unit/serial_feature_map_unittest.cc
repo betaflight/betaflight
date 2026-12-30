@@ -463,7 +463,7 @@ TEST(SerialFeatureMap, MspOnEverySlot)
     const serialPortIdentifier_e ports[] = {
         SERIAL_PORT_USB_VCP, SERIAL_PORT_USART1, SERIAL_PORT_USART3, SERIAL_PORT_UART4,
     };
-    ASSERT_EQ((size_t)MAX_MSP_PORT_COUNT, ARRAYLEN(ports));
+    ASSERT_LE((size_t)MAX_MSP_PORT_COUNT, ARRAYLEN(ports));
 
     for (unsigned i = 0; i < MAX_MSP_PORT_COUNT; i++) {
         mspConfigMutable()->msp_uart[i] = ports[i];
