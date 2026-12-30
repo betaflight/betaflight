@@ -473,12 +473,13 @@ static uint32_t mavlinkComputeCustomMode(void)
     }
     if (FLIGHT_MODE(AUTOPILOT_MODE)) {
 #if ENABLE_FLIGHT_PLAN
+        // A wing's geofence landing is not a guided plan, so this comes before that check.
+        if (flightPlanNavIsGuidedLanding()) {
+            return BF_MAV_MODE_LAND;
+        }
         if (flightPlanNavIsGuided()) {
             if (flightPlanNavIsTakingOff()) {
                 return BF_MAV_MODE_TAKEOFF;
-            }
-            if (flightPlanNavIsGuidedLanding()) {
-                return BF_MAV_MODE_LAND;
             }
             return guidedHold ? BF_MAV_MODE_HOLD : BF_MAV_MODE_GUIDED;
         }

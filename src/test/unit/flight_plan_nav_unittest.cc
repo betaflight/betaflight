@@ -2462,7 +2462,8 @@ protected:
     }
 
     void setGuided(waypointType_e type, waypointPattern_e pattern = WAYPOINT_PATTERN_NONE) {
-        waypoint_t wp = makeWaypoint(200000, 0, 15000, type, 0, UINT16_MAX);
+        const uint16_t duration = (type == WAYPOINT_TYPE_LAND) ? 0 : UINT16_MAX;
+        waypoint_t wp = makeWaypoint(200000, 0, 15000, type, 0, duration);
         wp.pattern = pattern;
         ASSERT_TRUE(flightPlanNavSetGuidedPlan(&wp, 1, 0.0f));
     }
@@ -2524,12 +2525,58 @@ TEST_F(FlightPlanNavGuidedGeofenceTest, CrossingOnAnOrbitStartsLanding)
 {
     autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
     setGuided(WAYPOINT_TYPE_HOLD, WAYPOINT_PATTERN_ORBIT);
-    updateAt(100);
+    updateAt(99);
     triggerReached();
+    const int callsBeforeOrbit = g_setTargetCalls;
+    updateAt(100);
     ASSERT_EQ(flightPlanNavGetState(), FP_NAV_HOLDING);
+    ASSERT_EQ(g_setTargetCalls, callsBeforeOrbit + 1);  // the orbit has started
 
     updateAt(101);
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+    EXPECT_NEAR(g_lastTarget.targetEfM.x, 0.0f, 0.1f);
+    EXPECT_NEAR(g_lastTarget.targetEfM.y, 101.0f, 0.1f);
+
+    // The orbit no longer moves the target. It would after this time.
+    const int movesBefore = g_moveTargetCalls;
+    g_stubMicros += 1'000'000;
+    updateAt(101);
+    EXPECT_EQ(g_moveTargetCalls, movesBefore);
+    EXPECT_NEAR(g_lastTarget.targetEfM.y, 101.0f, 0.1f);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, CommandAfterADriftOutWhileLandingIsObeyed)
+{
+    for (const uint8_t action : { AP_GEOFENCE_LAND, AP_GEOFENCE_RTH }) {
+        autopilotConfigMutable()->geofenceAction = action;
+        flightPlanNavDisengage();
+        setGuided(WAYPOINT_TYPE_LAND);
+        flightPlanNavEngage();
+        updateAt(99);
+        triggerReached();
+        ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+        updateAt(103);
+
+        setGuided(WAYPOINT_TYPE_HOLD);
+        updateAt(103);
+        EXPECT_TRUE(flightPlanNavIsGuided());
+        EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+    }
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, CommandAfterAnAbortedPlanLeftTheLimitIsObeyed)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    setGuided(WAYPOINT_TYPE_HOLD);
+    updateAt(50);
+    g_stubMicros += 31'000'000;     // no progress
+    updateAt(50);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    updateAt(120);
+
+    setGuided(WAYPOINT_TYPE_HOLD);
+    updateAt(120);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
 }
 
 TEST_F(FlightPlanNavGuidedGeofenceTest, LandingCommandedOutsideIsNotReplaced)

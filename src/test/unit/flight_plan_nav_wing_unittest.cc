@@ -932,6 +932,35 @@ TEST_F(FlightPlanNavWingTest, AGeofenceLandingLandsWhereTheFenceWasCrossed)
     EXPECT_EQ(0, g_disarmCalls);
 }
 
+TEST_F(FlightPlanNavWingTest, AGeofenceLandingInGuidedFlightIsReportedAsALanding)
+{
+    autopilotConfigMutable()->maxDistanceFromHomeM = 500;
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    stateFlags = GPS_FIX_HOME;
+    waypoint_t wp = {};
+    wp.latitude = latUnits(2000.0f);
+    wp.altitude = 10000 + lrintf(ALT_M * 100.0f);
+    wp.type = WAYPOINT_TYPE_HOLD;
+    wp.duration = UINT16_MAX;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&wp, 1, 0.0f));
+    flightPlanNavEngage();
+    GPS_distanceToHome = 490;
+    flyTo(0.0f, 490.0f);
+    EXPECT_FALSE(flightPlanNavIsGuidedLanding());
+
+    GPS_distanceToHome = 510;
+    gpsSol.llh.lat = latUnits(510.0f);
+    flyTo(0.0f, 510.0f);
+    EXPECT_FALSE(flightPlanNavIsGuided());
+    EXPECT_TRUE(flightPlanNavIsGuidedLanding());
+    tick();
+    ASSERT_EQ(FP_NAV_LANDING, flightPlanNavGetState());
+    EXPECT_TRUE(flightPlanNavIsGuidedLanding());
+
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&wp, 1, 0.0f));
+    EXPECT_FALSE(flightPlanNavIsGuidedLanding());
+}
+
 // The fence crossed, 510 m from home.
 static void landWhereTheFenceIsCrossed(void)
 {
