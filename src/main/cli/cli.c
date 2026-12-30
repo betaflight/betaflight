@@ -184,6 +184,7 @@ bool cliMode = false;
 #include "sensors/sensors.h"
 
 #include "telemetry/frsky_hub.h"
+#include "telemetry/mavlink.h"
 #include "telemetry/telemetry.h"
 
 #include "cli.h"
@@ -1249,7 +1250,8 @@ RAM_CODE static void cliRxFailsafe(const char *cmdName, char *cmdline)
 
             ptr = nextArg(ptr);
             if (ptr) {
-                const char *p = strchr(rxFailsafeModeCharacters, *(ptr));
+                // strchr() also matches the terminator, which would index past the table
+                const char *p = *ptr ? strchr(rxFailsafeModeCharacters, *ptr) : NULL;
                 if (p) {
                     const uint8_t requestedMode = p - rxFailsafeModeCharacters;
                     mode = rxFailsafeModesTable[type][requestedMode];
@@ -2046,6 +2048,10 @@ static void printMotorMix(dumpFlags_t dumpMask, const motorMixer_t *customMotorM
 }
 #endif // USE_QUAD_MIXER_ONLY
 
+// Largest accepted |weight| for 'mmix'. Real mixes stay within about +/-2;
+// this leaves room for unusual frames while rejecting nonsense.
+#define MOTOR_MIX_WEIGHT_MAX 10
+
 RAM_CODE static void cliMotorMix(const char *cmdName, char *cmdline)
 {
 #ifdef USE_QUAD_MIXER_ONLY
@@ -2084,30 +2090,35 @@ RAM_CODE static void cliMotorMix(const char *cmdName, char *cmdline)
         ptr = cmdline;
         uint32_t i = atoi(ptr); // get motor number
         if (i < MAX_SUPPORTED_MOTORS) {
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->throttle = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->roll = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->pitch = fastA2F(ptr);
-                check++;
-            }
-            ptr = nextArg(ptr);
-            if (ptr) {
-                customMotorMixerMutable(i)->yaw = fastA2F(ptr);
+            // Parse and check all four weights before writing any, so a bad
+            // value leaves the motor's mix unchanged. Non-finite or huge weights
+            // would feed the mixer and are undefined to print (ftoa).
+            float weights[4];
+            for (int axis = 0; axis < 4; axis++) {
+                ptr = nextArg(ptr);
+                if (!ptr) {
+                    break;
+                }
+                weights[axis] = fastA2F(ptr);
                 check++;
             }
             if (check != 4) {
                 cliShowInvalidArgumentCountError(cmdName);
             } else {
-                printMotorMix(DUMP_MASTER, customMotorMixer(0), NULL, NULL);
+                bool inRange = true;
+                for (int axis = 0; axis < 4; axis++) {
+                    inRange = inRange && isfinite(weights[axis]) && fabsf(weights[axis]) <= MOTOR_MIX_WEIGHT_MAX;
+                }
+                if (!inRange) {
+                    cliShowArgumentRangeError(cmdName, "WEIGHT", -MOTOR_MIX_WEIGHT_MAX, MOTOR_MIX_WEIGHT_MAX);
+                } else {
+                    motorMixer_t *mix = customMotorMixerMutable(i);
+                    mix->throttle = weights[0];
+                    mix->roll = weights[1];
+                    mix->pitch = weights[2];
+                    mix->yaw = weights[3];
+                    printMotorMix(DUMP_MASTER, customMotorMixer(0), NULL, NULL);
+                }
             }
         } else {
             cliShowArgumentRangeError(cmdName, "INDEX", 0, MAX_SUPPORTED_MOTORS - 1);
@@ -2388,8 +2399,8 @@ static void printServo(dumpFlags_t dumpMask, const servoParam_t *servoParams, co
     for (uint32_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
         const char *format = "smix reverse %d %d r";
         const servoParam_t *servoConf = &servoParams[i];
-        const servoParam_t *servoConfDefault = &defaultServoParams[i];
         if (defaultServoParams) {
+            const servoParam_t *servoConfDefault = &defaultServoParams[i];
             bool equalsDefault = servoConf->reversedSources == servoConfDefault->reversedSources;
             for (uint32_t channel = 0; channel < INPUT_SOURCE_COUNT; channel++) {
                 equalsDefault = ~(servoConf->reversedSources ^ servoConfDefault->reversedSources) & (1 << channel);
@@ -2653,7 +2664,7 @@ RAM_CODE static void cliServoMix(const char *cmdName, char *cmdline)
 
 static const char * const waypointTypeNames[] = {
     "FLYOVER", "FLYBY", "HOLD", "LAND", "TAKEOFF",
-    "ALT_CHANGE", "DELAY", "YAW_RATE"
+    "ALT_CHANGE", "DELAY", "YAW_RATE", "RTL"
 };
 STATIC_ASSERT(WAYPOINT_TYPE_COUNT == ARRAYLEN(waypointTypeNames), waypointTypeNames_array_length_mismatch);
 
@@ -2865,6 +2876,18 @@ static void printWaypoint(dumpFlags_t dumpMask, const flightPlanConfig_t *flight
     }
 }
 
+// The executor flies the stored mission straight from the waypoint table, so it
+// must not change under it (MAVLink mission uploads are refused the same way).
+// A ground start that waits for a position holds an index into the table too.
+static bool waypointMissionInFlight(const char *cmdName)
+{
+    if (flightPlanNavIsFlyingMission() || mavlinkMissionStartPending()) {
+        cliPrintErrorLinef(cmdName, "MISSION IS BEING FLOWN");
+        return true;
+    }
+    return false;
+}
+
 RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
 {
     flightPlanConfig_t *config = flightPlanConfigMutable();
@@ -2916,7 +2939,11 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             cliShowInvalidArgumentCountError(cmdName);
             return;
         }
+        if (waypointMissionInFlight(cmdName)) {
+            return;
+        }
         config->waypointCount = 0;
+        flightPlanNavMissionChanged();
         cliPrintLine("Waypoints cleared");
         return;
     }
@@ -2993,6 +3020,9 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             cliShowInvalidArgumentCountError(cmdName);
             return;
         }
+        if (waypointMissionInFlight(cmdName)) {
+            return;
+        }
 
         if (config->waypointCount == 0) {
             cliPrintErrorLinef(cmdName, "NO WAYPOINTS TO REMOVE");
@@ -3015,6 +3045,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             config->waypoints[i] = config->waypoints[i + 1];
         }
         config->waypointCount--;
+        flightPlanNavMissionChanged();
 
         cliPrintLinef("Waypoint %d removed, %d waypoints remaining", index, config->waypointCount);
         return;
@@ -3031,6 +3062,9 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
 
     if (argCount != argCountShort && argCount != argCountFull) {
         cliShowInvalidArgumentCountError(cmdName);
+        return;
+    }
+    if (waypointMissionInFlight(cmdName)) {
         return;
     }
 
@@ -3119,7 +3153,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
         }
     }
     if (!typeFound) {
-        cliPrintErrorLinef(cmdName, "INVALID TYPE. USE: FLYOVER, FLYBY, HOLD, LAND, TAKEOFF, ALT_CHANGE, DELAY, YAW_RATE");
+        cliPrintErrorLinef(cmdName, "INVALID TYPE. USE: FLYOVER, FLYBY, HOLD, LAND, TAKEOFF, ALT_CHANGE, DELAY, YAW_RATE, RTL");
         return;
     }
 
@@ -3196,6 +3230,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
     wp->pattern = pattern;
     wp->vertRate = (uint16_t)tmpVertRate;
     wp->yawBehaviour = yawBehaviour;
+    flightPlanNavMissionChanged();
 
     char latBuffer[16];
     char lonBuffer[16];
@@ -4394,9 +4429,13 @@ RAM_CODE static void cliMap(const char *cmdName, char *cmdline)
 
 static char *checkCommand(char *cmdline, const char *command)
 {
-    if (!strncasecmp(cmdline, command, strlen(command))   // command names match
-        && (isspace((unsigned)cmdline[strlen(command)]) || cmdline[strlen(command)] == 0)) {
-        return skipSpace(cmdline + strlen(command) + 1);
+    const size_t len = strlen(command);
+    if (!strncasecmp(cmdline, command, len)   // command names match
+        && (isspace((unsigned)cmdline[len]) || cmdline[len] == 0)) {
+        // Skip the separator, but never step past the terminator: a stripped
+        // comment is cut off in place, so its text is still in the buffer after
+        // it and would be parsed as arguments ('defaults #nosave').
+        return skipSpace(cmdline + len + (cmdline[len] ? 1 : 0));
     } else {
         return 0;
     }
@@ -4489,7 +4528,7 @@ RAM_CODE static void cliGpsPassthrough(const char *cmdName, char *cmdline)
 }
 #endif
 
-#if defined(USE_GYRO_REGISTER_DUMP) && !ENABLE_SIMULATOR
+#if defined(USE_GYRO_REGISTER_DUMP)
 static void cliPrintGyroRegisters(uint8_t whichSensor)
 {
 #if defined(USE_ACCGYRO_ICM45686) || defined(USE_ACCGYRO_ICM45605)
@@ -5484,6 +5523,27 @@ static bool cliParseArrayValue(const char *valStr, const clivalue_t *val, void *
     return true;
 }
 
+// Value of a lookup table entry from its name, or from an alias of the name
+static bool lookupValueFromName(int tableIndex, const char *name, unsigned *value)
+{
+    const lookupTableEntry_t *tableEntry = &lookupTables[tableIndex];
+    for (unsigned i = 0; i < tableEntry->valueCount; i++) {
+        if (tableEntry->values[i] && strcasecmp(tableEntry->values[i], name) == 0) {
+            *value = i;
+            return true;
+        }
+    }
+#ifdef USE_LOOKUP_ALIASES
+    for (unsigned i = 0; i < lookupAliasCount; i++) {
+        if (lookupAliases[i].tableIndex == tableIndex && strcasecmp(lookupAliases[i].name, name) == 0) {
+            *value = lookupAliases[i].value;
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
 RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
 {
     const uint32_t len = strlen(cmdline);
@@ -5515,7 +5575,6 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
         const clivalue_t *val = &valueTable[index];
 
         bool valueChanged = false;
-        int16_t value  = 0;
         switch (val->type & VALUE_MODE_MASK) {
         case MODE_DIRECT: {
                 if ((val->type & VALUE_TYPE_MASK) == VAR_UINT32) {
@@ -5556,17 +5615,10 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
                 } else {
                     tableIndex = val->config.lookup.tableIndex;
                 }
-                const lookupTableEntry_t *tableEntry = &lookupTables[tableIndex];
-                bool matched = false;
-                for (uint32_t tableValueIndex = 0; tableValueIndex < tableEntry->valueCount && !matched; tableValueIndex++) {
-                    matched = tableEntry->values[tableValueIndex] && strcasecmp(tableEntry->values[tableValueIndex], eqptr) == 0;
-
-                    if (matched) {
-                        value = tableValueIndex;
-
-                        cliSetVar(val, value);
-                        valueChanged = true;
-                    }
+                unsigned lookupValue;
+                if (lookupValueFromName(tableIndex, eqptr, &lookupValue)) {
+                    cliSetVar(val, lookupValue);
+                    valueChanged = true;
                 }
             }
 
@@ -5642,7 +5694,7 @@ RAM_CODE static void cliSensorHardware(const char *cmdName, char *cmdline)
                 bool first = true;
                 for (int j = 0; j < count; j++) {
                     // Name tables can have NULL holes for hardware enum values not
-                    // compiled into this build (e.g. MAG_DRONECAN without ENABLE_DRONECAN).
+                    // compiled into this build (e.g. PITOT_VIRTUAL without ENABLE_VIRTUAL_PITOT).
                     if (!names[j]) {
                         continue;
                     }
@@ -6075,61 +6127,55 @@ bool cliSetSettingByName(const char *cmdline)
             } else {
                 tableIndex = val->config.lookup.tableIndex;
             }
-            const lookupTableEntry_t *tableEntry = &lookupTables[tableIndex];
-            bool matched = false;
-            for (uint32_t i = 0; i < tableEntry->valueCount && !matched; i++) {
-                if (tableEntry->values[i] && strcasecmp(tableEntry->values[i], valStr) == 0) {
-                    matched = true;
-                    if ((val->type & VALUE_MODE_MASK) == MODE_BITSET) {
-                        uint32_t mask;
-                        switch (val->type & VALUE_TYPE_MASK) {
-                        case VAR_UINT8:
-                            mask = (1U << val->config.bitpos) & 0xff;
-                            *(uint8_t *)ptr = i ? (*(uint8_t *)ptr | mask) : (*(uint8_t *)ptr & ~mask);
-                            break;
-                        case VAR_UINT16:
-                            mask = (1U << val->config.bitpos) & 0xffff;
-                            *(uint16_t *)ptr = i ? (*(uint16_t *)ptr | mask) : (*(uint16_t *)ptr & ~mask);
-                            break;
-                        case VAR_UINT32:
-                            mask = 1U << val->config.bitpos;
-                            *(uint32_t *)ptr = i ? (*(uint32_t *)ptr | mask) : (*(uint32_t *)ptr & ~mask);
-                            break;
-                        case VAR_INT32:
-                            mask = 1U << val->config.bitpos;
-                            *(int32_t *)ptr = i ? (*(int32_t *)ptr | mask) : (*(int32_t *)ptr & ~mask);
-                            break;
-                        default:
-                            break;
-                        }
-                    } else {
-                        switch (val->type & VALUE_TYPE_MASK) {
-                        case VAR_UINT8:
-                            *(uint8_t *)ptr = i;
-                            break;
-                        case VAR_INT8:
-                            *(int8_t *)ptr = i;
-                            break;
-                        case VAR_UINT16:
-                            *(uint16_t *)ptr = i;
-                            break;
-                        case VAR_INT16:
-                            *(int16_t *)ptr = i;
-                            break;
-                        case VAR_UINT32:
-                            *(uint32_t *)ptr = i;
-                            break;
-                        case VAR_INT32:
-                            *(int32_t *)ptr = i;
-                            break;
-                        default:
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!matched) {
+            unsigned i;
+            if (!lookupValueFromName(tableIndex, valStr, &i)) {
                 return false;
+            }
+            if ((val->type & VALUE_MODE_MASK) == MODE_BITSET) {
+                uint32_t mask;
+                switch (val->type & VALUE_TYPE_MASK) {
+                case VAR_UINT8:
+                    mask = (1U << val->config.bitpos) & 0xff;
+                    *(uint8_t *)ptr = i ? (*(uint8_t *)ptr | mask) : (*(uint8_t *)ptr & ~mask);
+                    break;
+                case VAR_UINT16:
+                    mask = (1U << val->config.bitpos) & 0xffff;
+                    *(uint16_t *)ptr = i ? (*(uint16_t *)ptr | mask) : (*(uint16_t *)ptr & ~mask);
+                    break;
+                case VAR_UINT32:
+                    mask = 1U << val->config.bitpos;
+                    *(uint32_t *)ptr = i ? (*(uint32_t *)ptr | mask) : (*(uint32_t *)ptr & ~mask);
+                    break;
+                case VAR_INT32:
+                    mask = 1U << val->config.bitpos;
+                    *(int32_t *)ptr = i ? (*(int32_t *)ptr | mask) : (*(int32_t *)ptr & ~mask);
+                    break;
+                default:
+                    break;
+                }
+            } else {
+                switch (val->type & VALUE_TYPE_MASK) {
+                case VAR_UINT8:
+                    *(uint8_t *)ptr = i;
+                    break;
+                case VAR_INT8:
+                    *(int8_t *)ptr = i;
+                    break;
+                case VAR_UINT16:
+                    *(uint16_t *)ptr = i;
+                    break;
+                case VAR_INT16:
+                    *(int16_t *)ptr = i;
+                    break;
+                case VAR_UINT32:
+                    *(uint32_t *)ptr = i;
+                    break;
+                case VAR_INT32:
+                    *(int32_t *)ptr = i;
+                    break;
+                default:
+                    break;
+                }
             }
         }
         break;
@@ -7291,6 +7337,9 @@ const cliResourceValue_t resourceTable[] = {
     DEFS( OWNER_VTX_CS,        PG_VTX_IO_CONFIG, vtxIOConfig_t, csTag ),
     DEFS( OWNER_VTX_DATA,      PG_VTX_IO_CONFIG, vtxIOConfig_t, dataTag ),
     DEFS( OWNER_VTX_CLK,       PG_VTX_IO_CONFIG, vtxIOConfig_t, clockTag ),
+#if ENABLE_RTC6705_DYNAMIC_POWER_CTRL
+    DEFA( OWNER_VTX_POWER_EX,  PG_VTX_IO_CONFIG, vtxIOConfig_t, exPowerTag, VTX_DYNAMIC_CTRL_PIN_COUNT),
+#endif
 #endif
 #ifdef USE_PIN_PULL_UP_DOWN
     DEFA( OWNER_PULLUP,        PG_PULLUP_CONFIG,   pinPullUpDownConfig_t, ioTag, PIN_PULL_UP_DOWN_COUNT ),
@@ -7955,6 +8004,18 @@ RAM_CODE static void cliDma(const char *cmdName, char* cmdline)
 #endif // USE_RESOURCE_MGMT
 
 #ifdef USE_TIMER_MGMT
+// Timer name as the MCU manufacturer uses it: TIM8 on STM32, ATIM2 on X32
+static const char *timerName(int8_t timerNumber)
+{
+#ifdef USE_TIMER_NAMES
+    return timerGetNameByNumber(timerNumber);
+#else
+    static char name[8];
+    tfp_sprintf(name, "TIM%d", timerNumber);
+    return name;
+#endif
+}
+
 static void printTimerDetails(const ioTag_t ioTag, const unsigned timerIndex, const bool equalsDefault, const dumpFlags_t dumpMask, printFn *printValue)
 {
     const char *format = "timer %c%02d AF%d";
@@ -7969,9 +8030,9 @@ static void printTimerDetails(const ioTag_t ioTag, const unsigned timerIndex, co
         );
         if (printDetails) {
             printValue(dumpMask, false,
-                "# pin %c%02d: TIM%d CH%d%s (AF%d)",
+                "# pin %c%02d: %s CH%d%s (AF%d)",
                 IO_GPIOPortIdxByTag(ioTag) + 'A', IO_GPIOPinIdxByTag(ioTag),
-                timerGetTIMNumber(timer),
+                timerName(timerGetTIMNumber(timer)),
                 CC_INDEX_FROM_CHANNEL(timer->channel) + 1,
                 timer->output & TIMER_OUTPUT_N_CHANNEL ? "N" : "",
                 timer->alternateFunction
@@ -8091,7 +8152,7 @@ static void showTimers(void)
 
     int8_t timerNumber;
     for (int i = 0; (timerNumber = timerGetNumberByIndex(i)); i++) {
-        cliPrintf("TIM%d:", timerNumber);
+        cliPrintf("%s:", timerName(timerNumber));
         bool timerUsed = false;
         for (unsigned timerIndex = 0; timerIndex < CC_CHANNELS_PER_TIMER; timerIndex++) {
             const timerHardware_t *timer = timerGetAllocatedByNumberAndChannel(timerNumber, CC_CHANNEL_FROM_INDEX(timerIndex));
@@ -8186,9 +8247,9 @@ RAM_CODE static void cliTimer(const char *cmdName, char *cmdline)
             /* output the list of available options */
             const timerHardware_t *timer;
             for (unsigned index = 0; (timer = timerGetByTagAndIndex(ioTag, index + 1)); index++) {
-                cliPrintLinef("# AF%d: TIM%d CH%d%s",
+                cliPrintLinef("# AF%d: %s CH%d%s",
                     timer->alternateFunction,
-                    timerGetTIMNumber(timer),
+                    timerName(timerGetTIMNumber(timer)),
                     CC_INDEX_FROM_CHANNEL(timer->channel) + 1,
                     timer->output & TIMER_OUTPUT_N_CHANNEL ? "N" : ""
                 );
@@ -8812,7 +8873,7 @@ const clicmd_t cmdTable[] = {
 #ifdef USE_GPS
     CLI_COMMAND_DEF("gpspassthrough", "passthrough gps to serial", NULL, cliGpsPassthrough),
 #endif
-#if defined(USE_GYRO_REGISTER_DUMP) && !ENABLE_SIMULATOR
+#if defined(USE_GYRO_REGISTER_DUMP)
     CLI_COMMAND_DEF("gyroregisters", "dump gyro config registers contents", NULL, cliDumpGyroRegisters),
 #endif
     CLI_COMMAND_DEF("help", "display command help", "[search string]", cliHelp),

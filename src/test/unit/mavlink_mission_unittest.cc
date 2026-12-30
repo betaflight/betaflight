@@ -39,8 +39,11 @@ extern "C" {
     #include "flight/flight_plan_nav.h"
     #include "io/gps.h"
     #include "pg/flight_plan.h"
+    #include "pg/pg_ids.h"
     #include "telemetry/mavlink.h"
     #include "telemetry/mavlink_mission.h"
+
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
 
     // --- runtime_config backing globals (STATE / FLIGHT_MODE) ---
     uint8_t armingFlags;
@@ -66,6 +69,7 @@ extern "C" {
     uint8_t flightPlanNavGetMissionIndex(void) { return 0; }
     bool flightPlanNavIsMissionPaused(void) { return false; }
     bool flightPlanNavIsFlyingMission(void) { return false; }
+    bool mavlinkMissionStartPending(void) { return false; }
     bool flightPlanNavIsMissionComplete(void) { return false; }
     flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_TARGETING; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn) {}
@@ -74,6 +78,7 @@ extern "C" {
         return navSetResult;
     }
     bool flightPlanNavIsInjectedPlanActive(void) { return false; }
+    bool flightPlanNavIsMissionReturning(void) { return false; }
     uint16_t flightPlanNavOrbitPeriodDs(uint16_t) { return 0; }
     void flightPlanNavMissionChanged(void) {}
 
@@ -110,6 +115,7 @@ protected:
         navSetIndexArg = -1;
 
         memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+        mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
 
         mavMissionInit();
     }
@@ -219,6 +225,7 @@ TEST_F(MavMissionTest, FenceUploadRejectsOverCapacity)
 // --- MISSION_SET_CURRENT ---
 TEST_F(MavMissionTest, SetCurrentValidEmitsMissionCurrent)
 {
+    flightPlanConfigMutable()->waypointCount = 10;
     navActive = true;
     navCurrentIndex = 3;
     navSetResult = true;
@@ -234,6 +241,7 @@ TEST_F(MavMissionTest, SetCurrentValidEmitsMissionCurrent)
 
 TEST_F(MavMissionTest, SetCurrentInvalidReportsError)
 {
+    flightPlanConfigMutable()->waypointCount = 10;
     navSetResult = false;
 
     mavlink_message_t m;
@@ -241,6 +249,18 @@ TEST_F(MavMissionTest, SetCurrentInvalidReportsError)
     feed(&m);
 
     EXPECT_EQ(navSetIndexArg, 9);
+    EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
+}
+
+TEST_F(MavMissionTest, SetCurrentPastTheMissionReportsError)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+
+    mavlink_message_t m;
+    mavlink_msg_mission_set_current_pack(GCS_SYS, GCS_COMP, &m, FC_SYS, FC_COMP, 10);
+    feed(&m);
+
+    EXPECT_EQ(navSetIndexArg, -1);
     EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
 }
 

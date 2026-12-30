@@ -1120,6 +1120,21 @@ TEST_F(FlightPlanNavTest, OrbitPeriodMatchesRateCapAndCruiseLimit)
     EXPECT_EQ(flightPlanNavOrbitPeriodDs(100), 628);
 }
 
+// A turn count converts at the speed the orbit is flown: a speed above ap_max_velocity is
+// flown at ap_max_velocity, so it converts as ap_max_velocity does.
+TEST_F(FlightPlanNavTest, OrbitPeriodUsesTheSpeedCappedAtMaxVelocity)
+{
+    autopilotConfigMutable()->maxVelocity = 100;
+    autopilotConfigMutable()->waypointHoldRadius = 1000;
+    // 10 m radius at 1 m/s: 0.1 rad/s -> 2π/0.1 ≈ 62.8 s, also for a stored 5 m/s
+    EXPECT_EQ(flightPlanNavOrbitPeriodDs(500), 628);
+    EXPECT_EQ(flightPlanNavOrbitPeriodDs(100), 628);
+    EXPECT_EQ(flightPlanNavGuidedOrbitPeriodDs(500, 10.0f), 628);
+    // Below the cap the speed is kept: 2 m/s under a 5 m/s cap -> 0.2 rad/s -> ≈ 31.4 s
+    autopilotConfigMutable()->maxVelocity = 500;
+    EXPECT_EQ(flightPlanNavOrbitPeriodDs(200), 314);
+}
+
 TEST_F(FlightPlanNavTest, SetCurrentIndexReTargetsWhileActive)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
@@ -1715,6 +1730,26 @@ TEST_F(FlightPlanNavTest, SpeedOverrideSetsLegCruiseCappedToMaxVelocity)
 
     flightPlanNavSetSpeedOverride(0);
     EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 4.0f, 0.01f);
+}
+
+// A waypoint's own speed (from the CLI or a MAVLink mission) is capped at ap_max_velocity,
+// as a speed override is.
+TEST_F(FlightPlanNavTest, WaypointSpeedIsCappedToMaxVelocity)
+{
+    autopilotConfigMutable()->maxVelocity = 800;
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 5000, UINT16_MAX);
+
+    flightPlanNavEngage();
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 8.0f, 0.01f);
+}
+
+TEST_F(FlightPlanNavTest, WaypointSpeedBelowMaxVelocityIsKept)
+{
+    autopilotConfigMutable()->maxVelocity = 800;
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 350, UINT16_MAX);
+
+    flightPlanNavEngage();
+    EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 3.5f, 0.01f);
 }
 
 TEST_F(FlightPlanNavTest, SpeedOverrideClearedByDisarm)
@@ -2660,6 +2695,30 @@ TEST_F(FlightPlanNavCarrotTest, FaceTargetLegHoldsStationUntilTheNoseComesRound)
     EXPECT_GT(g_lastTarget.targetEfM.y, 1.0f);             // now it translates
 }
 
+TEST_F(FlightPlanNavCarrotTest, FaceTargetLegBeforeAnRtlItemBrakesOntoTheWaypoint)
+{
+    // Nothing to carry on to: the leg slows into the waypoint as a point leg does, not across it at cruise.
+    addWaypointMetres(0.0f, 100.0f, 15000, WAYPOINT_TYPE_FLYOVER, WAYPOINT_YAW_FACE_TARGET);
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_RTL);
+    stateFlags |= GPS_FIX_HOME;
+    setCraftMetres(0.0f, 0.0f);
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+
+    float peakMps = 0.0f;
+    float closeMps = 0.0f;
+    for (int i = 0; i < 2000 && !flightPlanNavIsMissionReturning(); i++) {
+        followTheCarrot();
+        peakMps = fmaxf(peakMps, lastFfSpeedMps());
+        if (g_stubEstimate.position.v[ENU_N] > 92.0f * 100.0f) {
+            closeMps = fmaxf(closeMps, lastFfSpeedMps());
+        }
+    }
+    EXPECT_GT(peakMps, 5.0f);
+    EXPECT_LT(closeMps, 2.5f);
+    EXPECT_TRUE(flightPlanNavIsMissionReturning());
+}
+
 TEST_F(FlightPlanNavCarrotTest, FaceTargetLegSwingsTheNoseOnlyOnceTheCraftHasBraked)
 {
     // Dispatched flying away from its target (a geofence return): the nose holds where it is while
@@ -3582,4 +3641,82 @@ TEST_F(FlightPlanNavTest, SetCurrentIndexJumpsActiveMission)
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
     // Jumping re-dispatches the new leg immediately.
     EXPECT_GT(g_setTargetCalls, dispatchesBefore);
+}
+
+// --- RTL mission item, without the rescue plan: the geofence return home flies it ---
+
+class FlightPlanNavRtlItemTest : public FlightPlanNavTest {
+protected:
+    void SetUp() override {
+        FlightPlanNavTest::SetUp();
+        stateFlags |= GPS_FIX_HOME;
+        addWaypoint(0, 0, 12000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 0, WAYPOINT_TYPE_RTL);
+    }
+
+    void touchDown() {
+        g_stubEstimate.velocity.v[ENU_U] = -40.0f;
+        g_stubMicros += 1'000'000;
+        flightPlanNavUpdate(g_stubMicros);
+        g_stubEstimate.velocity.v[ENU_U] = 0.0f;
+        g_stubMicros += 1'000'000;
+        flightPlanNavUpdate(g_stubMicros);
+        g_stubMicros += 1'100'000;
+        flightPlanNavUpdate(g_stubMicros);
+    }
+};
+
+TEST_F(FlightPlanNavRtlItemTest, MissionStopsAtTheWaypointBeforeIt)
+{
+    flightPlanNavEngage();
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 0);
+    EXPECT_NE(g_lastTarget.callback, nullptr);
+}
+
+TEST_F(FlightPlanNavRtlItemTest, FliesHomeWithoutLeavingTheMission)
+{
+    flightPlanNavEngage();
+    triggerReached();
+
+    EXPECT_TRUE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_TRUE(flightPlanNavIsMissionReturning());
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_FALSE(flightPlanNavIsMissionPaused());
+    EXPECT_EQ(flightPlanNavGetMissionIndex(), 1);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+    EXPECT_NEAR(g_lastDispatchTargetEfM.z, 30.0f, 0.1f);
+}
+
+TEST_F(FlightPlanNavRtlItemTest, CompletesTheMissionOnTouchdown)
+{
+    flightPlanNavEngage();
+    triggerReached();
+    arriveAtWaypoint();
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+
+    touchDown();
+
+    EXPECT_EQ(g_disarmCalls, 1);
+    EXPECT_TRUE(flightPlanNavIsMissionComplete());
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+    EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+}
+
+TEST_F(FlightPlanNavRtlItemTest, WithoutAHomeLandsWhereTheCraftIsAndCompletesTheMission)
+{
+    stateFlags &= ~GPS_FIX_HOME;
+    flightPlanNavEngage();
+    triggerReached();
+
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+    EXPECT_FALSE(flightPlanNavIsMissionReturning());
+    EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
+
+    touchDown();
+
+    EXPECT_EQ(g_disarmCalls, 1);
+    EXPECT_TRUE(flightPlanNavIsMissionComplete());
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
 }

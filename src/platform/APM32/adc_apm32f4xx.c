@@ -21,6 +21,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <math.h>
 #include <string.h>
 
 #include "platform.h"
@@ -134,7 +135,7 @@ static adcDevice_t adc;
 static adcDevice_t adcInternal;
 static ADC_HandleTypeDef *adcInternalHandle;
 
-static void adcInitInternalInjected(adcDevice_t *adcdev)
+static void adcInitInternalInjected(adcDevice_t *adcdev, const adcConfig_t *config)
 {
     adcInternalHandle = &adcdev->ADCHandle;
 
@@ -162,10 +163,16 @@ static void adcInitInternalInjected(adcDevice_t *adcdev)
         /* Channel Configuration Error */
     }
 
-    adcVREFINTCAL = *(uint16_t *)VREFINT_CAL_ADDR;
-    adcTSCAL1 = *(uint16_t *)TEMPSENSOR_CAL1_ADDR;
-    adcTSCAL2 = *(uint16_t *)TEMPSENSOR_CAL2_ADDR;
-    adcTSSlopeK = (TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP) * 1000 / (adcTSCAL2 - adcTSCAL1);
+    adcVREFINTCAL = config->vrefIntCalibration ? config->vrefIntCalibration : *(uint16_t *)VREFINT_CAL_ADDR;
+    adcTSCAL1 = config->tempSensorCalibration1 ? config->tempSensorCalibration1 : *(uint16_t *)TEMPSENSOR_CAL1_ADDR;
+    // Only parts with temperature suffix 7 have a factory value at TEMPSENSOR_CAL2_ADDR, so do not read it.
+    // Use the typical slope from the datasheet unless the user sets a 110C calibration value.
+    const int32_t cal2 = config->tempSensorCalibration2;
+    if (cal2 > adcTSCAL1) {
+        adcTSSlopeK = (TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP) * 1000 / (cal2 - adcTSCAL1);
+    } else {
+        adcTSSlopeK = lrintf(3300.0f * 1000.0f / 4095.0f / TEMPSENSOR_TYP_SLOPE);
+    }
 }
 
 // Note on sampling time for temperature sensor and vrefint:
@@ -272,10 +279,10 @@ void adcInit(const adcConfig_t *config)
         RCC_ClockCmd(adcInternal.rccADC, ENABLE);
         adcInitDevice(&adcInternal, 2);
         DDL_ADC_Enable(adcInternal.ADCx);
-        adcInitInternalInjected(&adcInternal);
+        adcInitInternalInjected(&adcInternal, config);
     } else {
         // Initialize for injected conversion
-        adcInitInternalInjected(&adc);
+        adcInitInternalInjected(&adc, config);
     }
 
     adcOperatingConfig[ADC_VREFINT].enabled = true;

@@ -168,12 +168,15 @@ extern "C" {
 
     static int disarmCalls;
     static flightLogDisarmReason_e lastDisarmReason;
+    static timeUs_t lastDisarmTimeUs;
     void disarm(flightLogDisarmReason_e reason)
     {
         disarmCalls++;
         lastDisarmReason = reason;
+        lastDisarmTimeUs++;
         DISABLE_ARMING_FLAG(ARMED);
     }
+    timeUs_t getLastDisarmTimeUs(void) { return lastDisarmTimeUs; }
     static int tryArmCalls;
     static bool tryArmSucceeds;
     void tryArm(void)
@@ -181,8 +184,15 @@ extern "C" {
         tryArmCalls++;
         if (tryArmSucceeds) {
             ENABLE_ARMING_FLAG(ARMED);
+            if (STATE(GPS_FIX)) {
+                ENABLE_STATE(GPS_FIX_HOME);
+            }
         }
     }
+#ifdef USE_SERIALRX_MAVLINK
+    static bool sticksGcsNeutral;
+    bool mavlinkRxOnGcsNeutral(void) { return sticksGcsNeutral; }
+#endif
     static armingDisableFlags_e armingDisableFlags;
     armingDisableFlags_e getArmingDisableFlags(void) { return armingDisableFlags; }
     bool isArmingDisabled(void) { return armingDisableFlags != 0; }
@@ -210,6 +220,7 @@ extern "C" {
         overrideMask = 0;
         overrideClears++;
     }
+    bool IS_RC_MODE_ACTIVE(boxId_e boxId) { return (overrideMask & (1u << boxId)) != 0; }
 
     static bool failsafeActive;
     bool failsafeIsActive(void) { return failsafeActive; }
@@ -305,6 +316,7 @@ enum {
     MODE_GUIDED,
     MODE_TAKEOFF,
     MODE_LAND,
+    MODE_HOLD,
     MODE_COUNT,
 };
 
@@ -314,6 +326,12 @@ static void resetFlightPlanMocks(void);
 #else
 #define GUIDED_MODE_PROPERTIES MAV_MODE_PROPERTY_NOT_USER_SELECTABLE
 #endif
+
+static uint32_t overrideFor(boxId_e box)
+{
+    const bool hold = box == BOXALTHOLD || box == BOXPOSHOLD;
+    return (1u << box) | (hold ? 1u << BOXANGLE : 0u);
+}
 
 class MavlinkTelemetryTest : public ::testing::Test {
 protected:
@@ -336,6 +354,9 @@ protected:
         disarmCalls = 0;
         tryArmCalls = 0;
         tryArmSucceeds = false;
+#ifdef USE_SERIALRX_MAVLINK
+        sticksGcsNeutral = false;
+#endif
         overrideMask = 0;
         overrideClears = 0;
         failsafeActive = false;
@@ -386,6 +407,7 @@ protected:
         cfg->mavlink_extra2_rate = 0;
         cfg->mavlink_extra3_rate = 0;
         cfg->mavlink_min_txbuff = 35;
+        mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
 
         mavlink_reset_channel_status(MAVLINK_COMM_0);
 
@@ -1061,6 +1083,23 @@ TEST_F(MavlinkTelemetryTest, CommandForAnotherSystemIsIgnored)
     EXPECT_EQ(disarmCalls, 0);
 }
 
+TEST_F(MavlinkTelemetryTest, SystemIdFollowsMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    enableStreams(1);
+    sent.clear();
+    tick(1100);
+    const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_HEARTBEAT);
+    ASSERT_NE(m, nullptr);
+    EXPECT_EQ(m->sysid, 7);
+
+    sent.clear();
+    commandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, FC_SYS, FC_COMP);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_COMMAND_ACK), 0);
+    commandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, 7, FC_COMP);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+}
+
 TEST_F(MavlinkTelemetryTest, BroadcastCommandIsAccepted)
 {
     commandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -1122,6 +1161,51 @@ TEST_F(MavlinkTelemetryTest, ArmWhileArmedIsAccepted)
     EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(tryArmCalls, 0);
 }
+
+#ifdef USE_SERIALRX_MAVLINK
+TEST_F(MavlinkTelemetryTest, ArmOnGcsNeutralSticksIsDeniedInAStickMode)
+{
+    tryArmSucceeds = true;
+    sticksGcsNeutral = true;
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+
+    const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_STATUSTEXT);
+    ASSERT_NE(m, nullptr);
+    mavlink_statustext_t st;
+    mavlink_msg_statustext_decode(m, &st);
+    EXPECT_EQ(st.severity, MAV_SEVERITY_CRITICAL);
+    EXPECT_EQ(std::string(st.text, strnlen(st.text, sizeof(st.text))), "Arming denied: no stick input");
+
+    rcModeSetExternalOverride(BOXANGLE, true);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+}
+
+TEST_F(MavlinkTelemetryTest, ArmOnGcsNeutralSticksIsAllowedInAModeThatFliesItself)
+{
+    tryArmSucceeds = true;
+    sticksGcsNeutral = true;
+    rcModeSetExternalOverride(BOXPOSHOLD, true);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 1);
+
+    DISABLE_ARMING_FLAG(ARMED);
+    rcModeClearExternalOverrides();
+    rcModeSetExternalOverride(BOXAUTOPILOT, true);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(tryArmCalls, 2);
+}
+
+TEST_F(MavlinkTelemetryTest, DisarmOnGcsNeutralSticksIsAlwaysHonoured)
+{
+    ENABLE_ARMING_FLAG(ARMED);
+    sticksGcsNeutral = true;
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(disarmCalls, 1);
+}
+#endif
 #else
 TEST_F(MavlinkTelemetryTest, ArmUnsupportedWithoutRemoteArm)
 {
@@ -1201,8 +1285,24 @@ TEST_F(MavlinkTelemetryTest, SetModeForcesOneBox)
     for (const auto &c : cases) {
         setMode(c.mode);
         EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED) << "mode " << c.mode;
-        EXPECT_EQ(overrideMask, 1u << c.box) << "mode " << c.mode;
+        EXPECT_EQ(overrideMask, overrideFor(c.box)) << "mode " << c.mode;
     }
+}
+
+TEST_F(MavlinkTelemetryTest, HoldPickedOnTheGroundSelfLevelsAndReportsTheHold)
+{
+    enableStreams(1);
+    ENABLE_ARMING_FLAG(ARMED);
+    setMode(MODE_ALT_HOLD);
+    EXPECT_EQ(overrideMask & (1u << BOXANGLE), 1u << BOXANGLE);
+    ENABLE_FLIGHT_MODE(ANGLE_MODE);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_ALT_HOLD);
+
+    setMode(MODE_POS_HOLD);
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_POS_HOLD);
+
+    throttleRaised = true;
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_ANGLE);
 }
 
 TEST_F(MavlinkTelemetryTest, SetModeAcroClearsOverrides)
@@ -1210,7 +1310,7 @@ TEST_F(MavlinkTelemetryTest, SetModeAcroClearsOverrides)
     ENABLE_ARMING_FLAG(ARMED);
     setMode(MODE_POS_HOLD);
     ASSERT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
-    ASSERT_EQ(overrideMask, 1u << BOXPOSHOLD);
+    ASSERT_EQ(overrideMask, overrideFor(BOXPOSHOLD));
     setMode(MODE_ACRO);
     EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     EXPECT_EQ(overrideMask, 0u);
@@ -1237,6 +1337,8 @@ TEST_F(MavlinkTelemetryTest, SetModeRejectsFailsafeAndUnknownWithoutTouchingOver
     EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
     setMode(MODE_LAND);
     EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
+    setMode(MODE_HOLD);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_DENIED);
     EXPECT_EQ(overrideMask, before);
 #endif
 
@@ -1262,6 +1364,23 @@ TEST_F(MavlinkTelemetryTest, ReturnToLaunchNeedsArmed)
     ENABLE_ARMING_FLAG(ARMED);
     EXPECT_EQ(ackResultFor(MAV_CMD_NAV_RETURN_TO_LAUNCH), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(overrideMask, 1u << BOXGPSRESCUE);
+}
+
+TEST_F(MavlinkTelemetryTest, ReturnToLaunchFromTheGcsRequestsFailsafeRecovery)
+{
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_NAV_RETURN_TO_LAUNCH), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(recoveryRequests, 0);
+
+    mavlink_message_t msg;
+    gcsHeartbeat(&msg, GCS_SYS, GCS_COMP, MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID);
+    feed(&msg);
+    EXPECT_EQ(ackResultFor(MAV_CMD_NAV_RETURN_TO_LAUNCH), MAV_RESULT_ACCEPTED);
+#if ENABLE_REMOTE_ARM
+    EXPECT_EQ(recoveryRequests, 1);
+#else
+    EXPECT_EQ(recoveryRequests, 0);
+#endif
 }
 
 TEST_F(MavlinkTelemetryTest, SetHomeCurrentNeedsFix)
@@ -1405,7 +1524,7 @@ TEST_F(MavlinkTelemetryTest, SetStandardModeSelectsMatchingMode)
     ENABLE_ARMING_FLAG(ARMED);
     for (const auto &c : cases) {
         EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, c.standardMode), MAV_RESULT_ACCEPTED) << "mode " << (int)c.standardMode;
-        EXPECT_EQ(overrideMask, 1u << c.box) << "mode " << (int)c.standardMode;
+        EXPECT_EQ(overrideMask, overrideFor(c.box)) << "mode " << (int)c.standardMode;
     }
 }
 
@@ -1415,7 +1534,7 @@ TEST_F(MavlinkTelemetryTest, SetStandardModeRejectsUnknownWithoutTouchingOverrid
     setMode(MODE_POS_HOLD);
     ASSERT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
     const uint32_t before = overrideMask;
-    ASSERT_EQ(before, 1u << BOXPOSHOLD);
+    ASSERT_EQ(before, overrideFor(BOXPOSHOLD));
 
     EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, MAV_STANDARD_MODE_NON_STANDARD), MAV_RESULT_DENIED);
     EXPECT_EQ(ackResultFor(MAV_CMD_DO_SET_STANDARD_MODE, MAV_STANDARD_MODE_ORBIT), MAV_RESULT_FAILED);
@@ -1667,6 +1786,7 @@ TEST_F(MavlinkTelemetryTest, AvailableModesDescribeEveryMode)
         { "Guided", MAV_STANDARD_MODE_NON_STANDARD, GUIDED_MODE_PROPERTIES },
         { "Takeoff", MAV_STANDARD_MODE_TAKEOFF, MAV_MODE_PROPERTY_NOT_USER_SELECTABLE },
         { "Land", MAV_STANDARD_MODE_LAND, GUIDED_MODE_PROPERTIES },
+        { "Hold", MAV_STANDARD_MODE_NON_STANDARD, GUIDED_MODE_PROPERTIES },
     };
 
     for (uint8_t index = 1; index <= MODE_COUNT; index++) {

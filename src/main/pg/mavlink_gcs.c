@@ -34,6 +34,7 @@ PG_RESET_TEMPLATE(mavlinkGcsConfig_t, mavlinkGcsConfig,
     .sysid = 0,
     .failsafeTimeoutS = 5,
     .failsafeAction = MAVLINK_GCS_FS_ACTION_OFF,
+    .fcSysid = 1,
 );
 
 #endif // USE_TELEMETRY_MAVLINK

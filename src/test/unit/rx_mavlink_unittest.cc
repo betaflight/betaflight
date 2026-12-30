@@ -140,6 +140,7 @@ protected:
         gcsSysid = GCS_SYS;
         gcsFresh = false;
         gcsLastSeenMs = 0;
+        mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
         gcsLossActive = false;
         mavlinkGcsConfigMutable()->failsafeAction = MAVLINK_GCS_FS_ACTION_AUTO_LAND;
 
@@ -468,6 +469,15 @@ TEST_F(MavlinkRxTest, ManualControlNeedsLockedGcsAndOurTarget)
     gcsSysid = 0;
     sendManual(0, 0, 500, 0);
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, ManualControlFollowsMavlinkSysid)
+{
+    mavlinkGcsConfigMutable()->fcSysid = 7;
+    sendManual(0, 0, 500, 0, 0, 0, 0, GCS_SYS, 1);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+    sendManual(0, 0, 500, 0, 0, 0, 0, GCS_SYS, 7);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
 }
 
 TEST_F(MavlinkRxTest, ManualControlIsNotQueued)

@@ -243,6 +243,7 @@ typedef enum {
     OSD_AIRSPEED,
 #endif
 
+    OSD_DECIMAL_COMPASS_BAR,
     OSD_MOTOR_TEMP_EST,         // estimated winding temperature per motor
 
     OSD_ITEM_COUNT // MUST BE LAST

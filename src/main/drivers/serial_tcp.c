@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <sched.h>
 
 #include "platform.h"
 
@@ -37,13 +38,49 @@
 
 #include "io/serial.h"
 #include "serial_tcp.h"
+#include "serial_uart.h"
 
-#define BASE_PORT 5760
+#define BASE_PORT (5760 + sitlPortOffset)
 
 static const struct serialPortVTable tcpVTable; // Forward
+static void tcpSendOutput(void);
 static tcpPort_t tcpSerialPorts[SERIAL_PORT_COUNT];
 static bool tcpPortInitialized[SERIAL_PORT_COUNT];
+// set once serTcpOpen has set up the port's buffers
+static bool tcpPortOpen[SERIAL_PORT_COUNT];
 static bool tcpStart = false;
+static pthread_mutex_t tcpDyadMutex = PTHREAD_MUTEX_INITIALIZER;
+// threads blocked in tcpDyadLock
+static int tcpDyadWaiters = 0;
+
+void tcpDyadLock(void)
+{
+    __atomic_add_fetch(&tcpDyadWaiters, 1, __ATOMIC_ACQ_REL);
+    pthread_mutex_lock(&tcpDyadMutex);
+    __atomic_sub_fetch(&tcpDyadWaiters, 1, __ATOMIC_ACQ_REL);
+}
+
+void tcpDyadUnlock(void)
+{
+    pthread_mutex_unlock(&tcpDyadMutex);
+}
+
+// Hands the UARTs' output to dyad, then one dyad_update (a select of up to
+// dyad_setUpdateTimeout), under the lock.
+// The TCP thread calls this in a tight loop, and a mutex is not fair: it
+// re-took the lock before the woken main thread could, so opening the UART
+// listener waited seconds, sometimes for good, and the SITL never listened.
+// So it waits here while another thread wants the lock.
+void tcpDyadUpdate(void)
+{
+    pthread_mutex_lock(&tcpDyadMutex);
+    tcpSendOutput();
+    dyad_update();
+    pthread_mutex_unlock(&tcpDyadMutex);
+    while (__atomic_load_n(&tcpDyadWaiters, __ATOMIC_ACQUIRE) > 0) {
+        sched_yield();
+    }
+}
 
 bool tcpIsStart(void)
 {
@@ -112,11 +149,18 @@ static tcpPort_t* tcpReconfigure(tcpPort_t *s, int id)
     s->clientCount = 0;
     s->id = id;
     s->conn = NULL;
+    // A new stream starts CLOSED, and dyad_update's destroyClosedStreams
+    // frees CLOSED streams: unguarded, the TCP thread could free the
+    // listener before dyad_listenEx, or lose it from the list, and the UART
+    // never accepts a connection.
+    tcpDyadLock();
     s->serv = dyad_newStream();
     dyad_setNoDelay(s->serv, 1);
     dyad_addListener(s->serv, DYAD_EVENT_ACCEPT, onAccept, s);
+    const int listenResult = dyad_listenEx(s->serv, NULL, BASE_PORT + id + 1, 10);
+    tcpDyadUnlock();
 
-    if (dyad_listenEx(s->serv, NULL, BASE_PORT + id + 1, 10) == 0) {
+    if (listenResult == 0) {
         fprintf(stderr, "bind port %u for UART%u\n", (unsigned)BASE_PORT + id + 1, (unsigned)id + 1);
     } else {
         fprintf(stderr, "bind port %u for UART%u failed!!\n", (unsigned)BASE_PORT + id + 1, (unsigned)id + 1);
@@ -124,7 +168,7 @@ static tcpPort_t* tcpReconfigure(tcpPort_t *s, int id)
     return s;
 }
 
-serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_e mode, portOptions_e options)
+serialPort_t *uartOpen(serialPortIdentifier_e identifier, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_e mode, portOptions_e options)
 {
     tcpPort_t *s = NULL;
 
@@ -143,16 +187,24 @@ serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbac
     s->port.vTable = &tcpVTable;
 
     // common serial initialisation code should move to serialPort::init()
+    // the TCP thread may already be using the buffers of a port opened again
+    pthread_mutex_lock(&s->rxLock);
     s->port.rxBufferHead = s->port.rxBufferTail = 0;
-    s->port.txBufferHead = s->port.txBufferTail = 0;
     s->port.rxBufferSize = RX_BUFFER_SIZE;
-    s->port.txBufferSize = TX_BUFFER_SIZE;
     s->port.rxBuffer = s->rxBuffer;
+    pthread_mutex_unlock(&s->rxLock);
+
+    pthread_mutex_lock(&s->txLock);
+    s->port.txBufferHead = s->port.txBufferTail = 0;
+    s->port.txBufferSize = TX_BUFFER_SIZE;
     s->port.txBuffer = s->txBuffer;
+    pthread_mutex_unlock(&s->txLock);
 
     s->port.mode = mode;
     s->port.baudRate = baudRate;
     s->port.options = options;
+
+    __atomic_store_n(&tcpPortOpen[id], true, __ATOMIC_RELEASE);
 
     return (serialPort_t *)s;
 }
@@ -227,11 +279,9 @@ static void tcpWrite(serialPort_t *instance, uint8_t ch)
         s->port.txBufferHead++;
     }
     pthread_mutex_unlock(&s->txLock);
-
-    tcpDataOut(s);
 }
 
-void tcpDataOut(tcpPort_t *instance)
+static void tcpDataOut(tcpPort_t *instance)
 {
     tcpPort_t *s = (tcpPort_t *)instance;
     pthread_mutex_lock(&s->txLock);
@@ -254,6 +304,15 @@ void tcpDataOut(tcpPort_t *instance)
     s->port.txBufferTail = s->port.txBufferHead;
 
     pthread_mutex_unlock(&s->txLock);
+}
+
+static void tcpSendOutput(void)
+{
+    for (int i = 0; i < SERIAL_PORT_COUNT; i++) {
+        if (__atomic_load_n(&tcpPortOpen[i], __ATOMIC_ACQUIRE)) {
+            tcpDataOut(&tcpSerialPorts[i]);
+        }
+    }
 }
 
 void tcpDataIn(tcpPort_t *instance, uint8_t* ch, int size)

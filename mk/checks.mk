@@ -1,4 +1,5 @@
 checks: check-target-independence \
+	check-hosted-independence \
 	check-fastdata-usage-correctness \
 	check-platform-included \
 	check-stale-submodule-paths
@@ -12,6 +13,14 @@ check-target-independence:
 			exit 1; \
 		fi; \
 	done
+
+check-hosted-independence:
+	$(V1) FOUND=$$(find src/main -type f -exec awk -f src/utils/check_hosted_independence.awk {} +) || exit 1; \
+	if [ "$${FOUND}" != "" ]; then \
+		echo "Unit test, simulator or misplaced HOSTED_BUILD conditionals found in src/main, use a capability flag set by the platform instead:"; \
+		echo "$${FOUND}"; \
+		exit 1; \
+	fi
 
 check-fastdata-usage-correctness:
 	$(V1) NON_TRIVIALLY_INITIALIZED=$$(grep -Ern "\W?FAST_DATA_ZERO_INIT\W.*=.*" src/main/ | grep -Ev "=\s*(false|NULL|0(\.0*f?)?)\s*[,;]"); \

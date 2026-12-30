@@ -39,9 +39,13 @@ extern "C" {
         }
     }
     static std::deque<std::pair<mavlink_message_t, timeMs_t>> rxQueue;
+    static bool armWhenQueueDrains;
     bool mavlinkGetNextQueueMessage(mavlink_message_t *msg, timeMs_t *rxTimeMs)
     {
         if (rxQueue.empty()) {
+            if (armWhenQueueDrains) {
+                ENABLE_ARMING_FLAG(ARMED);
+            }
             return false;
         }
         *msg = rxQueue.front().first;
@@ -59,6 +63,7 @@ protected:
         rxPortShared = false;
         telemetrySharedPort = nullptr;
         rxQueue.clear();
+        armWhenQueueDrains = false;
     }
 
     void queueOnReceiverPort(uint16_t command, float p1)
@@ -186,4 +191,90 @@ TEST_F(MavlinkLinkUpTest, AQueuedGcsHeartbeatCountsFromWhenItArrived)
     const timeMs_t arrivedMs = millis();
     tick(200);
     EXPECT_EQ(mavlinkGcsLastSeenMs(), arrivedMs);
+}
+
+TEST_F(MavlinkLinkUpTest, RebootOnTheReceiverPortHappensAfterAck)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    tick(1);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(acksIn(txAtWait, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN), 1);
+    EXPECT_EQ(motorShutdownCalls, 1);
+    EXPECT_EQ(systemResetCalls, 1);
+}
+
+TEST_F(MavlinkLinkUpTest, ARebootWhoseAckIsDroppedWaitsForTheRetry)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    txFree = 0;
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    tick(1);
+    EXPECT_EQ(countOf(MAVLINK_MSG_ID_COMMAND_ACK), 0);
+    EXPECT_EQ(systemResetCalls, 0);
+
+    txFree = 1024;
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    tick(1);
+    EXPECT_EQ(acksIn(txAtWait, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN), 1);
+    EXPECT_EQ(systemResetCalls, 1);
+}
+
+TEST_F(MavlinkLinkUpTest, AnAcknowledgedRebootSurvivesALaterDroppedAck)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    mavlink_message_t ack;
+    mavlink_msg_command_ack_pack(FC_SYS, FC_COMP, &ack, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, MAV_RESULT_ACCEPTED, 0, 0, GCS_SYS, GCS_COMP);
+    uint8_t buf[MAVLINK_MAX_PACKET_LEN];
+    txFree = mavlink_msg_to_send_buffer(buf, &ack);
+    tick(1);
+    EXPECT_EQ(acksIn(txAtWait, MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN), 1);
+    EXPECT_EQ(systemResetCalls, 1);
+}
+
+TEST_F(MavlinkLinkUpTest, AnArmQueuedBehindARebootIsRefused)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    tryArmSucceeds = true;
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    queueOnReceiverPort(MAV_CMD_COMPONENT_ARM_DISARM, 1);
+    tick(1);
+    EXPECT_EQ(lastAck().command, MAV_CMD_COMPONENT_ARM_DISARM);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_EQ(systemResetCalls, 1);
+}
+
+TEST_F(MavlinkLinkUpTest, RebootIsCancelledWhenTheCraftArmsBeforeItRuns)
+{
+    rxPortShared = true;
+    telemetrySharedPort = &testPort;
+    linkUp();
+    sent.clear();
+    queueOnReceiverPort(MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 1);
+    armWhenQueueDrains = true;
+    tick(1);
+    EXPECT_EQ(lastAck().result, MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(motorShutdownCalls, 0);
+    EXPECT_EQ(systemResetCalls, 0);
+    EXPECT_GE(countOf(MAVLINK_MSG_ID_STATUSTEXT), 1);
+
+    armWhenQueueDrains = false;
+    DISABLE_ARMING_FLAG(ARMED);
+    tick(1);
+    EXPECT_EQ(systemResetCalls, 0);
 }

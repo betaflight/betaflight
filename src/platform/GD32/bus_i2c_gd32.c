@@ -92,6 +92,7 @@ const i2cHardware_t i2cHardware[I2CDEV_COUNT] = {
          },
          .sdaPins = {
              I2CPINDEF(PC9, GPIO_AF_4),
+             I2CPINDEF(PB4, GPIO_AF_9),
          },
          .rcc = RCC_APB1(I2C2),
          .ev_irq = I2C2_EV_IRQn,
@@ -356,8 +357,7 @@ void i2c_ev_handler(i2cDevice_e device)
             i2c_master_addressing(I2Cx, state->addr, I2C_RECEIVER);                             // send the address and set hardware mode
         } else {                                                                                // direction is TB, or we havent sent the sub and rep start
             i2c_master_addressing(I2Cx, state->addr, I2C_TRANSMITTER);                          // send the address and set hardware mode
-            if (state->reg != 0xFF)                                                             // 0xFF as subaddress means it will be ignored, in TB or RB mode
-                ev_state->index = -1;                                                           // send a subaddress
+            ev_state->index = -1;                                                               // send the register byte first
          }
     } else if (SReg_1 & I2C_STAT0_ADDSEND) {                                                    // we just sent the address
         // Read SR1,2 to clear ADDR
