@@ -84,8 +84,8 @@ float flightPlanNavGetDistanceToWaypointM(void);
 int32_t flightPlanNavGetBearingToWaypointDeciDeg(void);
 uint16_t flightPlanNavGetEtaSeconds(void);
 
-// Set the active waypoint (MAVLink MISSION_SET_CURRENT). While the executor is
-// running the PG mission it re-dispatches to that leg; otherwise it becomes
+// Set the active waypoint (MAVLink DO_SET_MISSION_CURRENT and MISSION_SET_CURRENT).
+// While the executor is running the PG mission it re-dispatches to that leg; otherwise it becomes
 // the index the mission resumes from. Returns false (and does nothing) for
 // out-of-range indices and while a rescue or geofence plan is active.
 bool flightPlanNavSetCurrentIndex(uint8_t index);

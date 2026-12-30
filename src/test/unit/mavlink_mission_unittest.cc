@@ -320,17 +320,43 @@ TEST_F(MavMissionTest, SetCurrentCommandKeepsTheCurrentItem)
     navActive = true;
     navCurrentIndex = 9;
 
-    // The leg that flies is not restarted.
+    // The leg that flies is not restarted. Each success sends MISSION_CURRENT.
     EXPECT_EQ(mavMissionSetCurrent(-1, false), MAV_RESULT_ACCEPTED);
+    EXPECT_NE(lastOf(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
+    sent.clear();
     EXPECT_EQ(mavMissionSetCurrent(-1, true), MAV_RESULT_ACCEPTED);
+    EXPECT_NE(lastOf(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
+    sent.clear();
     navComplete = true;
     EXPECT_EQ(mavMissionSetCurrent(-1, false), MAV_RESULT_ACCEPTED);
-    EXPECT_EQ(navSetIndexArg, -1);
     EXPECT_NE(lastOf(MAVLINK_MSG_ID_MISSION_CURRENT), nullptr);
+    EXPECT_EQ(navSetIndexArg, -1);
 
     // Only the reset of a completed mission flies it again.
     EXPECT_EQ(mavMissionSetCurrent(-1, true), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(navSetIndexArg, 9);
+}
+
+TEST_F(MavMissionTest, ResetOfACompletedMissionKeepsTheModifiersOfTheLeg)
+{
+    flightPlanConfigMutable()->waypointCount = 4;
+    flightPlanConfigMutable()->waypoints[1].type = WAYPOINT_TYPE_ALT_CHANGE;
+    flightPlanConfigMutable()->waypoints[2].type = WAYPOINT_TYPE_DELAY;
+    navActive = true;
+    navCurrentIndex = 3;
+    navComplete = true;
+
+    EXPECT_EQ(mavMissionSetCurrent(-1, true), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(navSetIndexArg, 1);
+
+    // An item that the ground station names is flown without them.
+    EXPECT_EQ(mavMissionSetCurrent(3, true), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(navSetIndexArg, 3);
+
+    // The modifiers can start the plan.
+    flightPlanConfigMutable()->waypoints[0].type = WAYPOINT_TYPE_YAW_RATE;
+    EXPECT_EQ(mavMissionSetCurrent(-1, true), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(navSetIndexArg, 0);
 }
 
 // --- Regression: waypoint mission path still works ---

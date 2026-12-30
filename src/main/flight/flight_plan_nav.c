@@ -660,8 +660,8 @@ static const waypoint_t *drainModifiers(void)
 }
 
 // Modifiers at the end of the mission leave the index past the plan. Its current waypoint is then
-// the last one it flew; a plan of modifiers only has none.
-static void returnToLastFlownWaypoint(void)
+// the last positional one; a plan of modifiers only has none.
+static void returnToLastPositionalWaypoint(void)
 {
     const flightPlanConfig_t *config = flightPlanConfig();
     if (fp.currentIndex < config->waypointCount) {
@@ -686,7 +686,7 @@ static void completePlan(void)
         fp.currentIndex = fp.missionIndex;
     }
     if (fp.injectedCount == 0) {
-        returnToLastFlownWaypoint();
+        returnToLastPositionalWaypoint();
         resetMission();
         fp.missionComplete = true;
     }

@@ -1220,6 +1220,10 @@ uint8_t mavMissionSetCurrent(int32_t seq, bool reset)
         if (!mavMissionItemToWaypointIndex(item, &index)) {
             return MAV_RESULT_FAILED;
         }
+        // A reset flies the leg to the current item again, with the modifiers in front of it.
+        while (seq < 0 && index > 0 && !waypointIsPositional(&plan->waypoints[index - 1])) {
+            index--;
+        }
         // A ground start that waits for a position flies from the item it was given.
         if (mavlinkMissionStartPending() || !flightPlanNavSetCurrentIndex(index)) {
             return MAV_RESULT_TEMPORARILY_REJECTED;
