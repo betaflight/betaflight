@@ -488,6 +488,10 @@ static void FAST_CODE_NOINLINE psasComputeAirspeedGains(const psasProfile_t *psa
                 psasRuntime.speed_gains.stick[axis] = tpaCurve;
             }
         }
+        // TPA writes gains directly without a key. Invalidate so that
+        // switching back to a speed source recomputes instead of hitting
+        // the key that was left over from before TPA.
+        lastSpeedCacheKey.speedRelationQ = INT32_MIN;
         return;
 
     // Use GPS speed for PSAS curves
