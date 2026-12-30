@@ -1866,6 +1866,79 @@ TEST_F(FlightPlanNavTest, YawRateCapClearsOnDisengageAndEngage)
     EXPECT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);
 }
 
+class FlightPlanNavYawRateJumpTest : public FlightPlanNavTest {
+protected:
+    // Two rates before the last waypoint, so that a jump must select the correct one.
+    void addYawRatePlan(void)
+    {
+        addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE, 45);
+        addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE, 90);
+        addWaypoint(50, 60, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(70, 80, 15000, WAYPOINT_TYPE_FLYOVER);
+    }
+};
+
+TEST_F(FlightPlanNavYawRateJumpTest, SetCurrentIndexInFlightUsesTheYawRateBeforeTheIndex)
+{
+    addYawRatePlan();
+    flightPlanNavEngage();
+    ASSERT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(5));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 5);
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 90.0f);
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(2));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(0));
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);
+}
+
+TEST_F(FlightPlanNavYawRateJumpTest, SetCurrentIndexAfterCompletionUsesTheYawRateBeforeTheIndex)
+{
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE, 45);
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+    flightPlanNavEngage();
+    arriveAtWaypoint();
+    arriveAtWaypoint();
+    ASSERT_TRUE(flightPlanNavIsMissionComplete());
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(2));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+}
+
+TEST_F(FlightPlanNavYawRateJumpTest, SetCurrentIndexWhileIdleOrGuidedUsesTheYawRateBeforeTheIndex)
+{
+    addYawRatePlan();
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(2));
+    flightPlanNavEngage();
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+
+    const waypoint_t hold = makeWaypoint(0, 0, 12000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(4));
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);    // the guided plan has no limit
+    ASSERT_TRUE(flightPlanNavResumeMission());
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 90.0f);
+}
+
+TEST_F(FlightPlanNavYawRateJumpTest, StartMissionUsesTheYawRateBeforeTheIndex)
+{
+    addYawRatePlan();
+    ASSERT_TRUE(flightPlanNavStartMission(2));
+    flightPlanNavEngage();
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+
+    ASSERT_TRUE(flightPlanNavStartMission(4));
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 90.0f);
+}
+
 // --- Injected runtime plans ---
 
 namespace {
