@@ -299,6 +299,12 @@ blackbox_sdcard_unittest_SRC :=  \
 blackbox_sdcard_unittest_DEFINES := \
 		USE_SDCARD=
 
+blackbox_virtual_unittest_SRC := \
+		$(USER_DIR)/blackbox/blackbox_virtual.c
+
+blackbox_virtual_unittest_C_FLAGS := \
+		-Dreaddir=blackboxVirtualTestReadDir
+
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/cli/settings_value.c \
