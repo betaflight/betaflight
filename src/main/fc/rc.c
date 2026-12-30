@@ -674,8 +674,72 @@ static void refreshUnlimitedSetpoint(void)
 }
 #endif
 
+// Signature of the rate-curve settings used to compute maxRcRate.
+// Generic edits (MSP2_CLI_SETTING, CLI `set`) change the active rate profile
+// without calling initRcProcessing() or the AUX adjustment paths, so the
+// cached maxRcRate can go stale. Comparing this signature on each new RC
+// frame lets us refresh the normalization before PSAS consumes it.
+typedef struct {
+    uint8_t ratesType;
+    uint8_t quickRatesRcExpo;
+    uint8_t rcRates[XYZ_AXIS_COUNT];
+    uint8_t rates[XYZ_AXIS_COUNT];
+    uint8_t rcExpo[XYZ_AXIS_COUNT];
+} rateCurveSignature_t;
+
+static rateCurveSignature_t lastRateCurveSignature;
+static bool rateCurveSignatureValid = false;
+
+static void captureRateCurveSignature(rateCurveSignature_t *sig)
+{
+    const controlRateConfig_t *p = currentControlRateProfile;
+    sig->ratesType = (uint8_t)p->rates_type;
+    sig->quickRatesRcExpo = p->quickRatesRcExpo;
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        sig->rcRates[axis] = p->rcRates[axis];
+        sig->rates[axis] = p->rates[axis];
+        sig->rcExpo[axis] = p->rcExpo[axis];
+    }
+}
+
+static bool rateCurveChanged(void)
+{
+    rateCurveSignature_t sig;
+    captureRateCurveSignature(&sig);
+    if (rateCurveSignatureValid && memcmp(&sig, &lastRateCurveSignature, sizeof(sig)) == 0) {
+        return false;
+    }
+    return true;
+}
+
+static void selectApplyRates(void)
+{
+    switch (currentControlRateProfile->rates_type) {
+    case RATES_TYPE_BETAFLIGHT:
+    default:
+        applyRates = applyBetaflightRates;
+        break;
+    case RATES_TYPE_RACEFLIGHT:
+        applyRates = applyRaceFlightRates;
+        break;
+    case RATES_TYPE_KISS:
+        applyRates = applyKissRates;
+        break;
+    case RATES_TYPE_ACTUAL:
+        applyRates = applyActualRates;
+        break;
+    case RATES_TYPE_QUICK:
+        applyRates = applyQuickRates;
+        break;
+    }
+}
+
 FAST_CODE void processRcCommand(void)
 {
+    if (rateCurveChanged()) {
+        selectApplyRates();
+        updateMaxRcRate();
+    }
     bool updateSmoothing = false;
     if (isRxDataNew) {
         updateSmoothing = shouldUpdateSmoothing() || areSmoothingCutoffsPending;
@@ -878,6 +942,8 @@ void updateMaxRcRate(void)
 #if ENABLE_PSAS
     refreshUnlimitedSetpoint();
 #endif
+    captureRateCurveSignature(&lastRateCurveSignature);
+    rateCurveSignatureValid = true;
 }
 
 void initRcProcessing(void)
@@ -922,24 +988,7 @@ void initRcProcessing(void)
         lookupThrottleRC[i] = y;
     }
 
-    switch (currentControlRateProfile->rates_type) {
-    case RATES_TYPE_BETAFLIGHT:
-    default:
-        applyRates = applyBetaflightRates;
-        break;
-    case RATES_TYPE_RACEFLIGHT:
-        applyRates = applyRaceFlightRates;
-        break;
-    case RATES_TYPE_KISS:
-        applyRates = applyKissRates;
-        break;
-    case RATES_TYPE_ACTUAL:
-        applyRates = applyActualRates;
-        break;
-    case RATES_TYPE_QUICK:
-        applyRates = applyQuickRates;
-        break;
-    }
+    selectApplyRates();
 
 #ifdef USE_RC_SMOOTHING_FILTER
     rcSmoothingData.debugAxis = rxConfig()->rc_smoothing_debug_axis;
