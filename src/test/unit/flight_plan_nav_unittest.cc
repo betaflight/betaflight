@@ -2452,52 +2452,161 @@ TEST_F(FlightPlanNavSafetyTest, GeofenceBreachWithRthActionInjectsReturnPlan)
 }
 
 // A guided plan uses the injected slot too, but it is not a geofence response.
-TEST_F(FlightPlanNavSafetyTest, GeofenceBreachInGuidedFlightStartsLanding)
+class FlightPlanNavGuidedGeofenceTest : public FlightPlanNavSafetyTest {
+protected:
+    void SetUp() override {
+        FlightPlanNavSafetyTest::SetUp();
+        autopilotConfigMutable()->maxDistanceFromHomeM = 100;
+        stateFlags |= GPS_FIX_HOME;
+        engageDistantLeg();
+    }
+
+    void setGuided(waypointType_e type, waypointPattern_e pattern = WAYPOINT_PATTERN_NONE) {
+        waypoint_t wp = makeWaypoint(200000, 0, 15000, type, 0, UINT16_MAX);
+        wp.pattern = pattern;
+        ASSERT_TRUE(flightPlanNavSetGuidedPlan(&wp, 1, 0.0f));
+    }
+
+    void updateAt(uint16_t distanceToHomeM) {
+        GPS_distanceToHome = distanceToHomeM;
+        g_stubEstimate.position.v[ENU_N] = distanceToHomeM * 100.0f;
+        g_stubMicros += 10'000;
+        flightPlanNavUpdate(g_stubMicros);
+    }
+};
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, CrossingStartsLanding)
 {
-    autopilotConfigMutable()->maxDistanceFromHomeM = 100;
     autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
-    stateFlags |= GPS_FIX_HOME;
-    engageDistantLeg();
-    const waypoint_t goTo = makeWaypoint(200000, 0, 15000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
-    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&goTo, 1, 0.0f));
+    setGuided(WAYPOINT_TYPE_HOLD);
 
-    GPS_distanceToHome = 99;
-    g_stubMicros += 10'000;
-    flightPlanNavUpdate(g_stubMicros);
+    updateAt(100);
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+    EXPECT_FALSE(flightPlanNavIsGuidedLanding());
 
-    GPS_distanceToHome = 150;
-    g_stubEstimate.position.v[ENU_N] = 34.0f * 100.0f;
-    g_stubMicros += 10'000;
-    flightPlanNavUpdate(g_stubMicros);
+    updateAt(101);
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
-    EXPECT_NEAR(g_lastTarget.targetEfM.y, 34.0f, 0.1f);
+    EXPECT_NEAR(g_lastTarget.targetEfM.y, 101.0f, 0.1f);
+    EXPECT_TRUE(flightPlanNavIsGuidedLanding());
 }
 
-TEST_F(FlightPlanNavSafetyTest, GeofenceBreachInGuidedFlightInjectsReturnPlanOnce)
+TEST_F(FlightPlanNavGuidedGeofenceTest, CrossingInjectsReturnPlanOnce)
 {
-    autopilotConfigMutable()->maxDistanceFromHomeM = 100;
     autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_RTH;
-    stateFlags |= GPS_FIX_HOME;
-    engageDistantLeg();
-    const waypoint_t goTo = makeWaypoint(200000, 0, 15000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
-    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&goTo, 1, 0.0f));
+    setGuided(WAYPOINT_TYPE_HOLD);
+    updateAt(100);
     ASSERT_TRUE(flightPlanNavIsGuided());
     const int callsBeforeBreach = g_setTargetCalls;
 
-    GPS_distanceToHome = 150;
-    g_stubEstimate.position.v[ENU_N] = 150.0f * 100.0f;
-    g_stubMicros += 10'000;
-    flightPlanNavUpdate(g_stubMicros);
+    updateAt(150);
     EXPECT_TRUE(flightPlanNavIsInjectedPlanActive());
     EXPECT_FALSE(flightPlanNavIsGuided());
     EXPECT_EQ(g_setTargetCalls, callsBeforeBreach + 1);
     EXPECT_NEAR(g_lastDispatchTargetEfM.z, 30.0f, 0.1f);
 
     // Still outside the fence on the way home: no re-injection.
-    g_stubMicros += 1'000'000;
-    flightPlanNavUpdate(g_stubMicros);
+    updateAt(149);
     EXPECT_EQ(g_setTargetCalls, callsBeforeBreach + 1);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, CommandGivenAsTheCraftCrossesDoesNotHideTheCrossing)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    setGuided(WAYPOINT_TYPE_HOLD);
+    updateAt(100);
+
+    setGuided(WAYPOINT_TYPE_HOLD);
+    updateAt(101);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, CrossingOnAnOrbitStartsLanding)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    setGuided(WAYPOINT_TYPE_HOLD, WAYPOINT_PATTERN_ORBIT);
+    updateAt(100);
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_HOLDING);
+
+    updateAt(101);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, LandingCommandedOutsideIsNotReplaced)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_RTH;
+    flightPlanNavDisengage();
+    setGuided(WAYPOINT_TYPE_LAND);
+    GPS_distanceToHome = 150;
+    flightPlanNavEngage();
+
+    updateAt(150);
+    updateAt(150);
+    EXPECT_TRUE(flightPlanNavIsGuided());
+    EXPECT_TRUE(flightPlanNavIsGuidedLanding());
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, CommandGivenOutsideStopsTheResponse)
+{
+    for (const uint8_t action : { AP_GEOFENCE_LAND, AP_GEOFENCE_RTH }) {
+        autopilotConfigMutable()->geofenceAction = action;
+        setGuided(WAYPOINT_TYPE_HOLD);
+        updateAt(90);
+        updateAt(150);
+        ASSERT_TRUE(flightPlanNavGetState() == FP_NAV_LANDING || !flightPlanNavIsGuided());
+
+        setGuided(WAYPOINT_TYPE_HOLD);
+        updateAt(151);
+        updateAt(120);
+        EXPECT_TRUE(flightPlanNavIsGuided());
+        EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+
+        // Back inside, the limit applies to the same command again.
+        updateAt(90);
+        updateAt(101);
+        EXPECT_TRUE(flightPlanNavGetState() == FP_NAV_LANDING || !flightPlanNavIsGuided());
+    }
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, WanderOnTheLimitIsNoNewCrossing)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    setGuided(WAYPOINT_TYPE_HOLD);
+    updateAt(100);
+    updateAt(101);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+
+    setGuided(WAYPOINT_TYPE_HOLD);
+    for (const uint16_t distanceM : { 100, 101, 96, 101 }) {
+        updateAt(distanceM);
+        EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING) << distanceM;
+    }
+
+    updateAt(95);
+    updateAt(101);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, GuidedFlightThatStartsNearTheLimitIsChecked)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    flightPlanNavDisengage();
+    setGuided(WAYPOINT_TYPE_HOLD);
+    flightPlanNavEngage();
+    updateAt(99);
+    updateAt(101);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+}
+
+TEST_F(FlightPlanNavGuidedGeofenceTest, MissionStillLandsWhenItStartsOutside)
+{
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    flightPlanNavDisengage();
+    GPS_distanceToHome = 150;
+    flightPlanNavEngage();
+    updateAt(150);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
 }
 
 TEST_F(FlightPlanNavSafetyTest, GeofenceRthAboveReturnAltReturnsAtCurrentAltitude)

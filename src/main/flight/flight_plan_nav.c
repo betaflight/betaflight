@@ -166,6 +166,8 @@
 #define FP_TURN_IN_RATE_DPS        30.0f
 #define FP_TURN_IN_DONE_DEG        15.0f
 
+#define FP_GEOFENCE_REENTRY_M     5         // back inside the max distance limit only once this far within it
+
 // Landing descends toward a target held this far below the craft for the whole
 // descent, so vertical arrival can never trigger however high it starts;
 // touchdown detection is what ends the descent. The leg's descent rate, not this
@@ -251,6 +253,12 @@ typedef struct fpModifiers_s {
     float    yawRateCapDps;
 } fpModifiers_t;
 
+typedef enum {
+    FP_GEOFENCE_UNKNOWN,
+    FP_GEOFENCE_INSIDE,
+    FP_GEOFENCE_OUTSIDE,
+} fpGeofence_e;
+
 static struct {
     flightPlanNavState_e state;
     uint8_t currentIndex;
@@ -284,6 +292,7 @@ static struct {
     bool missionStartPending;   // the mission was started while idle and runs at the next engage
     bool missionComplete;       // the stored mission ran to its end and has not changed since
     bool missionReturn;         // the injected plan is the return an RTL item in the stored mission flies
+    fpGeofence_e geofence;      // which side of the max distance limit the craft was on at the last check
     float guidedOrbitRadiusM;   // 0: the configured hold radius; positive orbits clockwise
 
 #if ENABLE_RESCUE_PLAN
@@ -2068,17 +2077,31 @@ static void flyMissionReturn(void)
 
 static void checkGeofence(timeUs_t currentTimeUs)
 {
-    // An injected plan that is not guided is a return, a landing or a rescue. It can be the
-    // geofence response, and evaluating the fence while flying it would re-trigger every cycle.
-    if (fp.injectedCount > 0 && !fp.isGuidedPlan) {
-        return;
-    }
-
     const autopilotConfig_t *cfg = autopilotConfig();
     if (cfg->maxDistanceFromHomeM == 0 || !STATE(GPS_FIX_HOME)) {
         return;
     }
+
+    const fpGeofence_e last = fp.geofence;
     if (GPS_distanceToHome <= cfg->maxDistanceFromHomeM) {
+        // A craft stopped on the limit must not cross it again with each wander of its GPS.
+        const uint16_t marginM = (last == FP_GEOFENCE_OUTSIDE) ? MIN(FP_GEOFENCE_REENTRY_M, cfg->maxDistanceFromHomeM / 2) : 0;
+        if (GPS_distanceToHome <= cfg->maxDistanceFromHomeM - marginM) {
+            fp.geofence = FP_GEOFENCE_INSIDE;
+        }
+        return;
+    }
+    fp.geofence = FP_GEOFENCE_OUTSIDE;
+
+    if (fp.isGuidedPlan) {
+        // Only the crossing counts: a command given outside the limit is the operator's way to
+        // stop, to land or to come back.
+        if (last != FP_GEOFENCE_INSIDE) {
+            return;
+        }
+    } else if (fp.injectedCount > 0) {
+        // A return, a rescue or a wing's landing in place can be the geofence response;
+        // evaluating the fence while flying it would re-trigger every cycle.
         return;
     }
 
@@ -2454,6 +2477,7 @@ void flightPlanNavInit(void)
     fp.missionStartPending = false;
     fp.missionComplete = false;
     fp.missionReturn = false;
+    fp.geofence = FP_GEOFENCE_UNKNOWN;
     fp.guidedOrbitRadiusM = 0.0f;
     fp.patternPending = false;
     fp.patternActive = false;
@@ -2491,6 +2515,7 @@ void flightPlanNavEngage(void)
     fp.guidedPausedMission = false;
     fp.missionStartPending = false;
     fp.missionReturn = false;
+    fp.geofence = FP_GEOFENCE_UNKNOWN;
     if (!guided) {
         fp.injectedCount = 0;
     }
@@ -2688,6 +2713,9 @@ bool flightPlanNavIsGuidedLanding(void)
 {
     const waypoint_t *wp = NULL;
     if (fp.active && fp.isGuidedPlan) {
+        if (fp.state == FP_NAV_LANDING) {
+            return true;    // the geofence can land a plan that has no LAND waypoint
+        }
         wp = currentWaypoint();
     } else if (!fp.active && fp.guidedPending) {
         wp = &fp.injected[0];
