@@ -408,16 +408,6 @@ void renderOsdWarning(char *warningText, bool *blinking, uint8_t *displayAttr)
     }
 #endif
 
-#if ENABLE_MOTOR_THERMAL
-    // estimated motor winding temperature above motor_thermal_warning
-    if (osdWarnGetState(OSD_WARNING_MOTOR_TEMP) && motorThermalWarning()) {
-        tfp_sprintf(warningText, "MOTOR HOT %d%c", osdConvertTemperatureToSelectedUnit(lrintf(motorThermalGetMaxTemp())), osdGetTemperatureSymbolForSelectedUnit());
-        *displayAttr = DISPLAYPORT_SEVERITY_WARNING;
-        *blinking = true;
-        return;
-    }
-#endif
-
 #if ENABLE_FLIGHT_PLAN
     if (osdWarnGetState(OSD_WARNING_AUTOPILOT_ABORT)
         && FLIGHT_MODE(AUTOPILOT_MODE)
@@ -446,7 +436,19 @@ void renderOsdWarning(char *warningText, bool *blinking, uint8_t *displayAttr)
         *blinking = true;
         return;
     }
+#endif
 
+#if ENABLE_MOTOR_THERMAL
+    // estimated motor winding temperature above motor_thermal_warning
+    if (osdWarnGetState(OSD_WARNING_MOTOR_TEMP) && motorThermalWarning()) {
+        tfp_sprintf(warningText, "MOTOR HOT %d%c", osdConvertTemperatureToSelectedUnit(lrintf(motorThermalGetMaxTemp())), osdGetTemperatureSymbolForSelectedUnit());
+        *displayAttr = DISPLAYPORT_SEVERITY_WARNING;
+        *blinking = true;
+        return;
+    }
+#endif
+
+#if ENABLE_FLIGHT_PLAN
 #ifndef USE_WING
     // Waypoint capture confirmations ("WP3 SET" / "WP2 DELETED" / "WP FULL").
     // Shown outside AUTOPILOT mode too - capture happens before engaging - and
