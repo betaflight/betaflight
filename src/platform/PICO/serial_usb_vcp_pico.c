@@ -95,8 +95,15 @@ static uint8_t usbVcpRead(serialPort_t *instance)
     uint8_t buf[1];
 
     while (true) {
-        if (cdc_usb_read(buf, 1)) {
+        // cdc_usb_read() returns the number of bytes read, or a negative
+        // PICO_ERROR_* code on failure; only a positive count is a byte.
+        if (cdc_usb_read(buf, 1) > 0) {
             return buf[0];
+        }
+        if (!cdc_usb_bytes_available()) {
+            // Nothing left to consume; return instead of spinning here so the
+            // scheduler can run.
+            return 0;
         }
     }
 }
