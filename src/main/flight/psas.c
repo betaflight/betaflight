@@ -89,10 +89,10 @@ typedef struct {
     int32_t speedRelationQ;
     uint8_t mainCurvePower;
     uint8_t rollStickCurvePower;
-    uint8_t mainCurveMin;
-    uint8_t mainCurveMax;
-    uint8_t stickCurveMin;
-    uint8_t stickCurveMax;
+    uint16_t mainCurveMin;
+    uint16_t mainCurveMax;
+    uint16_t stickCurveMin;
+    uint16_t stickCurveMax;
     uint8_t enabledMask;
 } psasSpeedCacheKey_t;
 
