@@ -20,12 +20,19 @@
  */
 
 /*
- * Motor thermal estimator configuration. See research/motor-thermal/RESULTS.md (bench calibration).
+ * Motor thermal estimator configuration.
  */
 #pragma once
 
 #include <stdint.h>
 #include "pg/pg.h"
+
+// Ranges shared by the CLI and MSP
+#define MOTOR_STATOR_DIAMETER_MIN 5
+#define MOTOR_STATOR_DIAMETER_MAX 60
+#define MOTOR_STATOR_HEIGHT_MIN   10
+#define MOTOR_STATOR_HEIGHT_MAX   250
+#define MOTOR_PROP_DIAMETER_MAX   200
 
 typedef struct motorThermalConfig_s {
     uint8_t stator_diameter_mm;    // e.g. 22 for a 2203.5 motor

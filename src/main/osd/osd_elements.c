@@ -163,7 +163,7 @@
 #include "flight/position.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
 #include "flight/motor_thermal.h"
 #endif
 #include "flight/pid.h"
@@ -2172,13 +2172,13 @@ static void osdElementAirspeed(osdElementParms_t *element)
 }
 #endif
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
 static void osdElementMotorTempEst(osdElementParms_t *element)
 {
     // estimated winding temperature per motor, see flight/motor_thermal.c
     uint32_t ix = tfp_sprintf(element->buff, "M%c", SYM_TEMPERATURE);
     for (int k = 0; k < getMotorCount() && k < 4; k++) {
-        ix += tfp_sprintf(element->buff + ix, "%3d", osdConvertTemperatureToSelectedUnit(lrintf(motorThermalGetTemp(k))));
+        ix += tfp_sprintf(element->buff + ix, k ? "%4d" : "%3d", osdConvertTemperatureToSelectedUnit(lrintf(motorThermalGetTemp(k))));
     }
     tfp_sprintf(element->buff + ix, "%c", osdGetTemperatureSymbolForSelectedUnit());
 }
@@ -2472,7 +2472,7 @@ const osdElementDrawFn osdElementDrawFunction[OSD_ITEM_COUNT] = {
 #ifdef USE_PITOT
     [OSD_AIRSPEED]                = osdElementAirspeed,
 #endif
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
     [OSD_MOTOR_TEMP_EST]          = osdElementMotorTempEst,
 #endif
 };
@@ -2567,7 +2567,7 @@ void osdAddActiveElements(void)
     osdAddActiveElement(OSD_AIRSPEED);
 #endif
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
     osdAddActiveElement(OSD_MOTOR_TEMP_EST);
 #endif
 }
@@ -2993,7 +2993,7 @@ void osdUpdateAlarms(void)
         CLR_BLINK(OSD_ESC_TMP);
     }
 #endif
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
     if (motorThermalWarning()) {
         SET_BLINK(OSD_MOTOR_TEMP_EST);
     } else {

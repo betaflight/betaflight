@@ -51,7 +51,7 @@
 #include "flight/landing_wing.h"
 #include "flight/launch_wing.h"
 #include "flight/mixer.h"
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
 #include "flight/motor_thermal.h"
 #endif
 #include "flight/mixer_init.h"
@@ -408,7 +408,7 @@ void renderOsdWarning(char *warningText, bool *blinking, uint8_t *displayAttr)
     }
 #endif
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
     // estimated motor winding temperature above motor_thermal_warning
     if (osdWarnGetState(OSD_WARNING_MOTOR_TEMP) && motorThermalWarning()) {
         tfp_sprintf(warningText, "MOTOR HOT %d%c", osdConvertTemperatureToSelectedUnit(lrintf(motorThermalGetMaxTemp())), osdGetTemperatureSymbolForSelectedUnit());

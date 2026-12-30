@@ -21,13 +21,13 @@
 
 #include "platform.h"
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
 
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
 #include "pg/motor_thermal.h"
 
-PG_REGISTER_WITH_RESET_TEMPLATE(motorThermalConfig_t, motorThermalConfig, PG_MOTOR_THERMAL_CONFIG, 2);
+PG_REGISTER_WITH_RESET_TEMPLATE(motorThermalConfig_t, motorThermalConfig, PG_MOTOR_THERMAL_CONFIG, 0);
 
 PG_RESET_TEMPLATE(motorThermalConfig_t, motorThermalConfig,
     // default geometry is the common 5" motor (2207); the bench reference (2203.5) is the calibration
@@ -40,4 +40,4 @@ PG_RESET_TEMPLATE(motorThermalConfig_t, motorThermalConfig,
     .resistance_mohm = 0
 );
 
-#endif
+#endif // ENABLE_MOTOR_THERMAL

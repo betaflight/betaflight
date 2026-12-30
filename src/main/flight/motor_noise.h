@@ -21,13 +21,13 @@
 
 /*
  * Motor command noise index: high-frequency RMS of each motor's final output command.
- * Proxy for winding/ESC heating caused by D-term and filter noise (see research/motor-thermal).
+ * Proxy for winding/ESC heating caused by D-term and filter noise.
  */
 #pragma once
 
 #include <stdint.h>
 
-void motorNoiseInit(float looptimeUs);
+void motorNoiseInit(float dt);           // PID loop time, s
 void motorNoiseUpdate(const float *motorOutput, int motorCount);
-float motorNoiseRms(int motor);   // command ripple in the 20 Hz..2 kHz band, external (1000..2000) command units
+float motorNoiseRms(int motor);   // command ripple in the 20 Hz..2 kHz band, 0.1 % of full duty
 float motorNoiseMsq(int motor);   // its mean square

@@ -523,6 +523,21 @@ motor_output_unittest_SRC := \
 motor_output_unittest_DEFINES := \
 		USE_DSHOT=
 
+motor_thermal_unittest_SRC := \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/flight/motor_noise.c \
+		$(USER_DIR)/flight/motor_thermal.c \
+		$(USER_DIR)/pg/motor_thermal.c \
+		$(USER_DIR)/pg/pg.c
+
+motor_thermal_unittest_DEFINES := \
+		ENABLE_MOTOR_THERMAL=1 \
+		USE_DSHOT= \
+		USE_DSHOT_TELEMETRY=
+
 sdcard_sdio_unittest_SRC := \
 		$(USER_DIR)/drivers/sdcard_sdio_baremetal.c
 

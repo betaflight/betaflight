@@ -316,7 +316,10 @@
 #define USE_ESCSERIAL_SIMONK
 #define USE_ALTITUDE_HOLD
 #define USE_POSITION_HOLD
-#define USE_MOTOR_THERMAL   // motor winding temperature estimator (flight/motor_thermal.c)
+
+#if !defined(ENABLE_MOTOR_THERMAL)
+#define ENABLE_MOTOR_THERMAL 1  // motor winding temperature estimator
+#endif
 
 #if !defined(USE_GPS)
 #define USE_GPS

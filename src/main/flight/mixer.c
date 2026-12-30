@@ -67,7 +67,7 @@
 #include "sensors/sensors.h"
 
 #include "mixer.h"
-#ifdef USE_MOTOR_NOISE
+#if ENABLE_MOTOR_THERMAL
 #include "motor_noise.h"
 #endif
 
@@ -697,7 +697,7 @@ FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
 {
     // Motor noise index: fed with the previous loop's final motor outputs so that every output path (normal
     // mix, motor stop, crash flip) is covered; the one-loop lag is irrelevant for it.
-#ifdef USE_MOTOR_NOISE
+#if ENABLE_MOTOR_THERMAL
     motorNoiseUpdate(motor, mixerRuntime.motorCount);
 #endif
 

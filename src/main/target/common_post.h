@@ -1178,9 +1178,9 @@ extern struct linker_symbol __fontdata_end;
 #define ENABLE_UNUSED_PINS_INIT 1
 #endif
 
-// the thermal model's ripple loss comes from the motor command noise index
-#if defined(USE_MOTOR_THERMAL) && !defined(USE_MOTOR_NOISE)
-#define USE_MOTOR_NOISE
+// Motor winding temperature estimator. On by default on 1 MB+ classic builds, see common_pre.h.
+#if !defined(ENABLE_MOTOR_THERMAL)
+#define ENABLE_MOTOR_THERMAL 0
 #endif
 
 #if !defined(ENABLE_OSD_CANVAS_SIZE_DEBUG) && (defined(OSD_CANVAS_SIZE_DEBUG) || defined(USE_OSD_CANVAS_SIZE_DEBUG))

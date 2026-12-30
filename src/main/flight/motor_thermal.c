@@ -23,7 +23,7 @@
 
 #include "platform.h"
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
 
 #include "build/debug.h"
 #include "common/maths.h"
@@ -50,7 +50,7 @@
 
 #include "motor_thermal.h"
 
-// Bench reference: X-NOVA 2203.5 2800KV, no prop, two-node fit (research/motor-thermal, RMSE ~1 °C), scaled so the
+// Bench reference: X-NOVA 2203.5 2800KV, no prop, two-node fit (RMSE ~1 °C), scaled so the
 // ripple copper loss equals the measured excess bus power. Size/magnet scaling checked on 1408 and 1204 motors.
 #define REF_D_MM        22.0f
 #define REF_H_MM        3.5f
@@ -70,8 +70,9 @@
 // Checked on 81 published winding temperatures (rise ratio median 0.99) and a 5" flight with a winding thermistor.
 #define WASH_REF_MS     1.0f       // wash speed at which the extra cooling equals the still-air core cooling
 #define WASH_N          0.8f
-#define WASH_MAX        100.0f     // keeps the 10 ms explicit step stable on the smallest motors
+#define WASH_MAX        100.0f     // keeps the explicit step stable on the smallest motors, up to DT_MAX_S
 #define UPDATE_HZ       100
+#define DT_MAX_S        0.05f
 #define EDT_TRIES       10         // ESCs that ignore the extended telemetry request are left alone after this
 #define IDLE_AMPS_TAU_S 2.0f       // the non-motor current (FC, VTX, receiver), averaged while disarmed
 #define PROP_K_TAU_S    10.0f      // prop power per krpm³, learnt in normal flight
@@ -81,7 +82,10 @@
 #define AMBIENT_MAX_C   45
 #define AMBIENT_DEFAULT_C 25.0f
 
-typedef struct { float ts, tc; } thermalNode_t;
+typedef struct thermalNode_s {
+    float ts;                   // windings, °C
+    float tc;                   // stator core, °C
+} thermalNode_t;
 
 static thermalNode_t node[MAX_SUPPORTED_MOTORS];
 static struct {
@@ -89,7 +93,6 @@ static struct {
     float rsc, rca, rLoad, tAmb;
     float aIron;                // iron loss per rpm², W
     float kCu;                  // ripple copper loss per (Vbat·command noise)², W
-    float kv;                   // effective KV
     float airK;                 // squared air speed at the stator from the bell and the prop per rpm², (m/s)²
     float washK;                // prop wash speed per rpm, m/s
     timeUs_t lastUs;
@@ -112,8 +115,9 @@ static void ambientConsider(int t, int *best)
 }
 
 #ifdef USE_DSHOT_TELEMETRY
-// The core asks for extended telemetry only at arming; a cold ESC is the best ambient reference, so with dshot_edt
-// on ask while disarmed, with every motor stopped and the command queue empty.
+// The core asks for extended telemetry only at arming, when the ESC can be warm from the wait on the ground. A cold ESC
+// is the best ambient reference, so with dshot_edt on send the same request before the first arm, with every motor
+// stopped and the command queue empty.
 static void edtRequest(void)
 {
     if (!motorConfig()->dev.useDshotEdt || rt.edtTries >= EDT_TRIES || !isDshotTelemetryActive() || !dshotCommandQueueEmpty()) {
@@ -181,7 +185,9 @@ static void ambientUpdate(void)
         return;
     }
     rt.ambientCounter = 0;
-    gyroReadTemperature();                      // the cached value is otherwise refreshed by the telemetry task only
+    if (!ARMING_FLAG(ARMED)) {
+        gyroReadTemperature();                  // the cached value is otherwise refreshed by the telemetry task only
+    }
     const int gyroTemp = gyroGetTemperature();
     int baroTemp = 0;
 #ifdef USE_BARO
@@ -244,7 +250,7 @@ static float airFactor(float airSpeedSq)
 }
 
 // Cooling to the air as multiples of 1/rca: the core by the air over the stator (bell, prop induced flow, craft
-// speed), the windings by the prop wash. Shared by the time step and the steady ripple rise.
+// speed), the windings by the prop wash.
 static float coreCooling(float rpm, float vCraftSq)
 {
     return airFactor(sq(rpm) * rt.airK + vCraftSq);
@@ -259,7 +265,7 @@ void motorThermalInit(void)
 {
     const motorThermalConfig_t *c = motorThermalConfig();
     const float d = MAX(c->stator_diameter_mm, 5), h = MAX(c->stator_height_dmm, 10) * 0.1f;
-    // Size laws fitted on 2203.5, 1408 and 1204 motors (research/motor-thermal/scaling_fit.py); all ratios are 1 at the reference
+    // Size laws fitted on 2203.5, 1408 and 1204 motors; all ratios are 1 at the reference
     const float dr = d / REF_D_MM, hr = h / REF_H_MM;
     const float area = (d * h + 0.5f * d * d) / (REF_D_MM * REF_H_MM + 0.5f * REF_D_MM * REF_D_MM);
     const float heatCap = sq(dr) * (h + HEAT_CAP_H_MM) / (REF_H_MM + HEAT_CAP_H_MM);          // stator, bell, magnets and bearings
@@ -268,15 +274,15 @@ void motorThermalInit(void)
     rt.rsc = REF_RSC / sqrtf(dr * hr);
     rt.rca = REF_RCA / sqrtf(area);
     const float gain = c->gain_percent * 0.01f;
-    rt.kv = MAX(motorConfig()->kv, 100);                                                      // a zero/absurd setting must not silence the model
+    const float kv = MAX(motorConfig()->kv, 100);                                             // a zero/absurd setting must not silence the model
     // no-load loss at the same rpm barely depends on the size; ∝ electrical frequency through the magnet count
     rt.aIron = REF_A_IRON * 1e-6f * powf(dr, 0.15f) * sqrtf(sqrtf(hr)) * (MAX(motorConfig()->motorPoleCount, 2) / REF_POLES);
     const float rScale = hr * sq(dr) * sqrtf(dr);                                             // H·D^2.5, fitted on the bench motors
-    rt.kCu = REF_K_CU * rScale * gain * sq(rt.kv * 0.001f);                                   // ripple loss, noise -> duty
+    rt.kCu = REF_K_CU * rScale * gain * sq(kv * 0.001f);                                   // ripple loss, noise -> duty
     // measured, or R ∝ 1/(KV²·H^1.29·D^3.95): exponents from 772 motor datasheets, level from the 2203.5 reference,
     // which matches 81 published winding temperatures (rise ratio 0.95)
     rt.rLoad = c->resistance_mohm ? c->resistance_mohm * 0.001f * gain
-                                  : REF_R_LL * sq(REF_KV / rt.kv) / (powf(hr, 1.29f) * powf(dr, 3.95f)) * gain;
+                                  : REF_R_LL * sq(REF_KV / kv) / (powf(hr, 1.29f) * powf(dr, 3.95f)) * gain;
     unsigned p = 0;
     while (d > autoProp[p].maxStatorMm) {
         p++;
@@ -286,29 +292,21 @@ void motorThermalInit(void)
     rt.airK = (sq(2.0f * M_PIf * bellRadiusM) + sq(propDiameterM * PROP_VI_K)) / sq(60.0f);  // bell surface and prop induced speed
     rt.washK = propDiameterM * PROP_VI_K / 60.0f;
 
-    // the thermal state is set once at boot: a hot motor must not read as ambient after a profile switch
-    static bool stateInitialised = false;
-    if (!stateInitialised) {
-        rt.tAmb = AMBIENT_DEFAULT_C;
-        for (int i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
-            node[i].ts = node[i].tc = rt.tAmb;
-        }
-        rt.idleAmps = 0.0f;
-        rt.propK = 0.0f;
-        rt.ambientCounter = UPDATE_HZ;          // the first update looks at once
-        for (int i = 0; i < 3; i++) {
-            rt.boardLowest[i] = INT16_MAX;
-        }
-        rt.escLowest = INT16_MAX;
-        rt.armedOnce = false;
-        stateInitialised = true;
+    rt.tAmb = AMBIENT_DEFAULT_C;
+    for (int i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        node[i].ts = node[i].tc = rt.tAmb;
     }
+    rt.ambientCounter = UPDATE_HZ;              // the first update looks at once
+    for (int i = 0; i < 3; i++) {
+        rt.boardLowest[i] = INT16_MAX;
+    }
+    rt.escLowest = INT16_MAX;
 }
 
 // Scheduler task at UPDATE_HZ on the mixer's final outputs (every output path), integrated over the real interval.
 void motorThermalUpdate(timeUs_t currentTimeUs)
 {
-    const float dt = rt.lastUs ? constrainf(cmpTimeUs(currentTimeUs, rt.lastUs) * 1e-6f, 0.0f, 0.1f) : 1.0f / UPDATE_HZ;
+    const float dt = rt.lastUs ? constrainf(cmpTimeUs(currentTimeUs, rt.lastUs) * 1e-6f, 0.0f, DT_MAX_S) : 1.0f / UPDATE_HZ;
     rt.lastUs = currentTimeUs;
     const int motorCount = getMotorCount();
 
@@ -324,7 +322,7 @@ void motorThermalUpdate(timeUs_t currentTimeUs)
 #ifdef USE_DSHOT_TELEMETRY
     const bool haveRpm = isDshotTelemetryActive();
 #endif
-    // Battery current split when there is no per-motor ESC current. With rpm telemetry each motor gets its prop's
+    // Battery current split. With rpm telemetry each motor gets its prop's
     // current, propK·rpm³/Vbat (propK learnt while every motor turns as commanded; until then the rpm³ share), and
     // what the props do not explain goes to the motors held below half their no-load rpm (a stall that still takes
     // current). Without telemetry: by command², which would give a stalled motor the largest share.
@@ -385,11 +383,6 @@ void motorThermalUpdate(timeUs_t currentTimeUs)
         const float pIron = rt.aIron * sq(rpm);
         // torque current copper loss: phase current ≈ bus current / duty, ripple energy (already in pCu) removed
         float motorAmps = 0.0f;
-#ifdef USE_DSHOT_TELEMETRY
-        if (haveRpm && (dshotTelemetryState.motorState[i].telemetryTypes & (1 << DSHOT_TELEMETRY_TYPE_CURRENT))) {
-            motorAmps = dshotTelemetryState.motorState[i].telemetryData[DSHOT_TELEMETRY_TYPE_CURRENT];
-        } else
-#endif
         if (splitByRpm) {
             motorAmps = propPerCube * power3(rpm * 0.001f) + (heldSum > 0.0f ? heldAmps * held[i] / heldSum : 0.0f);
         } else if (cmdSqSum > 0.0f) {
@@ -407,15 +400,6 @@ void motorThermalUpdate(timeUs_t currentTimeUs)
             DEBUG_SET(DEBUG_MOTOR_THERMAL, i, lrintf(10.0f * s->ts));   //!< [index:0..3] Motor {1|2|3|4} Estimated Winding Temperature [unit:0.1degC]
         }
     }
-}
-
-// Steady winding rise from the ripple loss alone at a hover point, for the filter autotune's heat budget: the windings
-// reach the air through the core (in series) and through the prop wash (in parallel), as in the time step.
-float motorThermalRippleRise(float noiseRms, float rpm, float vbat)
-{
-    const float pCu = rt.kCu * sq(vbat * noiseRms);
-    const float viaCore = rt.rsc + rt.rca / coreCooling(rpm, 0.0f);
-    return pCu * viaCore / (1.0f + viaCore * windingCooling(rpm) / rt.rca);
 }
 
 float motorThermalGetTemp(int motor)
@@ -438,4 +422,4 @@ bool motorThermalWarning(void)
     return w && motorThermalGetMaxTemp() >= w;
 }
 
-#endif // USE_MOTOR_THERMAL
+#endif // ENABLE_MOTOR_THERMAL

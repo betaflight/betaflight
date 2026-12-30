@@ -74,7 +74,7 @@
 #include "flight/failsafe.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
 #include "flight/motor_thermal.h"
 #endif
 #include "flight/position.h"
@@ -228,7 +228,9 @@ const osd_stats_e osdStatsDisplayOrder[OSD_STAT_COUNT] = {
     OSD_STAT_FULL_THROTTLE_TIME,
     OSD_STAT_FULL_THROTTLE_COUNTER,
     OSD_STAT_AVG_THROTTLE,
+#if ENABLE_MOTOR_THERMAL
     OSD_STAT_MOTOR_TEMP_EST,
+#endif
 };
 
 #define OSD_TASK_MARGIN                 1
@@ -646,9 +648,11 @@ static void osdResetStats(void)
     stats.max_g_force     = 0;
     stats.max_esc_temp_ix = 0;
     stats.max_esc_temp    = 0;
+#if ENABLE_MOTOR_THERMAL
     stats.max_motor_temp_est = 0;
     stats.avg_motor_temp_est_acc = 0.0f;
     stats.avg_motor_temp_est_n = 0;
+#endif
     stats.max_esc_rpm     = 0;
     stats.min_link_quality = (linkQualitySource == LQ_SOURCE_NONE) ? 99 : 100; // percent
     stats.min_rssi_dbm = CRSF_RSSI_MAX;
@@ -747,7 +751,7 @@ static void osdUpdateStats(void)
     }
 #endif
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
     {
         float sum = 0.0f;
         for (int k = 0; k < getMotorCount(); k++) {
@@ -1016,7 +1020,7 @@ static bool osdDisplayStat(int statistic, uint8_t displayRow)
     }
 #endif
 
-#ifdef USE_MOTOR_THERMAL
+#if ENABLE_MOTOR_THERMAL
     case OSD_STAT_MOTOR_TEMP_EST:
     {
         const int avg = stats.avg_motor_temp_est_n ? lrintf(stats.avg_motor_temp_est_acc / stats.avg_motor_temp_est_n) : 0;
@@ -1027,7 +1031,6 @@ static bool osdDisplayStat(int statistic, uint8_t displayRow)
 #endif
 
 #if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
-
     case OSD_STAT_MAX_ESC_RPM:
         itoa(stats.max_esc_rpm, buff, 10);
         osdDisplayStatisticLabel(midCol, displayRow, "MAX ESC RPM", buff);
