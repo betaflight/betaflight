@@ -216,7 +216,7 @@ static timeMs_t stickSourceLastMs;
 static bool mavlinkGcsNeutralModeAllowed(void)
 {
     return !ARMING_FLAG(ARMED) || !wasThrottleRaised() || FLIGHT_MODE(AUTOPILOT_MODE | POS_HOLD_MODE | GPS_RESCUE_MODE)
-        || flightPlanNavIsTakingOff();
+        || flightPlanNavIsTakingOff() || flightPlanNavIsRescueDescentActive();
 }
 
 #if ENABLE_MAVLINK_GCS_FAILSAFE
