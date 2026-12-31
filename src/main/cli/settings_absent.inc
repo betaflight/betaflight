@@ -1669,6 +1669,12 @@
 #if !defined(USE_MSP_DISPLAYPORT)
     0x711c, // displayport_msp_use_device_blink
 #endif
+#if !defined(USE_MSP_DISPLAYPORT)
+    0x5ad4, // displayport_msp_send_changes
+#endif
+#if !defined(USE_MSP_DISPLAYPORT)
+    0x8f31, // displayport_msp_dji_budget_bytes
+#endif
 #if !defined(USE_MAX7456)
     0xcc55, // displayport_max7456_col_adjust
 #endif
