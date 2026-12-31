@@ -184,6 +184,7 @@ bool cliMode = false;
 #include "sensors/sensors.h"
 
 #include "telemetry/frsky_hub.h"
+#include "telemetry/mavlink.h"
 #include "telemetry/telemetry.h"
 
 #include "cli.h"
@@ -2875,6 +2876,18 @@ static void printWaypoint(dumpFlags_t dumpMask, const flightPlanConfig_t *flight
     }
 }
 
+// The executor flies the stored mission straight from the waypoint table, so it
+// must not change under it (MAVLink mission uploads are refused the same way).
+// A ground start that waits for a position holds an index into the table too.
+static bool waypointMissionInFlight(const char *cmdName)
+{
+    if (flightPlanNavIsFlyingMission() || mavlinkMissionStartPending()) {
+        cliPrintErrorLinef(cmdName, "MISSION IS BEING FLOWN");
+        return true;
+    }
+    return false;
+}
+
 RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
 {
     flightPlanConfig_t *config = flightPlanConfigMutable();
@@ -2926,7 +2939,11 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             cliShowInvalidArgumentCountError(cmdName);
             return;
         }
+        if (waypointMissionInFlight(cmdName)) {
+            return;
+        }
         config->waypointCount = 0;
+        flightPlanNavMissionChanged();
         cliPrintLine("Waypoints cleared");
         return;
     }
@@ -3003,6 +3020,9 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             cliShowInvalidArgumentCountError(cmdName);
             return;
         }
+        if (waypointMissionInFlight(cmdName)) {
+            return;
+        }
 
         if (config->waypointCount == 0) {
             cliPrintErrorLinef(cmdName, "NO WAYPOINTS TO REMOVE");
@@ -3025,6 +3045,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
             config->waypoints[i] = config->waypoints[i + 1];
         }
         config->waypointCount--;
+        flightPlanNavMissionChanged();
 
         cliPrintLinef("Waypoint %d removed, %d waypoints remaining", index, config->waypointCount);
         return;
@@ -3041,6 +3062,9 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
 
     if (argCount != argCountShort && argCount != argCountFull) {
         cliShowInvalidArgumentCountError(cmdName);
+        return;
+    }
+    if (waypointMissionInFlight(cmdName)) {
         return;
     }
 
@@ -3206,6 +3230,7 @@ RAM_CODE static void cliWaypoint(const char *cmdName, char *cmdline)
     wp->pattern = pattern;
     wp->vertRate = (uint16_t)tmpVertRate;
     wp->yawBehaviour = yawBehaviour;
+    flightPlanNavMissionChanged();
 
     char latBuffer[16];
     char lonBuffer[16];
@@ -5544,6 +5569,14 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
 
         const uint16_t index = cliGetSettingIndex(cmdline, variableNameLength);
         if (index >= valueTableEntryCount) {
+#if ENABLE_CLI_ABSENT_SETTINGS
+            if (settingIsAbsent(cmdline, variableNameLength)) {
+                // A comment line, not an error: presets and diffs from builds with
+                // more features apply without an error. The setting is not changed.
+                cliPrintLinef("# SKIPPED IN %s: NOT IN THIS BUILD: %s", cmdName, cmdline);
+                return;
+            }
+#endif
             cliPrintErrorLinef(cmdName, ERROR_INVALID_NAME, cmdline);
             return;
         }
@@ -7312,6 +7345,9 @@ const cliResourceValue_t resourceTable[] = {
     DEFS( OWNER_VTX_CS,        PG_VTX_IO_CONFIG, vtxIOConfig_t, csTag ),
     DEFS( OWNER_VTX_DATA,      PG_VTX_IO_CONFIG, vtxIOConfig_t, dataTag ),
     DEFS( OWNER_VTX_CLK,       PG_VTX_IO_CONFIG, vtxIOConfig_t, clockTag ),
+#if ENABLE_RTC6705_DYNAMIC_POWER_CTRL
+    DEFA( OWNER_VTX_POWER_EX,  PG_VTX_IO_CONFIG, vtxIOConfig_t, exPowerTag, VTX_DYNAMIC_CTRL_PIN_COUNT),
+#endif
 #endif
 #ifdef USE_PIN_PULL_UP_DOWN
     DEFA( OWNER_PULLUP,        PG_PULLUP_CONFIG,   pinPullUpDownConfig_t, ioTag, PIN_PULL_UP_DOWN_COUNT ),

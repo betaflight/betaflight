@@ -197,6 +197,14 @@ baro_ms5611_unittest_DEFINES := \
 accgyro_spi_icm426xx_unittest_SRC := \
 		$(USER_DIR)/drivers/accgyro/accgyro_spi_icm426xx.c
 
+accgyro_spi_adis1657x_unittest_SRC := \
+		$(USER_DIR)/drivers/accgyro/accgyro_spi_adis1657x.c \
+		$(USER_DIR)/drivers/accgyro/gyro_sync.c
+
+accgyro_spi_adis1657x_unittest_DEFINES := \
+                ENABLE_ACCGYRO_ADIS1657X=1 \
+                USE_DMA=
+
 accgyro_spi_icm426xx_unittest_DEFINES := \
                 USE_GYRO_SPI_ICM42605= \
                 USE_ACCGYRO_ICM42622P= \
@@ -226,12 +234,17 @@ accgyro_spi_lsm6dsv16x_unittest_DEFINES = \
                 $(if $1,$(accgyro_spi_lsm6dsv16x_unittest_$1_DEFINES), \
                     USE_ACCGYRO_LSM6DSV16X= USE_ACCGYRO_LSM6DSV32X= USE_ACCGYRO_LSM6DSK320X=)
 
-# This test is disabled due to build errors.
-# Its source code is archived in unit/battery_unittest.cc.txt
-#
-#battery_unittest_SRC := \
-#		$(USER_DIR)/sensors/battery.c \
-#		$(USER_DIR)/common/maths.c
+battery_unittest_SRC := \
+		$(USER_DIR)/sensors/battery.c \
+		$(USER_DIR)/sensors/voltage.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+battery_unittest_DEFINES := \
+		USE_ADC=
 
 bus_i2c_busdev_unittest_SRC := \
 		$(USER_DIR)/drivers/bus_i2c_busdev.c
@@ -278,6 +291,20 @@ blackbox_encoding_unittest_SRC :=  \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c
 
+blackbox_sdcard_unittest_SRC :=  \
+		$(USER_DIR)/blackbox/blackbox_io.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/io/asyncfatfs/fat_standard.c
+
+blackbox_sdcard_unittest_DEFINES := \
+		USE_SDCARD=
+
+blackbox_virtual_unittest_SRC := \
+		$(USER_DIR)/blackbox/blackbox_virtual.c
+
+blackbox_virtual_unittest_C_FLAGS := \
+		-Dreaddir=blackboxVirtualTestReadDir
+
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/cli/settings_value.c \
@@ -290,6 +317,7 @@ cli_unittest_SRC := \
 		$(USER_DIR)/io/gps.c \
 		$(USER_DIR)/io/serial_resource.c \
 		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/flight_plan.c \
 		$(USER_DIR)/fc/runtime_config.c \
 		$(USER_DIR)/drivers/serial.c \
 		$(USER_DIR)/drivers/serial_impl.c \
@@ -298,7 +326,10 @@ cli_unittest_SRC := \
 cli_unittest_DEFINES := \
 		USE_OSD= \
 		USE_CLI= \
+		ENABLE_CLI_ABSENT_SETTINGS=1 \
 		USE_MSP_CLI_COMMAND= \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_FLIGHT_PLAN=1 \
 		SystemCoreClock=1000000
 
 cms_unittest_SRC := \
@@ -306,6 +337,17 @@ cms_unittest_SRC := \
 		$(USER_DIR)/cms/cms_menu_saveexit.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/drivers/display.c
+
+
+displayport_msp_unittest_SRC := \
+		$(USER_DIR)/io/displayport_msp.c \
+		$(USER_DIR)/drivers/display.c
+
+displayport_msp_unittest_DEFINES := \
+		USE_MSP_DISPLAYPORT= \
+		USE_OSD= \
+		USE_OSD_HD= \
+		USE_OSD_SD=
 
 
 common_filter_unittest_SRC := \
@@ -390,10 +432,15 @@ flight_imu_unittest_DEFINES := \
 		USE_WING=
 
 
-flight_mixer_unittest :=  \
-		$(USER_DIR)/flight/mixer.c \
-		$(USER_DIR)/flight/servos.c \
-		$(USER_DIR)/common/maths.c
+flight_mixer_unittest_SRC := \
+		$(USER_DIR)/flight/mixer_init.c
+
+flight_mixer_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+ifeq ($(OSFAMILY), macosx)
+flight_mixer_unittest_LDFLAGS := -Wl,-dead_strip
+else
+flight_mixer_unittest_LDFLAGS := -Wl,--gc-sections
+endif
 
 flight_mixer_wing_unittest_SRC := \
 		$(USER_DIR)/flight/mixer.c \
@@ -424,7 +471,16 @@ gps_nmea_unittest_SRC := \
 
 gps_nmea_unittest_DEFINES := \
 		USE_GPS= \
-		USE_GPS_NMEA=
+		USE_GPS_NMEA= \
+		USE_RTC_TIME=
+
+rtc_time_unittest_SRC := \
+		$(USER_DIR)/common/time.c \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/typeconversion.c
+
+rtc_time_unittest_DEFINES := \
+		USE_RTC_TIME=
 
 
 dronecan_gnss_unittest_SRC := \
@@ -525,6 +581,7 @@ osd_unittest_SRC := \
 		$(USER_DIR)/fc/runtime_config.c
 
 osd_unittest_DEFINES := \
+		USE_BLACKBOX= \
 		USE_OSD= \
 		USE_GPS= \
 		USE_RTC_TIME= \
@@ -648,6 +705,13 @@ rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/rx/sumd.c
 
+rx_sbus_unittest_SRC := \
+		$(USER_DIR)/rx/sbus.c \
+		$(USER_DIR)/rx/sbus_channels.c
+
+rx_sbus_unittest_DEFINES := \
+		USE_SBUS_CHANNELS=
+
 rx_udp_unittest_SRC := \
 		$(USER_DIR)/rx/rx.c \
 		$(USER_DIR)/fc/rc_modes.c \
@@ -753,6 +817,12 @@ sitl_attitude_unittest_SRC := \
 sitl_attitude_unittest_INCLUDE_DIRS := \
 		$(ROOT)/src/platform/SIMULATOR
 
+sitl_dshot_unittest_SRC := \
+		$(TEST_DIR)/sitl_dshot_unittest_c.c
+
+sitl_dshot_unittest_INCLUDE_DIRS := \
+		$(ROOT)/src/platform/SIMULATOR
+
 sitl_gyro_unittest_SRC := \
 		$(TEST_DIR)/sitl_gyro_unittest_c.c
 
@@ -812,6 +882,9 @@ telemetry_hott_unittest_SRC := \
 		$(USER_DIR)/telemetry/hott.c \
 		$(USER_DIR)/io/serial_resource.c \
 		$(USER_DIR)/common/gps_conversion.c
+
+telemetry_hott_unittest_DEFINES := \
+		USE_VARIO=
 
 
 telemetry_frsky_hub_unittest_SRC := \
@@ -898,7 +971,7 @@ telemetry_mavlink_guided_unittest_SRC := \
 telemetry_mavlink_guided_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
-		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
 		ENABLE_TELEMETRY_MAVLINK_PARAM=0 \
 		ENABLE_REMOTE_ARM=1 \
 		ENABLE_FLIGHT_PLAN=1 \
@@ -909,6 +982,8 @@ telemetry_mavlink_mission_unittest_C_FLAGS := -ffast-math
 
 telemetry_mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/telemetry/mavlink_frame.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
@@ -926,6 +1001,8 @@ telemetry_mavlink_mission_wing_unittest_C_FLAGS := -ffast-math
 
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/telemetry/mavlink_frame.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/flight_plan.c \
@@ -1155,6 +1232,7 @@ flight_plan_capture_unittest_SRC := \
 
 flight_plan_capture_unittest_DEFINES := \
 		USE_GPS= \
+		USE_TELEMETRY_MAVLINK= \
 		USE_FLIGHT_PLAN= \
 		ENABLE_FLIGHT_PLAN=1
 
@@ -1212,6 +1290,8 @@ mavlink_mission_unittest_C_FLAGS := -ffast-math
 
 mavlink_mission_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/telemetry/mavlink_frame.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/pg/autopilot.c \
@@ -1314,6 +1394,17 @@ vtx_msp_unittest_DEFINES := \
 		USE_VTX_TABLE= \
 		USE_VTX_MSP=
 
+vtx_rtc6705_unittest_SRC := \
+		$(USER_DIR)/drivers/vtx_rtc6705.c
+
+vtx_rtc6705_unittest_DEFINES := \
+		USE_VTX_RTC6705= \
+		USE_VTX_RTC6705_SOFTSPI= \
+		ENABLE_RTC6705_DYNAMIC_POWER_CTRL=1 \
+		USE_SPI= \
+		SPIDEV_COUNT=1 \
+		MAX_SPI_PIN_SEL=1
+
 um32_uart_bidir_unittest_SRC := \
         $(TEST_DIR)/um32_uart_bidir_test.c \
         $(USER_DIR)/drivers/serial_impl.c
@@ -1335,11 +1426,25 @@ um32_adc_unittest_INCLUDE_DIRS := \
         $(TEST_DIR)/um32_adc \
         ../platform/common/stm32
 
+um32_sdio_unittest_SRC := \
+        $(TEST_DIR)/um32_sdio_test.c
+
+um32_sdio_unittest_INCLUDE_DIRS := \
+        $(TEST_DIR)/um32_sdio
+
 pwl_unittest_SRC := \
 		$(USER_DIR)/common/pwl.c
 
 uvarint_unittest_SRC := \
 		$(USER_DIR)/common/uvarint.c
+
+amsl_estimator_unittest_SRC := \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/flight/position.c \
+
+amsl_estimator_unittest_DEFINES := \
+		USE_GPS=
 
 # Please tweak the following variable definitions as needed by your
 # project, except GTEST_HEADERS, which you can use in your own targets
@@ -1651,8 +1756,11 @@ $(OBJECT_DIR)/$1/$(basename $1): $$($1_OBJS) \
 	$(V1) mkdir -p $(dir $$@)
 	$(V1) $(CXX) $(CXX_FLAGS) $(LDFLAGS) $($1_LDFLAGS) $$^ -o $$@
 
+# Start this executable with fresh counters so stale/incompatible coverage
+# data from an earlier build is not merged into the current run.
 test_$1: $(OBJECT_DIR)/$1/$(basename $1)
-	$(V1) $$< $$(EXEC_OPTS) "$(STDOUT)" && echo "running $$@: PASS"
+	$(V1) find "$(OBJECT_DIR)/$1" -type f -name '*.gcda' -delete
+	$(V1) $$< $$(EXEC_OPTS) "$(STDOUT)"
 
 endef
 

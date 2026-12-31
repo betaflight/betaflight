@@ -2,7 +2,12 @@ checks: check-target-independence \
 	check-hosted-independence \
 	check-fastdata-usage-correctness \
 	check-platform-included \
-	check-stale-submodule-paths
+	check-stale-submodule-paths \
+	check-settings-absent
+
+# src/main/cli/settings_absent.inc follows valueTable in settings.c
+check-settings-absent:
+	$(V1) $(PYTHON) src/utils/gen-settings-absent.py --check
 
 check-target-independence:
 	$(V1) for test_target in $(VALID_TARGETS); do \

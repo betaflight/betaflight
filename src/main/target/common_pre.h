@@ -668,9 +668,3 @@
     #define GYRO_COUNT 1
   #endif
 #endif
-
-/* ENABLE CATCH ALLS HERE */
-
-#if defined(USE_OSD_CUSTOM_TEXT) && !defined(ENABLE_OSD_CUSTOM_TEXT)
-#define ENABLE_OSD_CUSTOM_TEXT 1
-#endif
