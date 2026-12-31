@@ -2727,6 +2727,9 @@ bool flightPlanNavIsGuided(void)
 
 bool flightPlanNavIsGuidedLanding(void)
 {
+    if (fp.state == FP_NAV_ABORTED) {
+        return false;
+    }
     if (fp.active && fp.isGuidedLanding) {
         return true;
     }

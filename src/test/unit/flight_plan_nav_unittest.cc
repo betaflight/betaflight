@@ -1590,6 +1590,22 @@ TEST_F(FlightPlanNavTest, GuidedLandingIsReportedFromStaging)
     EXPECT_FALSE(flightPlanNavIsGuidedLanding());
 }
 
+TEST_F(FlightPlanNavTest, AnAbortedGuidedLandingIsNotReportedAsALanding)
+{
+    const waypoint_t land = makeWaypoint(0, 0, 12000, WAYPOINT_TYPE_LAND);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavIsGuidedLanding());
+    g_stubValidXY = false;
+    flightPlanNavUpdate(1000);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    EXPECT_FALSE(flightPlanNavIsGuidedLanding());
+
+    g_stubValidXY = true;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
+    EXPECT_TRUE(flightPlanNavIsGuidedLanding());
+}
+
 TEST_F(FlightPlanNavTest, GuidedPlanReplacingGuidedKeepsThePausedMission)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
