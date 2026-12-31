@@ -378,15 +378,15 @@ static bool bmp388GetUP(baroDev_t *baro)
 // Returns temperature in DegC, resolution is 0.01 DegC. Output value of "5123" equals 51.23 DegC
 static int64_t bmp388CompensateTemperature(uint32_t uncomp_temperature)
 {
-    uint64_t partial_data1;
-    uint64_t partial_data2;
-    uint64_t partial_data3;
+    int64_t partial_data1;
+    int64_t partial_data2;
+    int64_t partial_data3;
     int64_t partial_data4;
     int64_t partial_data5;
     int64_t partial_data6;
     int64_t comp_temp;
 
-    partial_data1 = uncomp_temperature - (256 * bmp388_cal.T1);
+    partial_data1 = (int64_t)uncomp_temperature - (256 * bmp388_cal.T1); // negative below 0 DegC
     partial_data2 = bmp388_cal.T2 * partial_data1;
     partial_data3 = partial_data1 * partial_data1;
     partial_data4 = (int64_t)partial_data3 * bmp388_cal.T3;
@@ -429,7 +429,8 @@ static uint64_t bmp388CompensatePressure(uint32_t uncomp_pressure)
     partial_data2 = bmp388_cal.P10 * t_lin;
     partial_data3 = partial_data2 + (65536 * bmp388_cal.P9);
     partial_data4 = (partial_data3 * uncomp_pressure) / 8192;
-    partial_data5 = (partial_data4 * uncomp_pressure) / 512;
+    // divide by 10 first, as Bosch does: the full product overflows int64_t at low pressure
+    partial_data5 = (((partial_data4 / 10) * uncomp_pressure) / 512) * 10;
     partial_data6 = (int64_t)((uint64_t)uncomp_pressure * (uint64_t)uncomp_pressure);
     partial_data2 = (bmp388_cal.P11 * partial_data6) / 65536;
     partial_data3 = (partial_data2 * uncomp_pressure) / 128;
