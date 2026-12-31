@@ -813,6 +813,29 @@ TEST_F(FlightPlanRescueTest, MissionStartReplacesAFlyingRescue)
     EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
 }
 
+TEST_F(FlightPlanRescueTest, AbortedMissionHandoffDescendsUntilRescueSwitchRelease)
+{
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavStartMission(0));
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    ASSERT_TRUE(flightPlanNavIsFlyingMission());
+
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubMicros += 31'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(FP_ABORT_STALLED, flightPlanNavGetAbortReason());
+
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(g_emergencyDescentActive);
+    flightPlanNavDisengage();
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    EXPECT_FALSE(g_emergencyDescentActive);
+    EXPECT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+}
+
 TEST_F(FlightPlanRescueTest, RescuePlanStatesItsOwnRatesAndNoseBehaviour)
 {
     gpsRescueConfigMutable()->ascendRate = 200;

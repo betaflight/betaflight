@@ -2035,19 +2035,19 @@ void flightPlanNavRescueDescent(bool request, timeUs_t currentTimeUs)
 
 bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs)
 {
+    // A guided command or mission start can replace Rescue while the switch stays on.
+    const bool keepPlan = flightPlanNavIsRescuePlanActive()
+        || (fp.rescueSwitchHeld && !fp.stagedCount && (fp.active || fp.guidedPending || fp.missionStartPending));
+
     if (!requested) {
         fp.rescueSwitchAborted = false;
-    } else if (flightPlanNavIsRescuePlanActive() && fp.state == FP_NAV_ABORTED) {
+    } else if (keepPlan && fp.state == FP_NAV_ABORTED) {
         // Only an abort latches descent. Losing GPS can disengage and discard the plan.
         fp.rescueSwitchAborted = true;
     }
 
-    // A guided command or mission start can replace Rescue while the switch stays on.
     // Recheck a staged Rescue each cycle because the fix can change before engagement.
-    const bool keepPlan = fp.rescueSwitchHeld && !fp.stagedCount
-        && (fp.active || fp.guidedPending || fp.missionStartPending);
-    const bool ready = requested && !fp.rescueSwitchAborted
-        && (keepPlan || flightPlanNavIsRescuePlanActive() || flightPlanNavStageRescuePlan());
+    const bool ready = requested && !fp.rescueSwitchAborted && (keepPlan || flightPlanNavStageRescuePlan());
     fp.rescueSwitchHeld = ready;
     if (!ready && !failsafeAutopilot) {
         fp.stagedCount = 0;
