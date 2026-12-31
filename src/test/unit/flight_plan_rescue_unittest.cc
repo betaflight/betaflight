@@ -660,8 +660,14 @@ TEST_F(FlightPlanRescueTest, HeldRescueDoesNotAddAnotherClimbAfterGpsLoss)
         EXPECT_NEAR(g_lastTarget.targetEfM.z, altitudeCm > 1000 ? 12.0f : 10.0f, 0.01f);
     }
 
-    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    stateFlags &= ~GPS_FIX;
     flightPlanNavDisengage();
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    ASSERT_TRUE(flightPlanNavIsRescueDescentActive());
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
+
+    stateFlags |= GPS_FIX;
     ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 22.0f, 0.01f);
@@ -825,6 +831,40 @@ TEST_F(FlightPlanRescueTest, FailsafeResumesOnlyTheMissionItWasContinuing)
     flightPlanNavDisengage();
     EXPECT_TRUE(flightPlanNavIsMissionPaused());
     EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+}
+
+TEST_F(FlightPlanRescueTest, FailsafeResumesAfterGpsLossButNotAfterPositionLossAlone)
+{
+    autopilotConfigMutable()->rxLossPolicy = AP_RX_LOSS_CONTINUE;
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(0, metresToLonUnits(115), 12000, WAYPOINT_TYPE_FLYOVER);
+    ASSERT_TRUE(flightPlanNavStartMission(1));
+    flightPlanNavEngage();
+    ASSERT_EQ(1, flightPlanNavGetMissionIndex());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    g_stubCanRecover = true;
+
+    g_stubValidXY = false;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(FP_ABORT_ESTIMATOR, flightPlanNavGetAbortReason());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    g_stubValidXY = true;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(FP_NAV_ABORTED, flightPlanNavGetState());
+
+    g_stubValidXY = false;
+    stateFlags &= ~GPS_FIX;
+    flightPlanNavDisengage();
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    stateFlags |= GPS_FIX;
+    g_stubValidXY = true;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_EQ(FP_NAV_TARGETING, flightPlanNavGetState());
+    EXPECT_EQ(1, flightPlanNavGetMissionIndex());
+    EXPECT_NEAR(g_lastTarget.targetEfM.x, 115.0f, 0.1f);
 }
 
 TEST_F(FlightPlanRescueTest, FailsafeRecoveryBeforeEngagementPreservesGuidedPlan)

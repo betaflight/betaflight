@@ -306,8 +306,8 @@ static struct {
     bool rescueSwitchAborted;    // that plan aborted: descend until the switch is released
     bool failsafeContinueMission; // failsafe owned the stored mission before disengagement
 #ifndef USE_WING
-    bool rescueSwitchReturning;
-    int32_t rescueSwitchReturnAltCm;
+    bool rescueSwitchReturning;      // a held Rescue has a saved return altitude for its next plan
+    int32_t rescueSwitchReturnAltCm; // saved altitude in cm above mean sea level
 #endif
     bool rescueDescentActive;   // altitude-only fallback descent (no executor)
 #endif
@@ -2045,17 +2045,21 @@ bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, tim
     const bool keepPlan = (flightPlanNavIsRescuePlanActive() && fp.state != FP_NAV_ABORTED)
         || (fp.rescueSwitchHeld && !fp.stagedCount && (fp.active || fp.guidedPending || fp.missionStartPending));
 
+#ifdef USE_WING
+    const bool positionExpired = false; // wings already ride out brief position losses
+#else
+    // XY can expire before GPS_FIX clears.
+    const bool positionExpired = fp.state == FP_NAV_ABORTED && fp.abortReason == FP_ABORT_ESTIMATOR;
+#endif
+
     if (!requested) {
         fp.rescueSwitchAborted = false;
     } else if (keepPlan && fp.state == FP_NAV_ABORTED) {
-#ifndef USE_WING
-        // XY can expire before GPS_FIX clears. Let disengagement save the climb target
-        // before retrying this Rescue, even if XY has already recovered.
-        if (flightPlanNavIsRescuePlanActive() && fp.abortReason == FP_ABORT_ESTIMATOR) {
+        // Let disengagement save the climb target before retrying this Rescue.
+        if (positionExpired && flightPlanNavIsRescuePlanActive()) {
             flightPlanNavRescueDescent(true, currentTimeUs);
             return false;
         }
-#endif
         fp.rescueSwitchAborted = true;
     }
 
@@ -2086,7 +2090,10 @@ bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, tim
 
     // A paused mission alone is insufficient: a failsafe Rescue can interrupt a mission too.
     if (fp.active || fp.stagedCount) {
-        fp.failsafeContinueMission = (missionRunning() || missionReturning()) && fp.state != FP_NAV_ABORTED
+        // Keep the same mission eligible if GPS loss subsequently disengages it.
+        const bool keepMission = positionExpired && fp.failsafeContinueMission;
+        fp.failsafeContinueMission = (missionRunning() || missionReturning())
+            && (fp.state != FP_NAV_ABORTED || keepMission)
             && autopilotConfig()->rxLossPolicy == AP_RX_LOSS_CONTINUE;
         return true;
     }
