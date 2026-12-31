@@ -1486,6 +1486,9 @@
 #if !(defined(USE_OSD) && defined(USE_MSP_DISPLAYPORT))
     0x09d1, // osd_sys_fan_speed_pos
 #endif
+#if !(defined(USE_OSD) && ENABLE_OSD_ELEMENT_ALIGNMENT)
+    0x8fcf, // osd_alignments
+#endif
 #if !defined(USE_OSD)
     0x6ace, // osd_stat_bitmask
 #endif

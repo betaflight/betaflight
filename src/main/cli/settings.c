@@ -1838,8 +1838,7 @@ const clivalue_t valueTable[] = {
 #endif
 
 #if ENABLE_OSD_ELEMENT_ALIGNMENT
-    { PARAM_NAME_OSD_ALIGNMENTS,    VAR_UINT32 | MASTER_VALUE | MODE_ARRAY,
-      .config.array.length = OSD_ALIGNMENT_WORDS, PG_OSD_CONFIG, offsetof(osdConfig_t, item_alignment) },
+    { PARAM_NAME_OSD_ALIGNMENTS, VAR_UINT32 | MASTER_VALUE | MODE_ARRAY, .config.array.length = OSD_ALIGNMENT_WORDS, PG_OSD_CONFIG, offsetof(osdConfig_t, item_alignment) },
 #endif
 
     // OSD stats enabled flags are stored as bitmapped values inside a 32bit parameter
