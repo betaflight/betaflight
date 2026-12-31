@@ -2467,7 +2467,9 @@ extern "C" {
         return length;
     }
 
-    uint32_t mspSerialTxBytesFree(void) { return UINT32_MAX; }
+    uint32_t mspSerialTxBytesFree(serialPortIdentifier_e) { return UINT32_MAX; }
+    mspDescriptor_t getMspSerialPortDescriptor(const serialPortIdentifier_e) { return 0; }
+    uint8_t debugMode;
 
     void beeperConfirmationBeeps(uint8_t) {}
 
