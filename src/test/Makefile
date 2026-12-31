@@ -299,6 +299,12 @@ blackbox_sdcard_unittest_SRC :=  \
 blackbox_sdcard_unittest_DEFINES := \
 		USE_SDCARD=
 
+blackbox_virtual_unittest_SRC := \
+		$(USER_DIR)/blackbox/blackbox_virtual.c
+
+blackbox_virtual_unittest_C_FLAGS := \
+		-Dreaddir=blackboxVirtualTestReadDir
+
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/cli/settings_value.c \
@@ -323,6 +329,7 @@ cli_unittest_DEFINES := \
 		USE_OSD= \
 		USE_CLI= \
 		USE_VTX_TABLE= \
+		ENABLE_CLI_ABSENT_SETTINGS=1 \
 		USE_MSP_CLI_COMMAND= \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_FLIGHT_PLAN=1 \
@@ -333,6 +340,17 @@ cms_unittest_SRC := \
 		$(USER_DIR)/cms/cms_menu_saveexit.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/drivers/display.c
+
+
+displayport_msp_unittest_SRC := \
+		$(USER_DIR)/io/displayport_msp.c \
+		$(USER_DIR)/drivers/display.c
+
+displayport_msp_unittest_DEFINES := \
+		USE_MSP_DISPLAYPORT= \
+		USE_OSD= \
+		USE_OSD_HD= \
+		USE_OSD_SD=
 
 
 common_filter_unittest_SRC := \
@@ -456,7 +474,16 @@ gps_nmea_unittest_SRC := \
 
 gps_nmea_unittest_DEFINES := \
 		USE_GPS= \
-		USE_GPS_NMEA=
+		USE_GPS_NMEA= \
+		USE_RTC_TIME=
+
+rtc_time_unittest_SRC := \
+		$(USER_DIR)/common/time.c \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/typeconversion.c
+
+rtc_time_unittest_DEFINES := \
+		USE_RTC_TIME=
 
 
 dronecan_gnss_unittest_SRC := \
@@ -681,6 +708,13 @@ rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/rx/sumd.c
 
+rx_sbus_unittest_SRC := \
+		$(USER_DIR)/rx/sbus.c \
+		$(USER_DIR)/rx/sbus_channels.c
+
+rx_sbus_unittest_DEFINES := \
+		USE_SBUS_CHANNELS=
+
 rx_udp_unittest_SRC := \
 		$(USER_DIR)/rx/rx.c \
 		$(USER_DIR)/fc/rc_modes.c \
@@ -851,6 +885,9 @@ telemetry_hott_unittest_SRC := \
 		$(USER_DIR)/telemetry/hott.c \
 		$(USER_DIR)/io/serial_resource.c \
 		$(USER_DIR)/common/gps_conversion.c
+
+telemetry_hott_unittest_DEFINES := \
+		USE_VARIO=
 
 
 telemetry_frsky_hub_unittest_SRC := \

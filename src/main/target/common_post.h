@@ -903,10 +903,9 @@ extern struct linker_symbol __fontdata_end;
 // USE_GPS in target.h which is included after common_pre.h. USE_GPS_RESCUE
 // additionally requires USE_ACC to match the earlier "!USE_ACC undef"
 // invariant; re-apply USE_CMS_GPS_RESCUE_MENU gating afterwards.
+// Add USE_GPS_NMEA for targets that support NMEA protocol
+// to be able to use it at flight time
 #ifdef USE_GPS
-#if !defined(USE_GPS_NMEA)
-#define USE_GPS_NMEA
-#endif
 #if !defined(USE_GPS_UBLOX)
 #define USE_GPS_UBLOX
 #endif
@@ -983,6 +982,11 @@ extern struct linker_symbol __fontdata_end;
 // to VDD/float, where forcing BOOT_SEL=1 would land in DFU on every boot.
 #if !defined(ENABLE_BOOT0_PIN_SELECT)
 #define ENABLE_BOOT0_PIN_SELECT 1
+#endif
+
+// "set" of a setting that is not in this build is a note, not an error
+#if !defined(ENABLE_CLI_ABSENT_SETTINGS)
+#define ENABLE_CLI_ABSENT_SETTINGS 1
 #endif
 
 #if defined(USE_OSD_CUSTOM_TEXT) && !defined(ENABLE_OSD_CUSTOM_TEXT)
