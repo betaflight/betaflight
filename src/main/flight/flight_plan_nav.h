@@ -160,8 +160,8 @@ void flightPlanNavMissionChanged(void);
 // caller then degrades to an altitude-only landing.
 bool flightPlanNavStageRescuePlan(void);
 // Call every RX cycle, even with the switch off. Returns true when the autopilot has a plan to fly.
-// A switch request without a usable plan starts altitude-only descent. Only an abort latches it
-// until release. Releasing the switch cancels a pending Rescue unless failsafe owns it.
+// Without a usable plan, descend on altitude alone. A multirotor Rescue retries after XY loss.
+// Other aborts latch descent until release, which cancels a pending Rescue unless failsafe owns it.
 // Failsafe handles its own fallback. Once the link returns it can resume the mission it was continuing.
 bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs);
 bool flightPlanNavIsRescuePlanActive(void);

@@ -700,18 +700,46 @@ TEST_F(FlightPlanRescueTest, FreshSwitchRequestReplacesAbortedFailsafeRescue)
     EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
 }
 
-TEST_F(FlightPlanRescueTest, AbortedRescueWaitsForSwitchRelease)
+TEST_F(FlightPlanRescueTest, HeldRescueRecoversWhenPositionExpiresBeforeGpsFix)
 {
     ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     g_stubValidXY = false;
     g_stubMicros += 100'000;
     flightPlanNavUpdate(g_stubMicros);
-    ASSERT_EQ(FP_NAV_ABORTED, flightPlanNavGetState());
+    ASSERT_EQ(FP_ABORT_ESTIMATOR, flightPlanNavGetAbortReason());
+    ASSERT_TRUE(stateFlags & GPS_FIX);
+
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
+    flightPlanNavDisengage();
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+
+    g_stubValidXY = true;
+    g_stubAltitudeCm = 500;
+    g_stubMaxAltitudeCm = 500;
+    gpsSol.llh.altCm += 500;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+    EXPECT_NEAR(g_lastTarget.targetEfM.z, 10.0f, 0.01f);
+}
+
+TEST_F(FlightPlanRescueTest, StalledRescueWaitsForSwitchRelease)
+{
+    g_stubEstimate.position.v[ENU_E] = 30.0f * 100.0f;
+    attitude.values.yaw = 2700; // facing home
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    triggerReached();
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubMicros += 31'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(FP_ABORT_STALLED, flightPlanNavGetAbortReason());
 
     EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavDisengage();
-    g_stubValidXY = true;
     EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
     flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);

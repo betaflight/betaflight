@@ -2048,7 +2048,14 @@ bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, tim
     if (!requested) {
         fp.rescueSwitchAborted = false;
     } else if (keepPlan && fp.state == FP_NAV_ABORTED) {
-        // Only an abort latches descent. Losing GPS can disengage and discard the plan.
+#ifndef USE_WING
+        // XY can expire before GPS_FIX clears. Let disengagement save the climb target
+        // before retrying this Rescue, even if XY has already recovered.
+        if (flightPlanNavIsRescuePlanActive() && fp.abortReason == FP_ABORT_ESTIMATOR) {
+            flightPlanNavRescueDescent(true, currentTimeUs);
+            return false;
+        }
+#endif
         fp.rescueSwitchAborted = true;
     }
 
