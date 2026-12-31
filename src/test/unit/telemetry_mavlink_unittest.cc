@@ -196,6 +196,10 @@ extern "C" {
     static armingDisableFlags_e armingDisableFlags;
     armingDisableFlags_e getArmingDisableFlags(void) { return armingDisableFlags; }
     bool isArmingDisabled(void) { return armingDisableFlags != 0; }
+    void setArmingDisabled(armingDisableFlags_e flag)
+    {
+        armingDisableFlags = (armingDisableFlags_e)(armingDisableFlags | flag);
+    }
     const char *getArmingDisableFlagName(armingDisableFlags_e flag)
     {
         switch (flag) {
@@ -1113,6 +1117,25 @@ TEST_F(MavlinkTelemetryTest, DisarmIsAlwaysAccepted)
     EXPECT_EQ(disarmCalls, 1);
     EXPECT_EQ(lastDisarmReason, DISARM_REASON_SERIAL_COMMAND);
     EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(MavlinkTelemetryTest, DisarmWithArmSwitchOnNeedsSwitchCycle)
+{
+    // IS_RC_MODE_ACTIVE() in this test reads overrideMask
+    overrideMask = 1u << BOXARM;
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    // The arm switch is still on. It must not arm again at the next RC frame.
+    EXPECT_TRUE(getArmingDisableFlags() & ARMING_DISABLED_ARM_SWITCH);
+}
+
+TEST_F(MavlinkTelemetryTest, DisarmWithArmSwitchOffSetsNoBlock)
+{
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_EQ(ackResultFor(MAV_CMD_COMPONENT_ARM_DISARM, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_FALSE(getArmingDisableFlags() & ARMING_DISABLED_ARM_SWITCH);
 }
 
 TEST_F(MavlinkTelemetryTest, ForceDisarmIsAccepted)

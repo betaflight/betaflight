@@ -976,7 +976,11 @@ static uint8_t handleArmDisarm(float param1)
     }
 
     if (arm == 0) {
-        // Disarm is always honoured.
+        // Disarm is always honoured. If the arm switch is on, the pilot must
+        // move it off and on again. If not, the next RC frame arms again.
+        if (IS_RC_MODE_ACTIVE(BOXARM)) {
+            setArmingDisabled(ARMING_DISABLED_ARM_SWITCH);
+        }
         disarm(DISARM_REASON_SERIAL_COMMAND);
         return MAV_RESULT_ACCEPTED;
     }
