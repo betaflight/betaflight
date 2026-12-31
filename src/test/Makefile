@@ -194,6 +194,12 @@ baro_ms5611_unittest_DEFINES := \
                 USE_BARO_MS5611= \
                 USE_BARO_SPI_MS5611=
 
+baro_qmp6988_unittest_SRC := \
+		$(USER_DIR)/drivers/barometer/barometer_qmp6988.c
+
+baro_qmp6988_unittest_DEFINES := \
+                USE_BARO_QMP6988=
+
 accgyro_spi_icm426xx_unittest_SRC := \
 		$(USER_DIR)/drivers/accgyro/accgyro_spi_icm426xx.c
 
