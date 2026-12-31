@@ -255,6 +255,7 @@ static struct {
     flightPlanNavState_e state;
     uint8_t currentIndex;
     uint8_t missionIndex;       // where the stored mission resumes after it is left
+    uint8_t missionRevision;    // changes with the stored mission and with the waypoint it resumes at
     bool missionPaused;         // the stored mission was left before it completed
     uint16_t speedOverrideCmS;  // 0: legs fly their own speed
     timeUs_t holdStartUs;
@@ -456,6 +457,7 @@ static float yawRateCapBeforeDps(uint8_t index)
 
 static void setMissionIndex(uint8_t index)
 {
+    fp.missionRevision++;
     fp.missionIndex = index;
     fp.missionMod = (fpModifiers_t){ .yawRateCapDps = yawRateCapBeforeDps(index) };
 }
@@ -2745,19 +2747,38 @@ static void restartMissionAt(uint8_t index)
     dispatchWaypoint();
 }
 
+static void flyMissionFromMissionIndex(void)
+{
+    flightPlanNavCancelGuided();
+    leaveRescuePlan();
+    if (fp.active) {
+        restartMissionAt(fp.missionIndex);
+    } else {
+        fp.missionStartPending = true;
+    }
+}
+
 bool flightPlanNavStartMission(uint8_t index)
 {
     if (index >= flightPlanConfig()->waypointCount || !flightPlanNavMayReplacePlan()) {
         return false;
     }
     setMissionIndex(index);
-    flightPlanNavCancelGuided();
-    leaveRescuePlan();
-    if (fp.active) {
-        restartMissionAt(index);
-    } else {
-        fp.missionStartPending = true;
+    flyMissionFromMissionIndex();
+    return true;
+}
+
+bool flightPlanNavContinueMission(void)
+{
+    if (flightPlanConfig()->waypointCount == 0 || !flightPlanNavMayReplacePlan()) {
+        return false;
     }
+    // An aborted mission was not left yet, so its leg is not remembered
+    rememberMissionIndex();
+    if (fp.missionIndex >= flightPlanConfig()->waypointCount) {
+        setMissionIndex(0);
+    }
+    flyMissionFromMissionIndex();
     return true;
 }
 
@@ -2800,6 +2821,11 @@ void flightPlanNavLeaveGuided(void)
 uint8_t flightPlanNavGetMissionIndex(void)
 {
     return missionRunning() ? fp.currentIndex : fp.missionIndex;
+}
+
+uint8_t flightPlanNavGetMissionRevision(void)
+{
+    return fp.missionRevision;
 }
 
 bool flightPlanNavIsMissionPaused(void)
