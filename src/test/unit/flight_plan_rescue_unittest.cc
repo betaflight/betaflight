@@ -867,6 +867,27 @@ TEST_F(FlightPlanRescueTest, FailsafeResumesAfterGpsLossButNotAfterPositionLossA
     EXPECT_NEAR(g_lastTarget.targetEfM.x, 115.0f, 0.1f);
 }
 
+TEST_F(FlightPlanRescueTest, FailsafeDoesNotResumeAStalledMissionAfterGpsLoss)
+{
+    autopilotConfigMutable()->rxLossPolicy = AP_RX_LOSS_CONTINUE;
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    flightPlanNavEngage();
+    g_stubCanRecover = true;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+
+    flightPlanNavUpdate(g_stubMicros);
+    g_stubMicros += 31'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(FP_ABORT_STALLED, flightPlanNavGetAbortReason());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+
+    stateFlags &= ~GPS_FIX;
+    flightPlanNavDisengage();
+    stateFlags |= GPS_FIX;
+    ASSERT_TRUE(flightPlanNavIsMissionPaused());
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+}
+
 TEST_F(FlightPlanRescueTest, FailsafeRecoveryBeforeEngagementPreservesGuidedPlan)
 {
     waypoint_t hold = {};
