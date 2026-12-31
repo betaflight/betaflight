@@ -159,6 +159,9 @@ void flightPlanNavMissionChanged(void);
 // a craft stopping near home has no heading to hold its position with — the
 // caller then degrades to an altitude-only landing.
 bool flightPlanNavStageRescuePlan(void);
+// Returns true when the Rescue switch or failsafe has a plan to fly.
+// Failsafe can continue an active plan or engage a staged Rescue.
+bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs);
 bool flightPlanNavIsRescuePlanActive(void);
 
 // Altitude-only emergency descent for a switch-invoked rescue that cannot stage

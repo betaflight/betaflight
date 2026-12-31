@@ -598,6 +598,132 @@ TEST_F(FlightPlanRescueTest, RescueKeepsItsGroundSpeedAboveMaxVelocity)
     EXPECT_NEAR(g_lastTarget.cruiseSpeedMps, 7.5f, 0.01f);
 }
 
+TEST_F(FlightPlanRescueTest, HeldRescueRestagesAfterFixLossInsteadOfStartingStoredMission)
+{
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    g_stubEstimate.position.v[ENU_E] = 30.0f * 100.0f;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 1);
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+
+    stateFlags &= ~GPS_FIX;
+    flightPlanNavDisengage();
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
+
+    stateFlags |= GPS_FIX;
+    gpsSol.llh.lon = metresToLonUnits(40);
+    g_stubEstimate.position.v[ENU_E] = 40.0f * 100.0f;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+    ASSERT_TRUE(g_lastTarget.valid);
+    EXPECT_NEAR(g_lastTarget.targetEfM.x, 40.0f, 0.1f);
+}
+
+TEST_F(FlightPlanRescueTest, FixLossWhileWaitingForEngagementStartsDescent)
+{
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    stateFlags &= ~GPS_FIX;
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
+
+    stateFlags |= GPS_FIX;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+}
+
+TEST_F(FlightPlanRescueTest, AbortedRescueWaitsForSwitchRelease)
+{
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    g_stubValidXY = false;
+    g_stubMicros += 100'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(FP_NAV_ABORTED, flightPlanNavGetState());
+
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavDisengage();
+    g_stubValidXY = true;
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    EXPECT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+}
+
+TEST_F(FlightPlanRescueTest, CancellationOrDisarmBeforeEngagementLeavesTheStoredMission)
+{
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    for (bool disarm : {false, true}) {
+        ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+        if (disarm) {
+            flightPlanNavResetFlight();
+        } else {
+            flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+        }
+        flightPlanNavEngage();
+        ASSERT_TRUE(flightPlanNavIsFlyingMission());
+        ASSERT_TRUE(g_lastTarget.valid);
+        EXPECT_NEAR(g_lastTarget.targetEfM.x, 85.0f, 0.1f);
+        flightPlanNavDisengage();
+    }
+}
+
+TEST_F(FlightPlanRescueTest, SwitchOffPreservesPendingFailsafeAndFlyingRescue)
+{
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros);
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+}
+
+TEST_F(FlightPlanRescueTest, FailsafeCannotStartTheStoredMissionAfterRescueDisengages)
+{
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+
+    stateFlags &= ~GPS_FIX;
+    flightPlanNavDisengage();
+    stateFlags |= GPS_FIX;
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    EXPECT_FALSE(flightPlanNavIsRescueDescentActive());
+}
+
+TEST_F(FlightPlanRescueTest, FailsafeCanContinueAnActiveMission)
+{
+    addWaypoint(0, metresToLonUnits(85), 12000, WAYPOINT_TYPE_FLYOVER);
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    EXPECT_NEAR(g_lastTarget.targetEfM.x, 85.0f, 0.1f);
+}
+
+TEST_F(FlightPlanRescueTest, FailsafeRecoveryBeforeEngagementPreservesGuidedPlan)
+{
+    waypoint_t hold = {};
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    hold.duration = UINT16_MAX;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    flightPlanNavEngage();
+    EXPECT_TRUE(flightPlanNavIsGuided());
+}
+
 TEST_F(FlightPlanRescueTest, StagedRescueBeatsStagedGuided)
 {
     addWaypoint(500000, 500000, 99999, WAYPOINT_TYPE_FLYOVER);
@@ -606,8 +732,9 @@ TEST_F(FlightPlanRescueTest, StagedRescueBeatsStagedGuided)
     hold.type = WAYPOINT_TYPE_HOLD;
     hold.duration = UINT16_MAX;
     ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
-    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
 
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
     EXPECT_FALSE(flightPlanNavIsGuided());
@@ -621,15 +748,17 @@ TEST_F(FlightPlanRescueTest, GuidedPlanAndMissionStartGiveWayToAStagedRescueOnly
     hold.type = WAYPOINT_TYPE_HOLD;
     hold.duration = UINT16_MAX;
 
-    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
     EXPECT_TRUE(flightPlanNavIsGuided());
 
     flightPlanNavDisengage();
-    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     ASSERT_TRUE(flightPlanNavStartMission(0));
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
     EXPECT_TRUE(flightPlanNavIsFlyingMission());
@@ -638,7 +767,7 @@ TEST_F(FlightPlanRescueTest, GuidedPlanAndMissionStartGiveWayToAStagedRescueOnly
 TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescueOnceItHasAHeading)
 {
     addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
-    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     g_stubHeadingValid = false;
     triggerReached();
@@ -656,6 +785,7 @@ TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescueOnceItHasAHeading)
     g_stubHeadingValid = true;
     EXPECT_TRUE(flightPlanNavMayReplacePlan());
     ASSERT_TRUE(flightPlanNavSetGuidedPlan(&land, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
 
     EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
     EXPECT_TRUE(flightPlanNavIsGuided());
@@ -667,15 +797,20 @@ TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescueOnceItHasAHeading)
 TEST_F(FlightPlanRescueTest, MissionStartReplacesAFlyingRescue)
 {
     addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);
-    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
 
     ASSERT_TRUE(flightPlanNavStartMission(0));
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
 
     EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
     EXPECT_TRUE(flightPlanNavIsFlyingMission());
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
 }
 
 TEST_F(FlightPlanRescueTest, RescuePlanStatesItsOwnRatesAndNoseBehaviour)

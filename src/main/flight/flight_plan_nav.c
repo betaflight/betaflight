@@ -301,6 +301,8 @@ static struct {
     bool rescueHeadingTrusted;  // the IMU trusts its heading now, since rescueHeadingTrustedUs
     timeUs_t rescueHeadingTrustedUs;
     timeUs_t rescueHeadingOffCourseUs;  // last seen off the course
+    bool rescueSwitchHeld;
+    bool rescueSwitchAborted;
     bool rescueDescentActive;   // altitude-only fallback descent (no executor)
 #endif
 
@@ -2031,6 +2033,31 @@ void flightPlanNavRescueDescent(bool request, timeUs_t currentTimeUs)
 #endif
 }
 
+bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs)
+{
+    if (!requested) {
+        fp.rescueSwitchAborted = false;
+    } else if (flightPlanNavIsRescuePlanActive() && fp.state == FP_NAV_ABORTED) {
+        // Only an abort latches descent. Losing GPS can disengage and discard the plan.
+        fp.rescueSwitchAborted = true;
+    }
+
+    // A guided command or mission start can replace Rescue while the switch stays on.
+    // Recheck a staged Rescue each cycle because the fix can change before engagement.
+    const bool keepPlan = fp.rescueSwitchHeld && !fp.stagedCount
+        && (fp.active || fp.guidedPending || fp.missionStartPending);
+    const bool ready = requested && !fp.rescueSwitchAborted
+        && (keepPlan || flightPlanNavIsRescuePlanActive() || flightPlanNavStageRescuePlan());
+    fp.rescueSwitchHeld = ready;
+    if (!ready && !failsafeAutopilot) {
+        fp.stagedCount = 0;
+    }
+    flightPlanNavRescueDescent(requested && !ready, currentTimeUs);
+
+    // After disengagement, a fresh engage without a staged Rescue would start the stored mission.
+    return failsafeAutopilot ? fp.active || fp.stagedCount > 0 : ready;
+}
+
 bool flightPlanNavIsRescueDescentActive(void)
 {
     return fp.rescueDescentActive;
@@ -2473,6 +2500,8 @@ void flightPlanNavInit(void)
     fp.rescueBlindClimb = false;
     fp.rescueClimbed = false;
     fp.rescueHeadingHold = false;
+    fp.rescueSwitchHeld = false;
+    fp.rescueSwitchAborted = false;
     fp.rescueDescentActive = false;
     altHoldSetEmergencyDescent(false, 0.0f);
 #endif
@@ -2836,6 +2865,11 @@ void flightPlanNavResetFlight(void)
     if (fp.active) {
         flightPlanNavDisengage();
     }
+#if ENABLE_RESCUE_PLAN
+    fp.stagedCount = 0;
+    fp.rescueSwitchHeld = false;
+    fp.rescueSwitchAborted = false;
+#endif
     resetMission();
     fp.speedOverrideCmS = 0;
     fp.missionStartPending = false;
