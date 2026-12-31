@@ -109,7 +109,7 @@ STATIC_ASSERT((ENABLE_GAZEBO_BRIDGE) == 0 || (ENABLE_GAZEBO_BRIDGE) == 1,
 uint32_t SystemCoreClock;
 
 #if ENABLE_SITL_RPM
-STATIC_ASSERT(offsetof(fdm_packet, motor_period_us) == 192 && sizeof(fdm_packet) == 208, sitl_motor_period_layout);
+STATIC_ASSERT(offsetof(fdm_packet, motor_period_us) == 192 && sizeof(fdm_packet) == 224, sitl_motor_period_layout);
 static sitlDshotSample_t dshotSample;
 static bool dshotBidir;
 #endif // ENABLE_SITL_RPM
@@ -364,7 +364,7 @@ static void recordFdmPacket(const fdm_packet *pkt, int size, uint64_t nowUs)
     UNUSED(pkt);
     UNUSED(size);
 #if ENABLE_SITL_RPM
-    sitlDshotReceive(&dshotSample, size == sizeof(*pkt) ? pkt->motor_period_us : NULL,
+    sitlDshotReceive(&dshotSample, pkt->motor_period_us, size - (int)FDM_PACKET_SIZE_LEGACY,
         nowUs > lastFdmRealUs + SITL_FDM_TIMEOUT_US);
 #endif // ENABLE_SITL_RPM
     lastFdmRealUs = nowUs;
@@ -1012,9 +1012,9 @@ static void setDshotTelemetryActive(bool active, bool reset)
         dshotCleanTelemetryData();
         memset(dshotTelemetryQuality, 0, sizeof(dshotTelemetryQuality));
         for (unsigned i = 0; i < dshotMotorCount; i++) {
-            DEBUG_SET(DEBUG_RPM_FILTER, i, 0);  //!< [index:0..3] Motor {1|2|3|4} Frequency [unit:Hz]
-            DEBUG_SET(DEBUG_DSHOT_RPM_TELEMETRY, i, 0);  //!< [index:0..3] Motor {1|2|3|4} [unit:100eRPM]
-            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, 0);  //!< [index:0..3] Motor {1|2|3|4} Invalid [unit:%]
+            DEBUG_SET(DEBUG_RPM_FILTER, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Frequency [unit:Hz]
+            DEBUG_SET(DEBUG_DSHOT_RPM_TELEMETRY, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} [unit:100eRPM]
+            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Invalid [unit:%]
         }
         initDshotTelemetry(gyro.targetLooptime);
         rpmFilterInit(rpmFilterConfig(), gyro.targetLooptime);
@@ -1181,7 +1181,7 @@ static bool dshotDecodeTelemetry(void)
     pthread_mutex_unlock(&clockLock);
     if (sample.pending) {
         // A legacy sender supplies no telemetry. Do not require it for arming.
-        setDshotTelemetryActive(sample.present, sample.reset);
+        setDshotTelemetryActive(sample.motorCount && sample.motorCount >= dshotMotorCount, sample.reset);
     }
     if (!useDshotTelemetry) {
         return false;

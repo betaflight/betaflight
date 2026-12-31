@@ -50,25 +50,25 @@ static inline uint16_t sitlDshotPeriod(float periodUs)
     return (exponent << 9) | mantissa;
 }
 
-#define SITL_DSHOT_MOTORS 4
+#define SITL_DSHOT_MOTORS 8
 
 typedef struct {
     uint16_t period[SITL_DSHOT_MOTORS];
     bool pending;
-    bool present;
+    uint8_t motorCount;
     bool reset;
 } sitlDshotSample_t;
 
-static inline void sitlDshotReceive(sitlDshotSample_t *sample, const float *periodUs, bool reconnect)
+static inline void sitlDshotReceive(sitlDshotSample_t *sample, const float *periodUs, int bytes, bool reconnect)
 {
     sample->pending = true;
-    sample->present = periodUs != NULL;
+    // Only complete four- or eight-motor extensions carry telemetry.
+    const bool complete = bytes == 4 * sizeof(float) || bytes == SITL_DSHOT_MOTORS * sizeof(float);
+    sample->motorCount = complete ? bytes / sizeof(float) : 0;
     // A newer packet can arrive before the motor task sees the disconnect.
-    sample->reset |= reconnect || !periodUs;
-    if (periodUs) {
-        for (unsigned i = 0; i < SITL_DSHOT_MOTORS; i++) {
-            sample->period[i] = sitlDshotPeriod(periodUs[i]);
-        }
+    sample->reset |= reconnect || !sample->motorCount;
+    for (unsigned i = 0; i < sample->motorCount; i++) {
+        sample->period[i] = sitlDshotPeriod(periodUs[i]);
     }
 }
 

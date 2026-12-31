@@ -315,7 +315,7 @@ typedef struct {
     double pitot_pressure;              // Pa, along the nose
     double magnetic_field_xyz[3];       // gauss, FRD body frame; 0, 0, 0: not simulated
 #if ENABLE_SITL_RPM
-    float motor_period_us[4];           // Electrical period in motor order, zero when stopped, NaN if unavailable
+    float motor_period_us[8];           // Electrical period in motor order, zero when stopped, NaN if unavailable
 #endif // ENABLE_SITL_RPM
 } fdm_packet;
 
