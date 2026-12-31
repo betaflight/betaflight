@@ -96,6 +96,16 @@ uint16_t prepareDshotPacket(dshotProtocolControl_t *pcb);
 extern bool useDshotTelemetry;
 extern uint8_t dshotMotorCount;
 
+static inline bool isDshotTelemetryConfigured(void)
+{
+#if ENABLE_DYNAMIC_DSHOT_TELEMETRY
+    // A simulator can start sending telemetry after the OSD and Blackbox are initialized.
+    return motorConfig()->dev.useDshotTelemetry;
+#else
+    return useDshotTelemetry;
+#endif
+}
+
 bool dshotPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig);
 
 #ifdef USE_DSHOT_TELEMETRY

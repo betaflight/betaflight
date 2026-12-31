@@ -77,10 +77,12 @@ TEST(SitlDshotUnittest, EightMotorPacketRequiresCompleteExtension)
         EXPECT_EQ(100 + 10 * i, sample.period[i]);
     }
 
+    ASSERT_FALSE(sample.reset);
     for (int bytes : { -8, 15, 17, 24, 31, 33 }) {
-        sitlDshotReceive(&sample, periods, bytes, false);
-        EXPECT_EQ(0, sample.motorCount);
-        EXPECT_TRUE(sample.reset);
+        auto invalid = sample;
+        sitlDshotReceive(&invalid, periods, bytes, false);
+        EXPECT_EQ(0, invalid.motorCount);
+        EXPECT_TRUE(invalid.reset);
     }
 }
 
