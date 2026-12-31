@@ -153,10 +153,17 @@ static int grab(displayPort_t *displayPort)
     return heartbeat(displayPort);
 }
 
+static bool canShadow(void)
+{
+    return displayPortProfileMsp()->sendChanges && mspDisplayPort.cols <= MSP_DP_COLS && mspDisplayPort.rows <= MSP_DP_ROWS;
+}
+
 static bool shadowed(void)
 {
     static bool wasShadowed;
-    const bool shadow = displayPortProfileMsp()->sendChanges && mspDisplayPort.cols <= MSP_DP_COLS && mspDisplayPort.rows <= MSP_DP_ROWS;
+    const bool shadow = canShadow();
+
+    mspDisplayPort.maxStringLength = shadow ? mspDisplayPort.cols : MSP_DP_WRITE_MAX;
 
     // The commands sent as they came did not go into the copy: the goggles are cleared and sent the whole screen
     if (shadow && !wasShadowed) {
@@ -167,7 +174,6 @@ static bool shadowed(void)
 
     return shadow;
 }
-
 // A DJI O3 Air Unit polls on the display's port
 static bool isDjiO3(void)
 {
@@ -771,7 +777,6 @@ static const displayPortVTable_t mspDisplayPortVTable = {
 displayPort_t *displayPortMspInit(void)
 {
     displayInit(&mspDisplayPort, &mspDisplayPortVTable, DISPLAYPORT_DEVICE_TYPE_MSP);
-    mspDisplayPort.maxStringLength = MSP_DP_WRITE_MAX;
 
     if (displayPortProfileMsp()->useDeviceBlink) {
         mspDisplayPort.useDeviceBlink = true;
@@ -796,6 +801,7 @@ displayPort_t *displayPortMspInit(void)
         mspDisplayPort.rows = displayRows + displayPortProfileMsp()->rowAdjust;
         mspDisplayPort.cols = OSD_SD_COLS + displayPortProfileMsp()->colAdjust;
     }
+    mspDisplayPort.maxStringLength = canShadow() ? mspDisplayPort.cols : MSP_DP_WRITE_MAX;
 
     memset(&mspScreen, 0, sizeof(mspScreen));
     djiPolls = 0;

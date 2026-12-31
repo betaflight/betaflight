@@ -132,6 +132,7 @@ extern "C" {
     aslAltitudeState_e aslSimulationState = ALTITUDE_ASL_NORMAL;
     int mspTextColumn;
     int mspTextLength;
+    char mspTextBuffer[OSD_HD_COLS];
 }
 
 uint32_t simulationFeatureFlags = FEATURE_GPS;
@@ -1468,30 +1469,62 @@ TEST_F(OsdTest, TextAnchorsTakePrecedenceOverNativeInstrumentDrawing)
     }
 }
 
-TEST_F(OsdTest, RightAlignedSerialTextUsesTransmittedWidth)
+TEST_F(OsdTest, RightAlignedSerialTextUsesLogicalWidth)
 {
     osdInit(&testDisplayPort, OSD_DISPLAYPORT_DEVICE_AUTO);
     osdRefresh();
     simulationTime += 4e6;
 
+    const auto previousCanvasCols = osdConfig()->canvas_cols;
+    const auto previousCanvasRows = osdConfig()->canvas_rows;
+    const auto previousSendChanges = displayPortProfileMsp()->sendChanges;
+
+    osdConfigMutable()->canvas_cols = OSD_HD_COLS;
+    osdConfigMutable()->canvas_rows = OSD_HD_ROWS;
     osdSetElementAlignment(osdConfigMutable(), OSD_CUSTOM_SERIAL_TEXT, OSD_ALIGN_RIGHT);
     osdElementConfigMutable()->item_pos[OSD_CUSTOM_SERIAL_TEXT] = OSD_POS(52, 0) | OSD_PROFILE_1_FLAG;
     osdAnalyzeActiveElements();
 
-    // The MSP packet can carry only the first 30 characters.
+    // Direct MSP writes are limited to one packet.
+    displayPortProfileMspMutable()->sendChanges = false;
     displayPort_t *msp = displayPortMspInit();
-    msp->cols = OSD_HD_COLS;
+    osdAnalyzeActiveElements();
+    mspTextColumn = 0;
     mspTextLength = 0;
+    memset(mspTextBuffer, ' ', sizeof(mspTextBuffer));
     osdDrawNextActiveElement(msp);
     osdDisplayActiveElement();
+    EXPECT_EQ(30, msp->maxStringLength);
     EXPECT_EQ(30, mspTextLength);
     EXPECT_EQ(23, mspTextColumn);
+    EXPECT_EQ(0, memcmp(mspTextBuffer + 23, "123456789012345678901234567890", 30));
 
-    // A display without a packet limit keeps the last character.
-    testDisplayPort.cols = OSD_HD_COLS;
-    osdRefresh();
-    displayPortTestBufferSubstring(22, 0, "123456789012345678901234567890X");
-    testDisplayPort.cols = UNITTEST_DISPLAYPORT_COLS;
+    // Chunked MSP writes can cover the full logical canvas width.
+    displayPortProfileMspMutable()->sendChanges = true;
+    msp = displayPortMspInit();
+    osdAnalyzeActiveElements();
+    mspTextColumn = 0;
+    mspTextLength = 0;
+    memset(mspTextBuffer, ' ', sizeof(mspTextBuffer));
+    osdDrawNextActiveElement(msp);
+    osdDisplayActiveElement();
+    EXPECT_EQ(OSD_HD_COLS, msp->maxStringLength);
+    EXPECT_EQ(31, mspTextLength);
+    EXPECT_EQ(22, mspTextColumn);
+    EXPECT_EQ(0, memcmp(mspTextBuffer + 22, "123456789012345678901234567890X", 31));
+
+    // The limit follows canvas-size and sendChanges changes after initialization.
+    osdConfigMutable()->canvas_cols = UNITTEST_DISPLAYPORT_COLS;
+    msp = displayPortMspInit();
+    EXPECT_EQ(UNITTEST_DISPLAYPORT_COLS, msp->maxStringLength);
+    osdConfigMutable()->canvas_cols = OSD_HD_COLS;
+    displayPortProfileMspMutable()->sendChanges = false;
+    msp = displayPortMspInit();
+    EXPECT_EQ(30, msp->maxStringLength);
+
+    displayPortProfileMspMutable()->sendChanges = previousSendChanges;
+    osdConfigMutable()->canvas_cols = previousCanvasCols;
+    osdConfigMutable()->canvas_rows = previousCanvasRows;
 }
 
 TEST_F(OsdTest, DebugFieldsShareOnlyTheSpareCells)
@@ -2397,6 +2430,7 @@ TEST_F(OsdTest, AslAltitudeStateLetterDoesNotMoveTheReading)
     osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(24, 7) | (OSD_ELEMENT_TYPE_3 << 14) | OSD_PROFILE_1_FLAG;
     simulationAltitude = 950;
     osdRefresh();
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
     displayPortTestBufferSubstring(24, 7, "%c 9.5%c", SYM_ALTITUDE, SYM_M);
 
     // The unit also stays in its column with the Right anchor.
@@ -2409,6 +2443,9 @@ TEST_F(OsdTest, AslAltitudeStateLetterDoesNotMoveTheReading)
     aslSimulationState = ALTITUDE_ASL_ESTIMATED;
     osdRefresh();
     displayPortTestBufferSubstring(14, 7, "%c10.0%cE", SYM_ALTITUDE, SYM_M);
+#else
+    displayPortTestBufferSubstring(24, 7, "%c9.5%c", SYM_ALTITUDE, SYM_M);
+#endif
 
     stateFlags = previousState;
     aslSimulationState = previousAslState;
@@ -2461,8 +2498,15 @@ extern "C" {
     int mspSerialPush(serialPortIdentifier_e, uint8_t cmd, uint8_t *data, int length, mspDirection_e, mspVersion_e)
     {
         if (cmd == MSP_DISPLAYPORT && data[0] == MSP_DP_WRITE_STRING) {
-            mspTextColumn = data[2];
-            mspTextLength = length - 4;
+            const int column = data[2];
+            const int textLength = length - 4;
+            if (mspTextLength == 0) {
+                mspTextColumn = column;
+            }
+            for (int i = 0; i < textLength && column + i < OSD_HD_COLS; i++) {
+                mspTextBuffer[column + i] = data[4 + i];
+            }
+            mspTextLength += textLength;
         }
         return length;
     }

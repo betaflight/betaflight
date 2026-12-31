@@ -118,7 +118,7 @@ typedef struct displayPort_s {
 
     // Displayport device capability
     bool useDeviceBlink;
-    uint8_t maxStringLength; // Maximum characters per write, or zero for no protocol limit.
+    uint8_t maxStringLength; // Maximum characters in a logical write, or zero for no protocol limit.
 
     // The type of display device
     displayPortDeviceType_e deviceType;
