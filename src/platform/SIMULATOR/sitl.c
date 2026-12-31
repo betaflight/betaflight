@@ -1014,7 +1014,7 @@ static void setDshotTelemetryActive(bool active, bool reset)
         for (unsigned i = 0; i < dshotMotorCount; i++) {
             DEBUG_SET(DEBUG_RPM_FILTER, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Frequency [unit:Hz]
             DEBUG_SET(DEBUG_DSHOT_RPM_TELEMETRY, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} [unit:100eRPM]
-            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Invalid [unit:%]
+            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Invalid [unit:0.01%]
         }
         initDshotTelemetry(gyro.targetLooptime);
         rpmFilterInit(rpmFilterConfig(), gyro.targetLooptime);
