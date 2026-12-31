@@ -27,6 +27,7 @@ extern "C" {
     #include "platform.h"
 
     #include "build/debug.h"
+    #include "common/time.h"
     #include "config/feature.h"
     #include "drivers/time.h"
     #include "fc/runtime_config.h"
@@ -48,6 +49,9 @@ extern "C" {
     static timeMs_t fakeMillis;
     timeMs_t millis(void) { return fakeMillis; }
     uint32_t clockMicrosToCycles(uint32_t) { return 0; }
+    static dateTime_t rtcDateTime; // the last date and time given to the RTC
+    bool rtcHasTime(void) { return false; }
+    bool rtcSetDateTime(dateTime_t *dt) { rtcDateTime = *dt; return true; }
     uint32_t getCycleCounter(void) { return 0; }
     void beeper(beeperMode_e) {}
     void beeperConfirmationBeeps(uint8_t) {}
@@ -99,6 +103,7 @@ protected:
         transmittedLen = 0;
         transmitted[0] = '\0';
         nmeaFixMode = 0;
+        memset(&rtcDateTime, 0, sizeof(rtcDateTime));
         fakeMillis += 10000;
     }
 
@@ -266,6 +271,20 @@ TEST_F(GpsNmeaTest, AllCustomCommandsAreSentInOrderAndReplayedAfterReconnect)
     EXPECT_STREQ(transmitted,
         "CMD1\r\nCMD2\r\nCMD3\r\nCMD1\r\nCMD2\r\nCMD3\r\n");
     EXPECT_EQ(gpsData.state, GPS_STATE_RECEIVING_DATA);
+}
+
+TEST_F(GpsNmeaTest, RmcSetsTheRtcWithHundredthsAsMilliseconds)
+{
+    // hhmmss.ss and ddmmyy: 12:35:19.47 on 4 November 2026
+    feed("GNRMC,123519.47,A,4807.03800,N,01131.00000,E,022.4,084.4,041126,003.1,W");
+
+    EXPECT_EQ(rtcDateTime.year, 2026);
+    EXPECT_EQ(rtcDateTime.month, 11);
+    EXPECT_EQ(rtcDateTime.day, 4);
+    EXPECT_EQ(rtcDateTime.hours, 12);
+    EXPECT_EQ(rtcDateTime.minutes, 35);
+    EXPECT_EQ(rtcDateTime.seconds, 19);
+    EXPECT_EQ(rtcDateTime.millis, 470) << "the last two digits of the time field are hundredths";
 }
 
 TEST_F(GpsNmeaTest, GsvMessageNumberPastTheLimitIsIgnored)
