@@ -317,6 +317,10 @@
 #define USE_ALTITUDE_HOLD
 #define USE_POSITION_HOLD
 
+#if !defined(ENABLE_MOTOR_THERMAL)
+#define ENABLE_MOTOR_THERMAL 1  // motor winding temperature estimator
+#endif
+
 #if !defined(USE_GPS)
 #define USE_GPS
 #endif

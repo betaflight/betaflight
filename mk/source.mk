@@ -28,6 +28,7 @@ PG_SRC = \
             pg/max7456.c \
             pg/mco.c \
             pg/motor.c \
+            pg/motor_thermal.c \
             pg/msp.c \
             pg/mavlink_gcs.c \
             pg/osd_nav_map.c \
@@ -186,6 +187,8 @@ COMMON_SRC = \
             flight/mixer.c \
             flight/mixer_init.c \
             flight/mixer_tricopter.c \
+            flight/motor_noise.c \
+            flight/motor_thermal.c \
             flight/nav_trail.c \
             flight/pid.c \
             flight/pid_init.c \
@@ -499,6 +502,7 @@ SPEED_OPTIMISED_SRC += \
             flight/dyn_notch_filter.c \
             flight/imu.c \
             flight/mixer.c \
+            flight/motor_noise.c \
             flight/pid.c \
             flight/rpm_filter.c \
             rx/ibus.c \
@@ -526,6 +530,7 @@ SIZE_OPTIMISED_SRC += \
             sensors/acceleration_init.c \
             flight/pid_init.c \
             flight/mixer_init.c \
+            flight/motor_thermal.c \
             cli/cli.c \
             cli/settings.c \
             cli/settings_value.c \

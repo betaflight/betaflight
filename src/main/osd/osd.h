@@ -244,6 +244,9 @@ typedef enum {
 #endif
 
     OSD_DECIMAL_COMPASS_BAR,
+#if ENABLE_MOTOR_THERMAL
+    OSD_MOTOR_TEMP_EST,         // estimated winding temperature per motor
+#endif
 
     OSD_ITEM_COUNT // MUST BE LAST
 } osd_items_e;
@@ -297,6 +300,9 @@ typedef enum {
     OSD_STAT_FULL_THROTTLE_TIME,
     OSD_STAT_FULL_THROTTLE_COUNTER,
     OSD_STAT_AVG_THROTTLE,
+#if ENABLE_MOTOR_THERMAL
+    OSD_STAT_MOTOR_TEMP_EST,
+#endif
     OSD_STAT_COUNT // MUST BE LAST
 } osd_stats_e;
 
@@ -346,6 +352,9 @@ typedef enum {
     OSD_WARNING_LOAD,
     OSD_WARNING_POSHOLD_FAILED,
     OSD_WARNING_AUTOPILOT_ABORT,
+#if ENABLE_MOTOR_THERMAL
+    OSD_WARNING_MOTOR_TEMP,
+#endif
     OSD_WARNING_COUNT // MUST BE LAST
 } osdWarningsFlags_e;
 
@@ -446,6 +455,11 @@ typedef struct statistic_s {
     float max_g_force;
     int16_t max_esc_temp_ix;
     int16_t max_esc_temp;
+#if ENABLE_MOTOR_THERMAL
+    int16_t max_motor_temp_est;      // hottest estimated winding during the flight
+    float avg_motor_temp_est_acc;    // running mean of the per-motor average
+    uint32_t avg_motor_temp_est_n;
+#endif
     int32_t max_esc_rpm;
     uint16_t min_link_quality;
     int16_t min_rssi_dbm;

@@ -103,6 +103,10 @@
 #endif
 #include "flight/imu.h"
 #include "flight/mixer.h"
+#if ENABLE_MOTOR_THERMAL
+#include "flight/motor_noise.h"
+#include "flight/motor_thermal.h"
+#endif
 #include "flight/gps_rescue.h"
 #include "flight/pid.h"
 #include "flight/pid_init.h"
@@ -749,6 +753,11 @@ void initPhase3(void)
     pidInit(currentPidProfile);
 
     mixerInitProfile();
+
+#if ENABLE_MOTOR_THERMAL
+    motorNoiseInit(pidGetDT());
+    motorThermalInit();
+#endif
 
 #ifdef USE_PID_AUDIO
     pidAudioInit();

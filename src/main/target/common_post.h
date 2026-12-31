@@ -1183,6 +1183,11 @@ extern struct linker_symbol __fontdata_end;
 #define ENABLE_UNUSED_PINS_INIT 1
 #endif
 
+// Motor winding temperature estimator. On by default on 1 MB+ classic builds, see common_pre.h.
+#if !defined(ENABLE_MOTOR_THERMAL)
+#define ENABLE_MOTOR_THERMAL 0
+#endif
+
 #if !defined(ENABLE_OSD_CANVAS_SIZE_DEBUG) && (defined(OSD_CANVAS_SIZE_DEBUG) || defined(USE_OSD_CANVAS_SIZE_DEBUG))
 #define ENABLE_OSD_CANVAS_SIZE_DEBUG 1
 #elif !defined(ENABLE_OSD_CANVAS_SIZE_DEBUG)

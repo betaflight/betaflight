@@ -129,6 +129,7 @@
 #include "pg/gps_rescue.h"
 #include "pg/gyrodev.h"
 #include "pg/motor.h"
+#include "pg/motor_thermal.h"
 #include "pg/pilot.h"
 #include "pg/pos_hold.h"
 #include "pg/rx.h"
@@ -1587,6 +1588,17 @@ case MSP_NAME:
 
         // API 1.49
         sbufWriteU16(dst, motorConfig()->kv);
+
+        // API 1.50, motor thermal estimator geometry (0 = not built in)
+#if ENABLE_MOTOR_THERMAL
+        sbufWriteU8(dst, motorThermalConfig()->stator_diameter_mm);
+        sbufWriteU8(dst, motorThermalConfig()->stator_height_dmm);
+        sbufWriteU8(dst, motorThermalConfig()->prop_diameter_dinch);
+#else
+        sbufWriteU8(dst, 0);
+        sbufWriteU8(dst, 0);
+        sbufWriteU8(dst, 0);
+#endif
         break;
 
 #ifdef USE_MAG
@@ -3299,6 +3311,16 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         // version 1.49
         if (sbufBytesRemaining(src) >= 2) {
             motorConfigMutable()->kv = sbufReadU16(src);
+        }
+        if (sbufBytesRemaining(src) >= 3) {
+            // Added in API 1.50
+#if ENABLE_MOTOR_THERMAL
+            motorThermalConfigMutable()->stator_diameter_mm = sbufReadU8Constrained(src, MOTOR_STATOR_DIAMETER_MIN, MOTOR_STATOR_DIAMETER_MAX);
+            motorThermalConfigMutable()->stator_height_dmm = sbufReadU8Constrained(src, MOTOR_STATOR_HEIGHT_MIN, MOTOR_STATOR_HEIGHT_MAX);
+            motorThermalConfigMutable()->prop_diameter_dinch = sbufReadU8Constrained(src, 0, MOTOR_PROP_DIAMETER_MAX);
+#else
+            sbufAdvance(src, 3);
+#endif
         }
         break;
 

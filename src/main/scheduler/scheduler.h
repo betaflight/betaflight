@@ -209,6 +209,9 @@ typedef enum {
 #ifdef USE_GIMBAL
     TASK_GIMBAL,
 #endif
+#if ENABLE_MOTOR_THERMAL
+    TASK_MOTOR_THERMAL,
+#endif
 #if ENABLE_OSD_CUSTOM_TEXT
     TASK_OSD_CUSTOM_TEXT,
 #endif
