@@ -1202,6 +1202,36 @@ TEST(pidControllerTest, testTpaClassic)
     EXPECT_FLOAT_EQ(0.7f, pidRuntime.tpaFactor);
 }
 
+TEST(pidControllerTest, testTpaLowResetsOnRearm)
+{
+    resetTest();
+    pidProfile->tpa_curve_type = TPA_CURVE_CLASSIC;
+    pidProfile->tpa_rate = 30;
+    pidProfile->tpa_breakpoint = 1600;
+    pidProfile->tpa_low_rate = -50;
+    pidProfile->tpa_low_breakpoint = 1200;
+    pidProfile->tpa_low_always = 0;
+
+    pidInit(pidProfile);
+    pidResetTpaLow();
+
+    // TPA Low is active at the beginning of the armed period.
+    pidUpdateTpaFactor(0.0f);
+    EXPECT_FLOAT_EQ(1.5f, pidRuntime.tpaFactor);
+
+    // Crossing the breakpoint disables TPA Low until the next arm.
+    pidUpdateTpaFactor(0.8f);
+    EXPECT_FLOAT_EQ(0.85f, pidRuntime.tpaFactor);
+
+    pidUpdateTpaFactor(0.0f);
+    EXPECT_FLOAT_EQ(1.0f, pidRuntime.tpaFactor);
+
+    // Resetting for a new armed period restores TPA Low.
+    pidResetTpaLow();
+    pidUpdateTpaFactor(0.0f);
+    EXPECT_FLOAT_EQ(1.5f, pidRuntime.tpaFactor);
+}
+
 TEST(pidControllerTest, testTpaHyperbolic)
 {
     resetTest();
