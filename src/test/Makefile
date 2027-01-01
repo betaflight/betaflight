@@ -339,6 +339,7 @@ flight_failsafe_unittest_SRC := \
 		$(USER_DIR)/pg/autopilot.c
 
 flight_failsafe_unittest_DEFINES := \
+		USE_ALTITUDE_HOLD= \
 		USE_GPS_RESCUE= \
 		ENABLE_FLIGHT_PLAN=1
 
@@ -420,7 +421,8 @@ gps_nmea_unittest_SRC := \
 
 gps_nmea_unittest_DEFINES := \
 		USE_GPS= \
-		USE_GPS_NMEA=
+		USE_GPS_NMEA= \
+		USE_RTC_TIME=
 
 
 dronecan_gnss_unittest_SRC := \
