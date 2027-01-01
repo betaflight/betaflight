@@ -70,6 +70,7 @@
 #include "osd/osd.h"
 
 #include "pg/adc.h"
+#include "pg/autopilot.h"
 #include "pg/beeper.h"
 #include "pg/beeper_dev.h"
 #include "pg/displayport_profiles.h"
@@ -624,6 +625,11 @@ static void validateAndFixConfig(void)
             }
         }
     }
+#endif
+
+#ifndef USE_WING
+    // the CLI and MSP ranges cannot leave out the values between 0 and the lowest fixed hover throttle
+    autopilotConfigMutable()->hoverThrottle = autopilotFixedHoverThrottle(autopilotConfig()->hoverThrottle);
 #endif
 
 #ifdef USE_BLACKBOX

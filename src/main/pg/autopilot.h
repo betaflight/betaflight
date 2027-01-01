@@ -31,9 +31,15 @@
 #define AUTOPILOT_THROTTLE_MIN_MAX 1400
 #define AUTOPILOT_THROTTLE_MAX_MIN 1400
 #define AUTOPILOT_THROTTLE_MAX_MAX 2000
+// ap_hover_throttle is 0, or a fixed hover throttle from AUTOPILOT_HOVER_THROTTLE_FIXED_MIN to
+// AUTOPILOT_HOVER_THROTTLE_MAX.
 // 0 = no fixed hover throttle: the throttle captured on altitude hold entry is used while
-// altitude hold is active, AP_HOVER_THROTTLE_DEFAULT otherwise
+// altitude hold is active, AP_HOVER_THROTTLE_DEFAULT otherwise.
+// The CLI and MSP ranges start at 0, so they also accept the values in between. Those are not
+// a hover throttle: autopilotFixedHoverThrottle() reads them as 0, and validateAndFixConfig()
+// stores them as 0.
 #define AUTOPILOT_HOVER_THROTTLE_MIN 0
+#define AUTOPILOT_HOVER_THROTTLE_FIXED_MIN 1100
 #define AUTOPILOT_HOVER_THROTTLE_MAX 1700
 #define AUTOPILOT_PID_GAIN_MAX 200
 
@@ -64,7 +70,7 @@ typedef enum {
 
 typedef struct autopilotConfig_s {
     uint8_t landingAltitudeM;   // altitude below which landing behaviours can change, metres
-    uint16_t hoverThrottle;      // value used at the start of a rescue or position hold
+    uint16_t hoverThrottle;      // value used at the start of a rescue or position hold, 0 = none fixed: read it with autopilotFixedHoverThrottle()
     uint16_t throttleMin;
     uint16_t throttleMax;
     uint8_t altitudeP;
@@ -144,3 +150,9 @@ typedef struct autopilotConfig_s {
 } autopilotConfig_t;
 
 PG_DECLARE(autopilotConfig_t, autopilotConfig);
+
+// the fixed hover throttle a hoverThrottle value stands for, 0 if none
+static inline uint16_t autopilotFixedHoverThrottle(uint16_t hoverThrottle)
+{
+    return hoverThrottle < AUTOPILOT_HOVER_THROTTLE_FIXED_MIN ? 0 : hoverThrottle;
+}
