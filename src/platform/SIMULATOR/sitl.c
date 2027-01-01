@@ -308,6 +308,13 @@ static void replayAdvance(uint64_t ns)
     __atomic_store_n(&replayWallNs, targetNs, __ATOMIC_RELEASE);
 }
 
+void replayClockStep(void)
+{
+    if (replayIsMain()) {
+        replayAdvance(1000);
+    }
+}
+
 static uint64_t replayNowNs(void)
 {
     return __atomic_load_n(&replayWallNs, __ATOMIC_ACQUIRE);
@@ -994,9 +1001,7 @@ uint32_t clockMicrosToCycles(uint32_t micros)
 uint32_t getCycleCounter(void)
 {
 #if ENABLE_SITL_REPLAY_CLOCK
-    if (replayIsMain()) {
-        replayAdvance(1000);  // the scheduler polls it for the gyro task's start
-    }
+    replayClockStep();
 #endif
     return (uint32_t) (micros64() & 0xFFFFFFFF);
 }
