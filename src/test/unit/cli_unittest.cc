@@ -522,7 +522,8 @@ const char * const *sensorHardwareNames(sensorIndex_e, int *count) { if (count) 
 sensorIndex_e sensorIndexFromName(const char *) { return SENSOR_INDEX_COUNT; }
 const char *sensorTypeName(sensorIndex_e) { return NULL; }
 
-void activeAdjustmentRangeReset(void) {}
+static int activeAdjustmentRangeResetCount;
+void activeAdjustmentRangeReset(void) { activeAdjustmentRangeResetCount++; }
 void analyzeModeActivationConditions(void) {}
 bool isModeActivationConditionConfigured(const modeActivationCondition_t *, const modeActivationCondition_t *) { return false; }
 
@@ -796,6 +797,29 @@ TEST(CLIUnittest, TestCliAdjrangeRejectsNegativeIndex)
     EXPECT_EQ(2, adjustmentRanges(29)->auxSwitchChannelIndex);
 
     memset(adjustmentRangesMutable(29), 0, sizeof(adjustmentRange_t));
+    EXPECT_FALSE(cliMode);
+}
+
+// 'adjrange' with too few valid arguments clears the stored range. The list of active ranges
+// must then be calculated again, because it can still refer to the cleared range.
+TEST(CLIUnittest, TestCliAdjrangeInvalidArgumentsResetActiveRanges)
+{
+    char buf[64];
+
+    cliOutputReset();
+    cliExecuteCommand("adjrange 0 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_EQ(1, adjustmentRanges(0)->adjustmentConfig);
+
+    // when: the switch channel argument is missing
+    const int resetCountBefore = activeAdjustmentRangeResetCount;
+    cliOutputReset();
+    cliExecuteCommand("adjrange 0 0 1 1700 2100 1", buf, sizeof(buf));
+
+    // then: the range is cleared and the active ranges are invalidated
+    EXPECT_EQ(0, adjustmentRanges(0)->adjustmentConfig);
+    EXPECT_EQ(0, adjustmentRanges(0)->auxChannelIndex);
+    EXPECT_EQ(resetCountBefore + 1, activeAdjustmentRangeResetCount);
+
     EXPECT_FALSE(cliMode);
 }
 
