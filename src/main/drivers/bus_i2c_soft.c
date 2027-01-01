@@ -307,12 +307,10 @@ static bool i2cSendRegister(uint8_t addr, uint8_t reg)
         i2cAsyncAbort();
         return false;
     }
-    if (reg != I2C_NO_REGISTER) {
-        I2C_SendByte(reg);
-        if (!I2C_WaitAck()) {
-            i2cAsyncAbort();
-            return false;
-        }
+    I2C_SendByte(reg);
+    if (!I2C_WaitAck()) {
+        i2cAsyncAbort();
+        return false;
     }
     return true;
 }
