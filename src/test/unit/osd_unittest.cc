@@ -1749,7 +1749,7 @@ TEST_F(OsdTest, TestWaypointAltitudeUsesWaypointNotCraftAltitudeForAslVariants)
     osdRefresh();
 
     // then shows waypoint altitude, not craft altitude or 'E' suffix
-    displayPortTestBufferSubstring(3, 7, "%c42.3%c", SYM_ALTITUDE, SYM_M);
+    displayPortTestBufferSubstring(3, 7, "%c42.3%c ", SYM_ALTITUDE, SYM_M);
 
     // when variant 4 (0 decimals)
     osdElementConfigMutable()->item_pos[OSD_WP_CURRENT_ALT] = OSD_POS(3, 7) | (OSD_ELEMENT_TYPE_4 << 14) |
@@ -1759,7 +1759,7 @@ TEST_F(OsdTest, TestWaypointAltitudeUsesWaypointNotCraftAltitudeForAslVariants)
     osdRefresh();
 
     // then shows rounded waypoint altitude, not craft altitude or 'E' suffix
-    displayPortTestBufferSubstring(3, 7, "%c42%c", SYM_ALTITUDE, SYM_M);
+    displayPortTestBufferSubstring(3, 7, "%c42%c ", SYM_ALTITUDE, SYM_M);
 }
 /*
  * Tests the blackbox statistic with a device that does not give its size (the virtual blackbox of SITL).
