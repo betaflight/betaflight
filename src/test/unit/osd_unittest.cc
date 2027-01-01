@@ -43,6 +43,8 @@ extern "C" {
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
 
+    #include "flight/flight_plan_capture.h"
+    #include "flight/flight_plan_nav.h"
     #include "flight/gps_rescue.h"
     #include "flight/imu.h"
     #include "flight/mixer.h"
@@ -56,6 +58,7 @@ extern "C" {
     #include "osd/osd_elements.h"
     #include "osd/osd_warnings.h"
 
+    #include "pg/flight_plan.h"
     #include "pg/gps_rescue.h"
     #include "pg/pg.h"
     #include "pg/pg_ids.h"
@@ -99,6 +102,15 @@ extern "C" {
     PG_REGISTER(gpsRescueConfig_t, gpsRescueConfig, PG_GPS_RESCUE, 0);
     PG_REGISTER(imuConfig_t, imuConfig, PG_IMU_CONFIG, 0);
     PG_REGISTER(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 0);
+    PG_REGISTER(flightPlanConfig_t, flightPlanConfig, PG_FLIGHT_PLAN_CONFIG, 0);
+
+    uint8_t flightPlanNavGetCurrentIndex(void) { return 0; }
+    float flightPlanNavGetDistanceToWaypointM(void) { return 0.0f; }
+    int32_t flightPlanNavGetBearingToWaypointDeciDeg(void) { return 0; }
+    uint16_t flightPlanNavGetEtaSeconds(void) { return 0; }
+    flightPlanAbortReason_e flightPlanNavGetAbortReason(void) { return FP_ABORT_NONE; }
+    flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_IDLE; }
+    const char *flightPlanCaptureOsdMessage(void) { return NULL; }
 
     timeUs_t simulationTime = 0;
     batteryState_e simulationBatteryState;
@@ -1716,6 +1728,38 @@ TEST_F(OsdTest, TestAslAltitudeElements)
 
     // then
     displayPortTestBufferSubstring(3, 7, " ");
+}
+
+TEST_F(OsdTest, TestWaypointAltitudeUsesWaypointNotCraftAltitudeForAslVariants)
+{
+    // given
+    sensorsSet(SENSOR_GPS);
+    ENABLE_STATE(GPS_FIX);
+    osdConfigMutable()->units = UNIT_METRIC;
+    flightPlanConfigMutable()->waypointCount = 1;
+    flightPlanConfigMutable()->waypoints[0].altitude = 4230;
+    simulationAltitude = 9900;
+    aslSimulationState = ALTITUDE_ASL_ESTIMATED;
+
+    // when variant 3 (1 decimal)
+    osdElementConfigMutable()->item_pos[OSD_WP_CURRENT_ALT] = OSD_POS(3, 7) | (OSD_ELEMENT_TYPE_3 << 14) |
+                                                              OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then shows waypoint altitude, not craft altitude or 'E' suffix
+    displayPortTestBufferSubstring(3, 7, "%c42.3%c", SYM_ALTITUDE, SYM_M);
+
+    // when variant 4 (0 decimals)
+    osdElementConfigMutable()->item_pos[OSD_WP_CURRENT_ALT] = OSD_POS(3, 7) | (OSD_ELEMENT_TYPE_4 << 14) |
+                                                              OSD_PROFILE_1_FLAG;
+    osdAnalyzeActiveElements();
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then shows rounded waypoint altitude, not craft altitude or 'E' suffix
+    displayPortTestBufferSubstring(3, 7, "%c42%c", SYM_ALTITUDE, SYM_M);
 }
 /*
  * Tests the blackbox statistic with a device that does not give its size (the virtual blackbox of SITL).
