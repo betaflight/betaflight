@@ -192,7 +192,7 @@ static const uint8_t beep_camCloseBeep[] = {
 };
 
 // array used for variable # of beeps (reporting GPS sat count, etc)
-static uint8_t beep_multiBeeps[MAX_MULTI_BEEPS * 2 + 1];
+STATIC_UNIT_TESTED uint8_t beep_multiBeeps[MAX_MULTI_BEEPS * 2 + 1] = { BEEPER_COMMAND_STOP };
 
 #define BEEPER_CONFIRMATION_BEEP_DURATION 2
 #define BEEPER_CONFIRMATION_BEEP_GAP_DURATION 20

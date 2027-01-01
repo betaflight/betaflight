@@ -981,14 +981,12 @@ static void gpsConfigureNmea(void)
             // skip trailing whitespaces
             while (*cmd && strcspn(cmd, " \0") == 0) cmd++;
             if (*cmd) {
-                // more commands to send
+                // more commands to send on the next call
                 commandOffset = cmd - commands;
             } else {
-                gpsData.state_position++;
                 commandOffset = 0;
+                gpsSetState(GPS_STATE_RECEIVING_DATA);
             }
-            gpsData.state_position++;
-            gpsSetState(GPS_STATE_RECEIVING_DATA);
         }
 #else // !GPS_NMEA_TX_ONLY
         gpsSetState(GPS_STATE_RECEIVING_DATA);
@@ -1953,7 +1951,7 @@ static bool writeGpsSolutionNmea(gpsSolutionData_t *sol, const gpsDataNmea_t *da
             temp_time.hours = (data->time / 1000000) % 100;
             temp_time.minutes = (data->time / 10000) % 100;
             temp_time.seconds = (data->time / 100) % 100;
-            temp_time.millis = (data->time & 100) * 10;
+            temp_time.millis = (data->time % 100) * 10; // hhmmss.ss: the last two digits are hundredths
             rtcSetDateTime(&temp_time);
         }
 #endif

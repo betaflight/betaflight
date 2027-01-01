@@ -1269,11 +1269,11 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
                 const uint16_t previousValue = *ptr->val;
                 if (key == CMS_KEY_RIGHT) {
                     if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
+                        *ptr->val = MIN(*ptr->val + ptr->step, ptr->max);
                     }
                 } else {
                     if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
+                        *ptr->val = MAX(*ptr->val - ptr->step, ptr->min);
                     }
                 }
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
