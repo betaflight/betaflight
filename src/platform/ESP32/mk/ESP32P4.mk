@@ -7,8 +7,9 @@
 DEFAULT_OUTPUT := bin
 
 # Emit a bootable ESP-IDF application image (via esptool elf2image) into a
-# transient _tmp.bin, then merge bootloader + partition table + app into the
-# final $(TARGET_BIN) for one-step flashing at 0x0 and delete the temp.
+# temporary _tmp.bin, then merge bootloader + partition table + app into the
+# final $(TARGET_BIN) for one-step flashing at 0x0 and keep the app-only image
+# as <target>_app.bin.
 BIN_FROM_ELF_CMD = $(ESP_ELF2IMAGE_TMP) && $(ESP_FLASH_IMAGE_CMD)
 BIN_FROM_ELF_DEPS = $(ESP_BOOTLOADER_INPUTS) $(ESP_PYTHON_ENV_STAMP)
 

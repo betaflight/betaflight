@@ -465,4 +465,5 @@ extern "C" {
     bool gpsRescueIsConfigured(void) { return false; }
 
     void schedulerIgnoreTaskExecTime(void) {}
+    uint8_t usbVcpIsConnected(void) { return 1; }
 }

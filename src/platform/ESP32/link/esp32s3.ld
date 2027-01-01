@@ -1,8 +1,8 @@
 /*
  * Linker script for ESP32-S3, booted by the ESP-IDF second-stage bootloader.
  *
- * The image is produced with `esptool elf2image` and flashed at the factory
- * app offset. The bootloader maps the flash-resident segments through the MMU
+ * The image is produced with `esptool elf2image` and flashed at the app0
+ * (ota_0) partition offset 0x10000. The bootloader maps the flash-resident segments through the MMU
  * and copies the RAM segments before jumping to the entry point:
  *
  *   .flash.text   -> IROM window 0x42000000  (execute-in-place code/literals)
@@ -175,7 +175,7 @@ SECTIONS
         "ESP32-S3 static DRAM leaves no room for the minimum stack")
 
     /* Persistent config storage: 64 KB at flash offset 0x210000, immediately after
-     * the 2 MB factory app partition (same offset on the 4/8/16 MB boards). At
+     * the two 1 MB OTA app slots app0/app1 (same offset on the 4/8/16 MB boards). At
      * runtime configFlashInit() (ESP32/config_flash.c) maps it into the byte-
      * accessible DROM window through the flash MMU, so the memory-mapped reads in
      * config_eeprom.c resolve here. It MUST be the DROM window (0x3C000000): byte

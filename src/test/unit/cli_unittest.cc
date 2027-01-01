@@ -444,6 +444,7 @@ void getCheckFuncInfo(cfCheckFuncInfo_t *) {}
 void schedulerResetTaskMaxExecutionTime(taskId_e) {}
 void schedulerResetCheckFunctionMaxExecutionTime(void) {}
 void schedulerIgnoreTaskExecTime(void) {}
+uint8_t usbVcpIsConnected(void) { return 1; }
 
 const char * const targetName = "UNITTEST";
 const char * const buildDate = "Jan 01 2017";

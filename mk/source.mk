@@ -139,6 +139,7 @@ COMMON_SRC = \
             fc/runtime_config.c \
             fc/stats.c \
             io/beeper.c \
+            io/ota.c \
             io/piniobox.c \
             io/serial.c \
             io/serial_feature_map.c \
@@ -542,6 +543,7 @@ SIZE_OPTIMISED_SRC += \
             config/simplified_tuning.c \
             io/dashboard.c \
             io/displayport_msp.c \
+            io/ota.c \
             io/serial.c \
             io/serial_feature_map.c \
             io/serial_4way.c \

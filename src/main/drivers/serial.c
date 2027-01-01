@@ -27,6 +27,10 @@
 #include "scheduler/scheduler.h"
 #include "serial.h"
 
+#if defined(USE_VCP)
+#include "drivers/serial_usb_vcp.h"
+#endif
+
 void serialPrint(serialPort_t *instance, const char *str)
 {
     uint8_t ch;
@@ -154,6 +158,13 @@ void serialWriteBufBlocking(serialPort_t *instance, const uint8_t *data, int cou
     }
 #endif
     while (serialTxBytesFree(instance) < (uint32_t)count) {
+#if defined(USE_VCP)
+        if (instance->identifier == SERIAL_PORT_USB_VCP && !usbVcpIsConnected()) {
+            // No host is reading: returning drops this text instead of blocking
+            // the caller (for example the OTA receiver cleanup) forever.
+            return;
+        }
+#endif
         // Waiting on TX backpressure is not task execution time.
         schedulerIgnoreTaskExecTime();
     }

@@ -79,8 +79,9 @@ ESP_ELF2IMAGE    = $(ESP_PYTHON) $(ESP_ESPTOOL) --chip $(ESP_CHIP) elf2image \
 
 # Variant for MCUs that merge into a single bootable $(TARGET_BIN) (e.g. ESP32S3):
 # emit the app image to a temporary file ($@ with .bin -> _tmp.bin) that
-# ESP_FLASH_IMAGE_CMD consumes and then deletes, leaving the merged image as the
-# final .bin. Kept separate from ESP_ELF2IMAGE so app-image-only MCUs are unaffected.
+# ESP_FLASH_IMAGE_CMD checks, merges into the final .bin and keeps as
+# <target>_app.bin. Kept separate from ESP_ELF2IMAGE so app-image-only MCUs are
+# unaffected.
 ESP_APP_TMP_BIN     = $(@:.bin=_tmp.bin)
 ESP_ELF2IMAGE_TMP   = $(ESP_PYTHON) $(ESP_ESPTOOL) --chip $(ESP_CHIP) elf2image \
                       --flash_mode $(ESP_FLASH_MODE) --flash_freq $(ESP_FLASH_FREQ) \
@@ -132,7 +133,8 @@ endif
 # partition table from the in-tree CSV (IDF gen_esp32part.py), then merge
 # bootloader (0x0) + table (0x8000) + app (the _tmp.bin from elf2image, at
 # ESP_APP_OFFSET) into the final $(TARGET_BIN) - flashable in a single esptool
-# write_flash at 0x0 - and delete the temporary app image. A per-MCU .mk opts in
+# write_flash at 0x0. The app-only image is kept as <target>_app.bin for the
+# CLI OTA upload (the merged image cannot be uploaded). A per-MCU .mk opts in
 # by chaining ESP_FLASH_IMAGE_CMD after ESP_ELF2IMAGE_TMP in BIN_FROM_ELF_CMD. All
 # vars are expanded at recipe time, so values set in the per-MCU .mk are available.
 ESP_GEN_ESP32PART   = $(ESP_PYTHON) $(ESP_IDF_PATH)/components/partition_table/gen_esp32part.py
@@ -145,10 +147,12 @@ ESP_BOOTLOADER_OFFSET = $(if $(filter esp32 esp32s2,$(ESP_CHIP)),0x1000,$(if $(f
 
 ESP_FLASH_IMAGE_CMD = ( $(ESP_BUILD_BOOTLOADER) ) && \
                       $(ESP_GEN_ESP32PART) $(ESP_PARTITIONS_CSV) $(ESP_PARTITION_BIN) && \
+                      $(ESP_PYTHON) $(ESP_IDF_PATH)/components/partition_table/check_sizes.py --offset 0x8000 \
+                        partition --type app $(ESP_PARTITION_BIN) $(ESP_APP_TMP_BIN) && \
                       $(ESP_PYTHON) $(ESP_ESPTOOL) --chip $(ESP_CHIP) merge_bin --output $@ \
                         --flash_mode $(ESP_FLASH_MODE) --flash_freq $(ESP_FLASH_FREQ) --flash_size $(ESP_FLASH_SIZE) \
                         $(ESP_BOOTLOADER_OFFSET) $(ESP_BOOTLOADER_BIN) 0x8000 $(ESP_PARTITION_BIN) $(ESP_APP_OFFSET) $(ESP_APP_TMP_BIN) && \
-                      rm -f $(ESP_APP_TMP_BIN)
+                      mv -f $(ESP_APP_TMP_BIN) $(@:.bin=_app.bin)
 
 # Stamp file indicating esp-idf has been hydrated
 ESP_IDF_STAMP := $(ESP_IDF_PATH)/.git

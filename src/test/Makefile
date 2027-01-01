@@ -1404,6 +1404,17 @@ vtx_rtc6705_unittest_DEFINES := \
 		SPIDEV_COUNT=1 \
 		MAX_SPI_PIN_SEL=1
 
+ota_unittest_SRC := \
+        $(USER_DIR)/io/ota.c \
+        $(USER_DIR)/common/crc.c \
+        $(USER_DIR)/common/streambuf.c
+
+ota_unittest_DEFINES := \
+        ENABLE_OTA=1
+
+ota_unittest_INCLUDE_DIRS := \
+        ../platform/ESP32/include
+
 um32_uart_bidir_unittest_SRC := \
         $(TEST_DIR)/um32_uart_bidir_test.c \
         $(USER_DIR)/drivers/serial_impl.c

@@ -125,6 +125,9 @@ bool cliMode = false;
 #include "io/gimbal.h"
 #include "io/gps.h"
 #include "io/ledstrip.h"
+#if ENABLE_OTA
+#include "io/ota.h"
+#endif
 #include "io/serial.h"
 #include "io/serial_feature_map.h"
 #include "io/transponder_ir.h"
@@ -8777,6 +8780,74 @@ RAM_CODE static void cliMsc(const char *cmdName, char *cmdline)
 }
 #endif
 
+#if ENABLE_OTA
+static const char *otaResultName(otaResult_t result)
+{
+    switch (result) {
+    case OTA_RESULT_OK:
+        return "ok";
+    case OTA_RESULT_UNSUPPORTED:
+        return "not supported";
+    case OTA_RESULT_NO_SLOT:
+        return "no target slot";
+    case OTA_RESULT_SIZE:
+        return "size out of range";
+    case OTA_RESULT_FLASH:
+        return "flash error";
+    case OTA_RESULT_IMAGE_HEADER:
+        return "not a valid application image";
+    case OTA_RESULT_IMAGE_CHECKSUM:
+        return "image checksum mismatch";
+    case OTA_RESULT_BOOT_PARTITION:
+        return "boot slot switch failed";
+    case OTA_RESULT_CANCELLED:
+        return "cancelled";
+    case OTA_RESULT_TIMEOUT:
+        return "timeout";
+    case OTA_RESULT_TRANSFER_ERRORS:
+        return "too many transfer errors";
+    }
+    return "unknown error";
+}
+
+static void cliOta(const char *cmdName, char *cmdline)
+{
+    if (!cmdline || cmdline[0] == '\0' || strcasecmp(cmdline, "status") == 0) {
+        otaSlotInfo_t info;
+        if (!otaPlatformGetSlotInfo(&info) || info.runningSlot == OTA_SLOT_NONE) {
+            cliPrintLine("OTA: not available");
+            return;
+        }
+        cliPrintLinef("OTA: running slot %d, next slot %d, slot size %lu", info.runningSlot, info.nextSlot, (unsigned long)info.slotSize);
+        cliPrintLine("OTA: use 'ota upload' to write an application image to the next slot");
+    } else if (strcasecmp(cmdline, "upload") == 0) {
+        if (areMotorsRunning()) {
+            cliPrintErrorLinef(cmdName, "STOP THE MOTORS FIRST");
+            return;
+        }
+        otaSlotInfo_t info;
+        otaResult_t result = otaPlatformBegin(&info);
+        if (result != OTA_RESULT_OK) {
+            cliPrintErrorLinef(cmdName, "cannot start update: %s", otaResultName(result));
+            return;
+        }
+        cliPrintLine("OTA: send the *_app.bin application image (not the merged image) with XMODEM-CRC");
+        cliPrintLine("OTA: waiting for transfer...");
+        cliWriterFlush();
+        waitForSerialPortToFinishTransmitting(cliPort);
+        result = otaXmodemReceive(cliPort);
+        if (result == OTA_RESULT_OK) {
+            cliPrintLinef("OTA: image written, boot slot switched to slot %d", info.nextSlot);
+            cliPrintLine("OTA: type 'exit' to reboot into the new image");
+        } else {
+            cliPrintErrorLinef(cmdName, "update failed: %s", otaResultName(result));
+        }
+    } else {
+        cliShowParseError(cmdName);
+    }
+}
+#endif
+
 typedef void cliCommandFn(const char* name, char *cmdline);
 
 typedef struct {
@@ -8919,6 +8990,9 @@ const clicmd_t cmdTable[] = {
 #endif
 #endif
     CLI_COMMAND_DEF("options", "show build options", NULL, cliOptions),
+#if ENABLE_OTA
+    CLI_COMMAND_DEF("ota", "firmware update", "[status|upload]", cliOta),
+#endif
 #ifndef MINIMAL_CLI
     CLI_COMMAND_DEF("peripherals", "show attached peripherals", NULL, cliPeripherals),
     CLI_COMMAND_DEF("play_sound", NULL, "[<index>]", cliPlaySound),
@@ -9308,6 +9382,12 @@ int cliExecuteCommand(const char *cmdline, char *outBuf, int outBufLen)
         lineIsCommand(cmdline, "serialpassthrough")) {
         return CLI_COMMAND_REFUSED;
     }
+#if ENABLE_OTA
+    // ota writes to the CLI port; the fabricated port above has no vTable.
+    if (lineIsCommand(cmdline, "ota")) {
+        return CLI_COMMAND_REFUSED;
+    }
+#endif
     // This is reachable from any MSP link, including telemetry links in flight. writeEEPROM()
     // blocks the flight loop (MSP_EEPROM_WRITE refuses while armed for the same reason) and
     // wiping the config mid-flight is never safe.

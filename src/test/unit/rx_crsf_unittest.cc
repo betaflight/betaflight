@@ -552,4 +552,5 @@ bool isBatteryVoltageAvailable(void) { return true; }
 bool isAmperageAvailable(void) { return true; }
 timeUs_t rxFrameTimeUs(void) { return 0; }
 void schedulerIgnoreTaskExecTime(void) {}
+uint8_t usbVcpIsConnected(void) { return 1; }
 }
