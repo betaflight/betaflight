@@ -21,7 +21,10 @@
 
 #include "platform.h"
 
+#include "build/atomic.h"
+
 #include "drivers/io.h"
+#include "drivers/nvic.h"
 #include "drivers/serial.h"
 #include "drivers/serial_uart.h"
 #include "drivers/serial_impl.h"
@@ -29,6 +32,7 @@
 #include "hardware/irq.h"
 #include "hardware/pio.h"
 
+#include "platform/multicore.h"
 #include "serial_uart_pico.h"
 
 #if SERIAL_PIOUART_COUNT > 0
@@ -259,7 +263,9 @@ static void on_pioUART0(void)
 {
 ///    bprintf("\n\n on_pioUART0");
 #ifdef USE_PIOUART0
-    uartPioIrqHandler(&pioUartDevice[0].port, UART_PIO_DETAILS_PTR(SERIAL_PORT_PIOUART0));
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        uartPioIrqHandler(&pioUartDevice[0].port, UART_PIO_DETAILS_PTR(SERIAL_PORT_PIOUART0));
+    }
 #endif
 }
 
@@ -267,7 +273,9 @@ static void on_pioUART1(void)
 {
 ///    bprintf("\n\n\n\non_pioUART1");
 #ifdef USE_PIOUART1
-    uartPioIrqHandler(&pioUartDevice[1].port, UART_PIO_DETAILS_PTR(SERIAL_PORT_PIOUART1));
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        uartPioIrqHandler(&pioUartDevice[1].port, UART_PIO_DETAILS_PTR(SERIAL_PORT_PIOUART1));
+    }
 #endif
 }
 
@@ -376,7 +384,7 @@ bool serialUART_pio(uartPort_t *s, uint32_t baudRate, portMode_e mode, portOptio
 
     bprintf("id %d, going to set exclusive handler for irqn %d", hardware->identifier, hardware->irqn);
     irq_set_exclusive_handler(hardware->irqn, hardware->identifier == SERIAL_PORT_PIOUART0 ? on_pioUART0 : on_pioUART1);
-    irq_set_enabled(hardware->irqn, true);
+    multicoreEnablePeripheralIrq(hardware->irqn);
 
     // Don't enable pio irq yet, wait until a call to uartReconfigure...
     // (with current code in serial_uart.c, this prevents irq callback before rxCallback has been set)
@@ -462,7 +470,9 @@ void uartEnableTxInterrupt_pio(uartPort_t *uartPort)
     pio_interrupt_source_t irqSourceTX = pio_get_tx_fifo_not_full_interrupt_source(pioDetailsPtr->sm_tx);
     int irqn_index = PIO_IRQ_INDEX(pioDetailsPtr->irqn);
     // bprintf("uartEnableTxInterrupt_pio %p irqn_index %d, %p", uartPio, irqn_index, irqSourceTX);
-    pio_set_irqn_source_enabled(uartPio, irqn_index, irqSourceTX, true);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        pio_set_irqn_source_enabled(uartPio, irqn_index, irqSourceTX, true);
+    }
 }
 
 #else

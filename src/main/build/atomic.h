@@ -22,6 +22,20 @@
 
 #include <stdint.h>
 
+#ifndef ENABLE_ATOMIC_CORE_LOCK
+#define ENABLE_ATOMIC_CORE_LOCK 0
+#endif
+
+#if ENABLE_ATOMIC_CORE_LOCK
+// BASEPRI only masks interrupts on the calling core. Platforms that service interrupts on
+// another core provide this recursive lock, and hold it in their interrupt handlers as well.
+void atomicCoreLock(void);
+void atomicCoreUnlock(void);
+#else
+static inline void atomicCoreLock(void) {}
+static inline void atomicCoreUnlock(void) {}
+#endif
+
 #if !defined(PLATFORM_CUSTOM_BASEPRI_NB)
 // BASEPRI manipulation functions
 // only set_BASEPRI is implemented in device library. It does always create memory barrier
@@ -46,6 +60,7 @@ __attribute__( ( always_inline ) ) static inline void __set_BASEPRI_MAX_nb(uint3
 // restore BASEPRI (called as cleanup function), with global memory barrier
 static inline void __basepriRestoreMem(uint8_t *val)
 {
+    atomicCoreUnlock();
     __set_BASEPRI(*val);
 }
 
@@ -53,12 +68,14 @@ static inline void __basepriRestoreMem(uint8_t *val)
 static inline uint8_t __basepriSetMemRetVal(uint8_t prio)
 {
     __set_BASEPRI_MAX(prio);
+    atomicCoreLock();
     return 1;
 }
 
 // restore BASEPRI (called as cleanup function), no memory barrier
 static inline void __basepriRestore(uint8_t *val)
 {
+    atomicCoreUnlock();
     __set_BASEPRI_nb(*val);
 }
 
@@ -66,6 +83,7 @@ static inline void __basepriRestore(uint8_t *val)
 static inline uint8_t __basepriSetRetVal(uint8_t prio)
 {
     __set_BASEPRI_MAX_nb(prio);
+    atomicCoreLock();
     return 1;
 }
 

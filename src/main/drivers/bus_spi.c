@@ -696,18 +696,26 @@ FAST_CODE void spiProcessSegmentsPolled(const extDevice_t *dev)
         }
     }
 
-    // If a following transaction has been linked, start it
-    if (bus->curSegment->u.link.dev) {
+    const extDevice_t *nextDev = NULL;
+
+    // An interrupt may link a transaction at any point until the bus is marked as free
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
         busSegment_t *endSegment = (busSegment_t *)bus->curSegment;
-        const extDevice_t *nextDev = endSegment->u.link.dev;
-        busSegment_t *nextSegments = (busSegment_t *)endSegment->u.link.segments;
-        bus->curSegment = nextSegments;
-        endSegment->u.link.dev = NULL;
-        endSegment->u.link.segments = NULL;
+        nextDev = endSegment->u.link.dev;
+
+        if (nextDev) {
+            bus->curSegment = endSegment->u.link.segments;
+            endSegment->u.link.dev = NULL;
+            endSegment->u.link.segments = NULL;
+        } else {
+            // The end of the segment list has been reached, so mark transactions as complete
+            bus->curSegment = (busSegment_t *)BUS_SPI_FREE;
+        }
+    }
+
+    // If a following transaction has been linked, start it
+    if (nextDev) {
         spiSequenceStart(nextDev);
-    } else {
-        // The end of the segment list has been reached, so mark transactions as complete
-        bus->curSegment = (busSegment_t *)BUS_SPI_FREE;
     }
 }
 

@@ -25,12 +25,15 @@
 
 #include "platform.h"
 
+#include "build/atomic.h"
+
 #include "common/printf.h"
 
 #ifdef USE_DMA
 
 #include "drivers/dma.h"
 #include "drivers/dma_impl.h"
+#include "drivers/nvic.h"
 
 #include "platform/dma.h"
 #include "pico/multicore.h"
@@ -85,12 +88,16 @@ void dma_irq_handler(bool isIrq1)
 
 void dma_irq0_handler(void)
 {
-    dma_irq_handler(false);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        dma_irq_handler(false);
+    }
 }
 
 void dma_irq1_handler(void)
 {
-    dma_irq_handler(true);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        dma_irq_handler(true);
+    }
 }
 
 dmaIdentifier_e dmaGetFreeIdentifier(void)

@@ -23,6 +23,10 @@
 #include "platform/multicore.h"
 #include "pico/multicore.h"
 #include "pico/util/queue.h"
+#include "hardware/irq.h"
+#include "hardware/sync.h"
+
+#include "build/atomic.h"
 
 #ifdef USE_MULTICORE
 
@@ -36,8 +40,42 @@ typedef struct {
 static queue_t core0_queue;
 static queue_t core1_queue;
 
+#define ATOMIC_CORE_NONE -1
+
+static volatile int atomicCoreOwner = ATOMIC_CORE_NONE;
+static uint32_t atomicCoreDepth;
+
+void atomicCoreLock(void)
+{
+    const int core = get_core_num();
+    // An interrupt taken between acquiring the spinlock and recording the owner would deadlock
+    const uint32_t interrupts = save_and_disable_interrupts();
+
+    if (atomicCoreOwner != core) {
+        spin_lock_unsafe_blocking(spin_lock_instance(PICO_SPINLOCK_ID_OS1));
+        atomicCoreOwner = core;
+    }
+    atomicCoreDepth++;
+
+    restore_interrupts(interrupts);
+}
+
+void atomicCoreUnlock(void)
+{
+    const uint32_t interrupts = save_and_disable_interrupts();
+
+    if (--atomicCoreDepth == 0) {
+        atomicCoreOwner = ATOMIC_CORE_NONE;
+        spin_unlock_unsafe(spin_lock_instance(PICO_SPINLOCK_ID_OS1));
+    }
+
+    restore_interrupts(interrupts);
+}
+
 static void core1_main(void)
 {
+    multicore_lockout_victim_init();
+
     // This loop is run on the second core
     while (true) {
 
@@ -83,6 +121,9 @@ void multicoreStart(void)
 
     // Start core 1
     multicore_launch_core1(core1_main);
+
+    // Config may be written from either core, so each must be able to park the other
+    multicore_lockout_victim_init();
 }
 
 void multicoreStop(void)
@@ -132,3 +173,27 @@ void multicoreExecute(core1_func_t *func)
 #endif // USE_MULTICORE
 }
 
+#if defined(USE_MULTICORE) && defined(ENABLE_MULTICORE_INIT)
+// Initialisation runs on core 1, so that is where the peripheral interrupts are enabled
+#define PERIPHERAL_IRQ_CORE 1
+
+static uint peripheralIrqn;
+
+static void enablePeripheralIrq(void)
+{
+    irq_set_enabled(peripheralIrqn, true);
+}
+#endif
+
+void multicoreEnablePeripheralIrq(uint irqn)
+{
+#ifdef PERIPHERAL_IRQ_CORE
+    if (get_core_num() != PERIPHERAL_IRQ_CORE) {
+        peripheralIrqn = irqn;
+        multicoreExecuteBlocking(enablePeripheralIrq);
+        return;
+    }
+#endif
+
+    irq_set_enabled(irqn, true);
+}

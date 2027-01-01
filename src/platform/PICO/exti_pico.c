@@ -21,11 +21,16 @@
 
 #include "platform.h"
 #include <string.h>
+#include "build/atomic.h"
+
 #include "drivers/exti.h"
 #include "common/utils.h"
 #include "drivers/io_impl.h"
+#include "drivers/nvic.h"
 
 #include "hardware/gpio.h"
+#include "hardware/structs/io_bank0.h"
+#include "hardware/sync.h"
 
 typedef struct {
     extiCallbackRec_t* handler;
@@ -33,6 +38,23 @@ typedef struct {
 
 static extiChannelRec_t extiChannelRecs[DEFIO_USED_COUNT];
 static uint32_t extiEventMask[DEFIO_USED_COUNT];
+static uint extiCore;
+
+// gpio_set_irq_enabled() acts on the calling core, which may not be the one servicing the interrupts
+static void extiSetEnabled(uint gpio, bool enabled)
+{
+    io_bank0_irq_ctrl_hw_t *irqCtrl = extiCore ? &io_bank0_hw->proc1_irq_ctrl : &io_bank0_hw->proc0_irq_ctrl;
+    io_rw_32 *enableReg = &irqCtrl->inte[gpio / 8];
+    const uint32_t events = extiEventMask[gpio] << (4 * (gpio % 8));
+
+    gpio_acknowledge_irq(gpio, extiEventMask[gpio]);
+
+    if (enabled) {
+        hw_set_bits(enableReg, events);
+    } else {
+        hw_clear_bits(enableReg, events);
+    }
+}
 
 void EXTIConfig(IO_t io, extiCallbackRec_t *cb, int irqPriority, ioConfig_t config, extiTrigger_t trigger)
 {
@@ -81,8 +103,10 @@ void EXTIRelease(IO_t io)
 static void EXTI_IRQHandler(uint gpio, uint32_t event_mask)
 {
     // Call the registered handler for this GPIO
-    if (extiChannelRecs[gpio].handler) {
-        extiChannelRecs[gpio].handler->fn(extiChannelRecs[gpio].handler);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        if (extiChannelRecs[gpio].handler) {
+            extiChannelRecs[gpio].handler->fn(extiChannelRecs[gpio].handler);
+        }
     }
 
     // Acknowledge the interrupt
@@ -93,6 +117,7 @@ void EXTIInit(void)
 {
     // Clear all the callbacks
     memset(extiChannelRecs, 0, sizeof(extiChannelRecs));
+    extiCore = get_core_num();
 
     // Register the shared handler for GPIO interrupts
     gpio_set_irq_callback(EXTI_IRQHandler);
@@ -112,7 +137,7 @@ void EXTIEnable(IO_t io)
         return;
     }
 
-    gpio_set_irq_enabled(IO_Pin(io), extiEventMask[IO_Pin(io)], true);
+    extiSetEnabled(IO_Pin(io), true);
 }
 
 void EXTIDisable(IO_t io)
@@ -121,5 +146,5 @@ void EXTIDisable(IO_t io)
         return;
     }
 
-    gpio_set_irq_enabled(IO_Pin(io), 0, false);
+    extiSetEnabled(IO_Pin(io), false);
 }

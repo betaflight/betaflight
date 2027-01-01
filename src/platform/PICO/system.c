@@ -101,23 +101,15 @@ static float usTicksInv = 0.0f;
 
 static int32_t millisOffset;
 
-// These are defined in pico-sdk headers as volatile uint32_t types
-#define PICO_DWT_CTRL   m33_hw->dwt_ctrl
-#define PICO_DWT_CYCCNT m33_hw->dwt_cyccnt
-#define PICO_DEMCR      m33_hw->demcr
-
 void cycleCounterInit(void)
 {
     // TODO check clock_get_hz(clk_sys) is the clock for CPU cycles
     usTicks = SystemCoreClock / 1000000;
     usTicksInv = 1e6f / SystemCoreClock;
 
-    // Global DWT enable
-    PICO_DEMCR |= M33_DEMCR_TRCENA_BITS;
-
-    // Reset and enable cycle counter
-    PICO_DWT_CYCCNT = 0;
-    PICO_DWT_CTRL |= M33_DWT_CTRL_CYCCNTENA_BITS;
+    // Each core has a private DWT cycle counter, so timestamps taken on different cores can't be
+    // compared. MTIME is shared by both cores and can count system clock cycles.
+    sio_hw->mtime_ctrl |= SIO_MTIME_CTRL_FULLSPEED_BITS | SIO_MTIME_CTRL_EN_BITS;
 
     // Start a timer, for millis().
     // The default timer is TIMER0, which is used for time_us_32/64 (for micros).
@@ -213,7 +205,7 @@ void delay(uint32_t ms)
 
 uint32_t getCycleCounter(void)
 {
-    return PICO_DWT_CYCCNT;
+    return sio_hw->mtime;
 }
 
 // Conversion routines copied from platform/common/stm32/system.c

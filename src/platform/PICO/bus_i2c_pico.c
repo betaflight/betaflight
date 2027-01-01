@@ -255,6 +255,7 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
     context->data = buf;
     context->len = len;
     context->bytes_transfered = 0;
+    context->state = (len <= I2C_FIFO_BUFFER_DEPTH - 1) ? I2C_STATE_ACTIVE : I2C_STATE_READ_DATA;
 
     // Set up I2C for transfer
     hw->enable = 0;
@@ -267,8 +268,6 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
 
     if (len <= I2C_FIFO_BUFFER_DEPTH - 1) {
         // Single batch - load all read commands
-        context->state = I2C_STATE_ACTIVE;
-
         // 2. Restart + read commands (all in one batch)
         for (uint8_t i = 0; i < len; i++) {
             uint32_t cmd = I2C_IC_DATA_CMD_CMD_BITS;
@@ -286,8 +285,6 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
         hw->intr_mask = DEF_I2C_INTR;
     } else {
         // Multi-batch read
-        context->state = I2C_STATE_READ_DATA;
-
         // Load first batch of read commands with restart
         for (uint8_t i = 0; i < I2C_FIFO_BUFFER_DEPTH - 1; i++) {
             uint32_t cmd = I2C_IC_DATA_CMD_CMD_BITS;
