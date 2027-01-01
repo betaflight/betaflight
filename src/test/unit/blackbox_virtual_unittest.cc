@@ -170,3 +170,39 @@ TEST_F(BlackboxVirtualTest, PreservesWriteOrderAcrossFlushAndReopen)
     EXPECT_EQ("abcd", readLog("LOG00001.BFL"));
     EXPECT_EQ("new", readLog("LOG00002.BFL"));
 }
+
+// A writer failure lasts until exit. Re-exec so a previous test's writer
+// thread and file state cannot affect the child.
+TEST(BlackboxVirtualDeathTest, StopsWhenQueueFills)
+{
+    ::testing::FLAGS_gtest_death_test_style = "threadsafe";
+    ASSERT_EXIT({
+        char dir[] = "/tmp/bf-queue-XXXXXX";
+        if (!mkdtemp(dir) || chdir(dir) != 0) {
+            _exit(1);
+        }
+        const bool started = blackboxVirtualOpen() && waitForWriter(blackboxVirtualBeginLog);
+        unlink("LOG00001.BFL");
+        if (rmdir(dir) != 0 || !started) {
+            _exit(1);
+        }
+
+        static const uint8_t data[1024 * 1024 + 1] = {};
+        blackboxVirtualWrite(data, sizeof(data));
+        exit(blackboxVirtualIsWorking() ? 1 : 0);
+    }, ::testing::ExitedWithCode(0), "Blackbox queue full");
+}
+
+TEST(BlackboxVirtualDeathTest, StopsWhenFileCannotOpen)
+{
+    ::testing::FLAGS_gtest_death_test_style = "threadsafe";
+    ASSERT_EXIT({
+        char dir[] = "/tmp/bf-open-XXXXXX";
+        if (!mkdtemp(dir) || chdir(dir) != 0 || rmdir(dir) != 0 || !blackboxVirtualOpen()) {
+            _exit(1);
+        }
+
+        const bool started = waitForWriter(blackboxVirtualBeginLog);
+        exit(started || blackboxVirtualIsWorking() ? 1 : 0);
+    }, ::testing::ExitedWithCode(0), "LOG00001.BFL");
+}

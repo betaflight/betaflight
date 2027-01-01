@@ -45,6 +45,9 @@
 #include "drivers/system.h"
 
 static uint16_t eepromConfigSize;
+#if ENABLE_EEPROM_GROUP_RECOVERY
+static bool eepromNeedsRepair;
+#endif
 
 typedef enum {
     CR_CLASSICATION_SYSTEM   = 0,
@@ -451,6 +454,10 @@ bool loadEEPROM(void)
         *reg->fnv_hash = fnv_update(FNV_OFFSET_BASIS, reg->address, pgSize(reg));
     }
 
+#if ENABLE_EEPROM_GROUP_RECOVERY
+    // A failed save can leave a valid image in RAM while the file still needs repair.
+    eepromNeedsRepair = !success;
+#endif
     return success;
 }
 
@@ -510,11 +517,7 @@ static bool writeSettingsToEEPROM(void)
     }
 
 #if ENABLE_EEPROM_GROUP_RECOVERY
-    // loadEEPROM hashes the defaults too. The stored groups can still need repair.
-    if (!dirtyConfig) {
-        uint16_t detail;
-        dirtyConfig = diagnoseEEPROM(&detail) != CONFIG_RESET_NONE;
-    }
+    dirtyConfig |= eepromNeedsRepair;
 #endif
 
     // Only write the config if it has changed
@@ -582,6 +585,9 @@ void writeConfigToEEPROM(void)
     }
 
     if (success) {
+#if ENABLE_EEPROM_GROUP_RECOVERY
+        eepromNeedsRepair = false;
+#endif
         return;
     }
 

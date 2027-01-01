@@ -45,7 +45,7 @@ char *strsep(char **stringp, const char *delim);
 #endif
 
 #if defined(_WIN32) || (defined(__linux__) && !defined(_GNU_SOURCE))
-// On Linux, string.h declares strcasestr only with _GNU_SOURCE.
+// Some glibc versions declare strcasestr only with _GNU_SOURCE.
 char *strcasestr(const char *haystack, const char *needle);
 #endif
 

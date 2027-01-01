@@ -85,7 +85,7 @@ jobs:
         run: make test
 
       - name: Build SITL with the OSD
-        run: make EXTRA_FLAGS=-Werror OPTIONS=ENABLE_SITL_OSD=1 SITL
+        run: make EXTRA_FLAGS=-Werror OPTIONS="ENABLE_SITL_OSD=1 ENABLE_SITL_REPLAY_CLOCK=1" SITL
 
   result:
     name: Complete
