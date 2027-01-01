@@ -750,6 +750,28 @@ TEST_F(RcControlsAdjustmentsTest, rangesWithoutAdjustmentFunctionAreNotActivated
     EXPECT_EQ(selectRangeIndex, continuosAdjustments[0].adjustmentRangeIndex);
 }
 
+TEST_F(RcControlsAdjustmentsTest, rangesWithUnknownAdjustmentFunctionAreNotActivated)
+{
+    // given: a range with a function that has no entry in the table, followed by one step and one select adjustment
+    configureAdjustmentRange(AUX3 - NON_AUX_CHANNEL_COUNT, ADJUSTMENT_FUNCTION_COUNT);
+    const int stepRangeIndex = configureAdjustmentRange(AUX3 - NON_AUX_CHANNEL_COUNT, ADJUSTMENT_RC_RATE);
+    const int selectRangeIndex = configureAdjustmentRange(AUX4 - NON_AUX_CHANNEL_COUNT, ADJUSTMENT_RATE_PROFILE);
+
+    for (int index = AUX1; index < MAX_SUPPORTED_RC_CHANNEL_COUNT; index++) {
+        rcData[index] = rcUsToNorm(PWM_RANGE_MIDDLE);
+    }
+
+    // when
+    activeAdjustmentRangeReset();
+    processRcAdjustments(&controlRateConfig);
+
+    // then
+    ASSERT_EQ(1, stepwiseAdjustmentCount);
+    EXPECT_EQ(stepRangeIndex, stepwiseAdjustments[0].adjustmentRangeIndex);
+    ASSERT_EQ(1, continuosAdjustmentCount);
+    EXPECT_EQ(selectRangeIndex, continuosAdjustments[0].adjustmentRangeIndex);
+}
+
 #define ADJUSTMENT_PITCH_ROLL_P_INDEX 6
 #define ADJUSTMENT_PITCH_ROLL_I_INDEX 7
 #define ADJUSTMENT_PITCH_ROLL_D_INDEX 8

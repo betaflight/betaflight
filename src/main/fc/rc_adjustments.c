@@ -690,8 +690,9 @@ static void calcActiveAdjustmentRanges(void)
     continuosAdjustmentCount = 0;
     for (int i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
         const adjustmentRange_t * const adjustmentRange = adjustmentRanges(i);
-        // ADJUSTMENT_NONE is a valid stored value, but it has no entry in defaultAdjustmentConfigs
-        if (adjustmentRange->adjustmentConfig != ADJUSTMENT_NONE) {
+        // ADJUSTMENT_NONE is a valid stored value, but it has no entry in defaultAdjustmentConfigs.
+        // A stored configuration can also hold a function that this firmware does not have.
+        if (adjustmentRange->adjustmentConfig != ADJUSTMENT_NONE && adjustmentRange->adjustmentConfig < ADJUSTMENT_FUNCTION_COUNT) {
             const adjustmentConfig_t *adjustmentConfig = &defaultAdjustmentConfigs[adjustmentRange->adjustmentConfig - ADJUSTMENT_FUNCTION_CONFIG_INDEX_OFFSET];
             if (adjustmentRange->adjustmentCenter == 0 && adjustmentConfig->mode != ADJUSTMENT_MODE_SELECT) {
                 timedAdjustmentState_t *adjustmentState = &stepwiseAdjustments[stepwiseAdjustmentCount++];
