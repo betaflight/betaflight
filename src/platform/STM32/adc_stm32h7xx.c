@@ -485,13 +485,13 @@ void adcInit(const adcConfig_t *config)
 #ifdef USE_DMA_SPEC
         const dmaChannelSpec_t *dmaSpec = dmaGetChannelSpecByPeripheral(DMA_PERIPH_ADC, dev, config->dmaopt[dev]);
         if (!dmaSpec) {
-            return;
+            continue;
         }
 
         dmaIdentifier_e dmaIdentifier = dmaGetIdentifier(dmaSpec->ref);
 
         if (!dmaAllocate(dmaIdentifier, OWNER_ADC, RESOURCE_INDEX(dev))) {
-            return;
+            continue;
         }
 
         adc->DmaHandle.Instance                 = dmaSpec->ref;
@@ -500,7 +500,7 @@ void adcInit(const adcConfig_t *config)
         dmaIdentifier_e dmaIdentifier = dmaGetIdentifier(adc->dmaResource);
 
         if (!dmaAllocate(dmaIdentifier, OWNER_ADC, RESOURCE_INDEX(dev))) {
-            return;
+            continue;
         }
 
         adc->DmaHandle.Instance                 = (DMA_ARCH_TYPE *)adc->dmaResource;
@@ -553,9 +553,10 @@ void adcInit(const adcConfig_t *config)
             continue;
         }
 
-        // Start conversion in DMA mode
+        // Start conversion in DMA mode. An ADC skipped above has no DMA handle,
+        // which HAL_ADC_Start_DMA() dereferences.
 
-        if (HAL_ADC_Start_DMA(&adc->ADCHandle, (uint32_t *)&adcConversionBuffer[dmaBufferIndex], popcount(adc->channelBits)) != HAL_OK) {
+        if (adc->ADCHandle.DMA_Handle && HAL_ADC_Start_DMA(&adc->ADCHandle, (uint32_t *)&adcConversionBuffer[dmaBufferIndex], popcount(adc->channelBits)) != HAL_OK) {
             errorHandler();
         }
 
