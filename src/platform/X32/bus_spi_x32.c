@@ -37,10 +37,13 @@
 #include "pg/bus_spi.h"
 
 #define SPI_DMA_THRESHOLD 8
+#define X32_SPI_MAX_CLOCK_HZ 50000000U
 #define IS_DTCM(p) (((uint32_t)p & 0xff000000) == 0x20000000)
 
 extern spiDevice_t spiDevice[SPIDEV_COUNT];
 extern busDevice_t spiBusDevice[SPIDEV_COUNT];
+
+static uint16_t minDivisor = 2;
 
 static const SPI_InitType defaultInit = {
     .DataDirection = SPI_DIR_DOUBLELINE_FULLDUPLEX,
@@ -127,7 +130,7 @@ static uint32_t spiMaxClockSource(void)
 
 static uint16_t spiDivisorToPrescaler(uint16_t divisor)
 {
-    divisor = constrain(divisor, 2, 256);
+    divisor = constrain(divisor, minDivisor, 256);
 
     switch (divisor) {
     case 2:
@@ -224,15 +227,17 @@ void spiInitDevice(spiDevice_e device)
     AFIO_ConfigSPII2SMode(0x1E000000,SPI_MODE);
 
     SPI_I2S_DeInit(instance);
+    minDivisor = spiCalculateDivider(X32_SPI_MAX_CLOCK_HZ);
     spiApplyConfig(instance, 8, false);
 }
 
 uint16_t spiCalculateDivider(uint32_t freq)
 {
-    uint32_t spiClk = spiMaxClockSource();
+    const uint32_t spiClk = spiMaxClockSource();
     uint16_t divisor = 2;
 
-    while ((spiClk / divisor) > freq && divisor < 256) {
+    freq = MIN(freq, X32_SPI_MAX_CLOCK_HZ);
+    while (divisor < 256 && (uint64_t)freq * divisor < spiClk) {
         divisor <<= 1;
     }
 
@@ -241,11 +246,7 @@ uint16_t spiCalculateDivider(uint32_t freq)
 
 uint32_t spiCalculateClock(uint16_t spiClkDivisor)
 {
-    if (spiClkDivisor < 2) {
-        spiClkDivisor = 2;
-    }
-
-    return spiMaxClockSource() / spiClkDivisor;
+    return spiMaxClockSource() / MAX(spiClkDivisor, minDivisor);
 }
 
 void spiInitBusDMA(void)
