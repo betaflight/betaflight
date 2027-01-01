@@ -61,6 +61,8 @@ extern "C" {
 
     #include "io/beeper.h"
 
+    extern uint8_t beep_multiBeeps[];
+
     PG_REGISTER_WITH_RESET_TEMPLATE(beeperConfig_t, beeperConfig, PG_BEEPER_CONFIG, 0);
     PG_RESET_TEMPLATE(beeperConfig_t, beeperConfig,
         .beeper_off_flags = 0,
@@ -457,6 +459,15 @@ TEST_F(BeeperTest, SequencePlayback_SuppressedConditionsButBatteryPresent_Sounds
 
     beeperUpdate(simulatorCurrentTimeUs);
     EXPECT_TRUE(isBeeperOn());
+}
+
+// beep_multiBeeps is filled at run time. Before the first fill, it must hold
+// the stop marker (0xFF). If it does not, the sequence reads past the end of the array.
+// No test before this one may fill the buffer
+// (beeperConfirmationBeeps(), beeperWarningBeeps(), GPS count beeps).
+TEST_F(BeeperTest, MultiBeeps_EmptyBufferHoldsStopMarker)
+{
+    EXPECT_EQ(0xFF, beep_multiBeeps[0]);
 }
 
 // =============================================================================

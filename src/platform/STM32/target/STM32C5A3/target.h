@@ -95,7 +95,7 @@
 #define EEPROM_SIZE     8192
 
 #ifndef DEFAULT_PID_PROCESS_DENOM
-#define DEFAULT_PID_PROCESS_DENOM       4
+#define DEFAULT_PID_PROCESS_DENOM       2
 #endif
 
 #ifndef TASK_BARO_RATE_HZ

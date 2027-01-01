@@ -19,6 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 #include <stdint.h>
+#include <string.h>
 #include <math.h>
 
 extern "C" {
@@ -35,12 +36,17 @@ extern "C" {
     #include "pg/rx.h"
     #include "pg/autopilot.h"
 
+    #include "fc/controlrate_profile.h"
     #include "fc/rc.h"
     #include "fc/rc_controls.h"
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
 
     #include "config/config.h"
+
+    #include "flight/pid.h"
+
+    #include "sensors/gyro.h"
 
     #include "rx/rx.h"
 
@@ -58,6 +64,9 @@ extern "C" {
     float rcCommand[4];
     float rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT];
     rxRuntimeState_t rxRuntimeState;
+    uint32_t targetPidLooptime = 125;
+    pidRuntime_t pidRuntime;
+    gyro_t gyro;
 
     bool isRxReceivingSignal(void) { return true; }
     bool failsafeIsActive(void) { return false; }
@@ -152,4 +161,90 @@ TEST_F(FpvCamAngleTest, FactorsRecomputeWhenAngleChanges)
     rxConfigMutable()->fpvCamAngleDegrees = 90;
     scaleRawSetpointToFpvCamAngle();
     expectRawSetpointMatchesAngle(90);
+}
+
+class RcSmoothingTest : public ::testing::Test {
+protected:
+    static const int PID_LOOPS_PER_PACKET = 50;
+    static const int PID_LOOPS_TO_SETTLE_AT_MIN_CUTOFF = 400;
+    static constexpr float AUTO_FACTOR = 1.5f / (1.0f + 30 / 10.0f);
+
+    static timeUs_t nowUs;
+
+    virtual void SetUp() {
+        PG_RESET(rxConfig);
+        rxConfigMutable()->rc_smoothing = 1;
+        rxConfigMutable()->rc_smoothing_auto_factor_rpy = 30;
+        rxConfigMutable()->rc_smoothing_auto_factor_throttle = 30;
+        rxConfigMutable()->midrc = 1500;
+        rxConfigMutable()->mincheck = 1050;
+        PG_RESET(controlRateProfiles);
+        loadControlRateProfile();
+
+        memset(getRcSmoothingData(), 0, sizeof(rcSmoothingFilter_t));
+        rcData[THROTTLE] = rcUsToNorm(2000);
+        initRcProcessing();
+    }
+
+    void receivePacket(timeDelta_t intervalUs) {
+        nowUs += intervalUs;
+        rxRuntimeState.lastRcFrameTimeUs = nowUs;
+        updateRcRefreshRate(nowUs, true);
+        updateRcCommands();
+        for (int i = 0; i < PID_LOOPS_PER_PACKET; i++) {
+            processRcCommand();
+        }
+    }
+
+    void receivePattern(const timeDelta_t *intervalsUs, int count, int packets) {
+        for (int i = 0; i < packets; i++) {
+            receivePacket(intervalsUs[i % count]);
+        }
+    }
+
+    void expectLockedRate(float rateHz) {
+        EXPECT_NEAR(rateHz, getCurrentRxRateHz(), rateHz * 0.05f);
+        EXPECT_NEAR(rateHz * AUTO_FACTOR, getRcSmoothingData()->setpointCutoffFrequency, rateHz * AUTO_FACTOR * 0.05f);
+    }
+};
+
+timeUs_t RcSmoothingTest::nowUs = 0;
+
+TEST_F(RcSmoothingTest, ThrottlePassesBeforeRateLock)
+{
+    receivePacket(6667);
+    for (int i = 0; i < PID_LOOPS_TO_SETTLE_AT_MIN_CUTOFF; i++) {
+        processRcCommand();
+    }
+
+    EXPECT_GT(getRcSmoothingData()->setpointCutoffFrequency, 0.0f);
+    EXPECT_GT(rcCommand[THROTTLE], 0.5f);
+}
+
+TEST_F(RcSmoothingTest, LocksOnUniformRate)
+{
+    const timeDelta_t intervalsUs[] = { 4000 };
+    receivePattern(intervalsUs, ARRAYLEN(intervalsUs), 300);
+    expectLockedRate(250.0f);
+}
+
+TEST_F(RcSmoothingTest, LocksWithTelemetryEveryFourthSlot)
+{
+    const timeDelta_t intervalsUs[] = { 6667, 6667, 13333 };
+    receivePattern(intervalsUs, ARRAYLEN(intervalsUs), 300);
+    expectLockedRate(150.0f);
+}
+
+TEST_F(RcSmoothingTest, LocksWithTelemetryEveryEighthSlot)
+{
+    const timeDelta_t intervalsUs[] = { 6667, 6667, 6667, 6667, 6667, 6667, 13333 };
+    receivePattern(intervalsUs, ARRAYLEN(intervalsUs), 300);
+    expectLockedRate(150.0f);
+}
+
+TEST_F(RcSmoothingTest, LocksWithTelemetryEverySecondSlot)
+{
+    const timeDelta_t intervalsUs[] = { 13333 };
+    receivePattern(intervalsUs, ARRAYLEN(intervalsUs), 300);
+    expectLockedRate(75.0f);
 }

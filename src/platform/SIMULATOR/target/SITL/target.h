@@ -38,6 +38,17 @@
 #define ENABLE_GAZEBO_BRIDGE  1
 #endif
 
+#if ENABLE_GAZEBO_BRIDGE
+// The Gazebo iris model hovers at about 1530 us; with the 1275 us default the
+// altitude controller's I term saturates and a guided take-off stops short of
+// its target (7.4 m for 10 m).
+#define AP_HOVER_THROTTLE_DEFAULT 1530U
+#endif
+
+#ifndef ENABLE_SITL_OSD
+#define ENABLE_SITL_OSD       0
+#endif
+
 #define ENABLE_SIMULATOR_MULTITHREAD 1
 
 #define SYSTEM_HSE_MHZ 0
@@ -83,6 +94,8 @@
 // (see scheduler.h) or non-realtime tasks starve to a few hertz
 #define TASK_EXEC_TIME_CLAMP_US         100
 
+#define SCHED_GYRO_CATCH_UP_PERIODS     4
+
 #define USE_VIRTUAL_LED
 
 #define USE_ACC
@@ -90,12 +103,18 @@
 
 #define USE_GYRO
 #define USE_VIRTUAL_GYRO
+#define VIRTUAL_GYRO_SCALE GYRO_SCALE_2000DPS
 
 #define USE_MAG
 #define USE_VIRTUAL_MAG
 
 #define USE_BARO
 #define USE_VIRTUAL_BARO
+
+// The simulator's battery voltage and current, read as an ADC (sitl_sensors.h)
+#define USE_ADC
+
+#define ENABLE_VIRTUAL_PITOT 1
 
 #define USABLE_TIMER_CHANNEL_COUNT 0
 
@@ -121,6 +140,19 @@
 #define USE_POSITION_HOLD
 #define USE_FLIGHT_PLAN
 
+#define USE_TELEMETRY
+#define USE_TELEMETRY_MAVLINK
+// SITL is for testing: let a ground station arm and fly it over MAVLink, and
+// test the GCS-loss failsafe. Arming still passes every arming check.
+#define ENABLE_REMOTE_ARM 1
+// a simulator can safely arm with the MSP link up
+#define ENABLE_MSP_ARMING_DISABLE 0
+// the host CPU load is not a flight controller load
+#define SCHEDULER_MEASURE_SYSTEM_LOAD 0
+#define ENABLE_MAVLINK_GCS_FAILSAFE 1
+#define USE_SERIALRX
+#define USE_SERIALRX_MAVLINK
+
 #define USE_PARAMETER_GROUPS
 
 #define USE_MSP_CLI_COMMAND
@@ -129,18 +161,45 @@
 #define USE_PWM_OUTPUT
 #endif
 
+#define USE_DSHOT
+#define DEFAULT_MOTOR_PROTOCOL MOTOR_PROTOCOL_PWM
+
 #define USE_BLACKBOX
 #define USE_BLACKBOX_VIRTUAL
 
 #undef USE_STACK_CHECK // I think SITL don't need this
+#undef USE_GYRO_OVERFLOW_CHECK
+#undef USE_YAW_SPIN_RECOVERY
+#undef USE_GYRO_REGISTER_DUMP
 #undef USE_DASHBOARD
 #undef USE_TELEMETRY_LTM
-#undef USE_ADC
 #undef USE_VCP
+#if ENABLE_SITL_OSD
+// The USE_OSD block of common_pre.h, which runs before this file. HD only: no MAX7456.
+#define USE_OSD
+#define USE_OSD_HD
+#define USE_CANVAS
+#define USE_CMS
+#define USE_CMS_FAILSAFE_MENU
+#define USE_EXTENDED_CMS_MENUS
+#define USE_MSP_DISPLAYPORT
+#define USE_OSD_OVER_MSP_DISPLAYPORT
+#define USE_OSD_ADJUSTMENTS
+#define USE_OSD_PROFILES
+#define USE_OSD_STICK_OVERLAY
+#define USE_OSD_CUSTOM_TEXT
+#if defined(USE_GPS) && defined(USE_ACC)
+#ifndef USE_GPS_RESCUE
+#define USE_GPS_RESCUE
+#endif
+#define USE_CMS_GPS_RESCUE_MENU
+#endif
+#else
 #undef USE_OSD
+#undef USE_CMS
+#endif // ENABLE_SITL_OSD
 #undef USE_RX_PPM
 #undef USE_RX_PWM
-#undef USE_SERIALRX
 #undef USE_SERIALRX_CRSF
 #undef USE_SERIALRX_GHST
 #undef USE_SERIALRX_IBUS
@@ -154,7 +213,6 @@
 #undef USE_TELEMETRY_HOTT
 #undef USE_TELEMETRY_SMARTPORT
 #undef USE_RESOURCE_MGMT
-#undef USE_CMS
 #undef USE_TELEMETRY_CRSF
 #undef USE_TELEMETRY_GHST
 #undef USE_TELEMETRY_IBUS
@@ -240,15 +298,27 @@ typedef struct {
     double velocity_xyz[3];             // m/s, earth frame. ENU (Ve, Vn, Vup) for virtual GPS mode (USE_VIRTUAL_GPS)!
     double position_xyz[3];             // meters, NED from origin. Longitude, Latitude, Altitude (ENU) for virtual GPS mode (USE_VIRTUAL_GPS)!
     double pressure;
+    // Optional: a packet can stop after any field from here on
+    double battery_voltage;             // V, < 0: not simulated
+    double battery_current;             // A, < 0: not simulated
+    double pitot_pressure;              // Pa, along the nose
+    double magnetic_field_xyz[3];       // gauss, FRD body frame; 0, 0, 0: not simulated
 } fdm_packet;
+
+#define FDM_PACKET_SIZE_BASIC offsetof(fdm_packet, battery_voltage)
 
 typedef struct {
     double timestamp;                               // in seconds
     uint16_t channels[SIMULATOR_MAX_RC_CHANNELS];   // RC channels
+    // Optional: a packet can stop after any field from here on
+    float rssi;                                     // percent, < 0: not simulated
+    float link_quality;                             // percent, < 0: not simulated
 } rc_packet;
 
+#define RC_PACKET_SIZE_BASIC offsetof(rc_packet, rssi)
+
 typedef struct {
-    float motor_speed[4];   // normal: [0.0, 1.0], 3D: [-1.0, 1.0]
+    float motor_speed[4];   // normal: [0.0, 1.0], 3D: [-1.0, 1.0], negative when reversed
 } servo_packet;
 
 typedef struct {

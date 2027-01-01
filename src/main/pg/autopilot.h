@@ -41,6 +41,12 @@
 #define AUTOPILOT_HOVER_THROTTLE_MIN 0
 #define AUTOPILOT_HOVER_THROTTLE_FIXED_MIN 1100
 #define AUTOPILOT_HOVER_THROTTLE_MAX 1700
+
+// Default ap_hover_throttle. A target whose airframe hovers elsewhere, such as SITL
+// with its simulated model, can define its own.
+#ifndef AP_HOVER_THROTTLE_DEFAULT
+#define AP_HOVER_THROTTLE_DEFAULT 1275U
+#endif
 #define AUTOPILOT_PID_GAIN_MAX 200
 
 // Yaw control modes

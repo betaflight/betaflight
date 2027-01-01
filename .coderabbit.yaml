@@ -17,5 +17,14 @@ reviews:
     auto_pause_after_reviewed_commits: 20
     base_branches:
       - ".*"
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
 chat:
   auto_reply: true

@@ -542,7 +542,7 @@ static int8_t scsi_read10(usb_core_driver *udev, uint8_t lun, uint8_t *params)
             return -1;
         }
 
-        msc->scsi_blk_addr = (params[2] << 24) | (params[3] << 16) | \
+        msc->scsi_blk_addr = ((uint32_t)params[2] << 24) | (params[3] << 16) | \
                              (params[4] << 8) |  params[5];
 
         msc->scsi_blk_len = (params[7] << 8) | params[8];
@@ -553,8 +553,7 @@ static int8_t scsi_read10(usb_core_driver *udev, uint8_t lun, uint8_t *params)
 
         msc->bbb_state = BBB_DATA_IN;
 
-        msc->scsi_blk_addr *= msc->scsi_blk_size[lun];
-        msc->scsi_blk_len  *= msc->scsi_blk_size[lun];
+        msc->scsi_blk_len *= msc->scsi_blk_size[lun];
 
         /* cases 4,5 : Hi <> Dn */
         if(msc->bbb_cbw.dCBWDataTransferLength != msc->scsi_blk_len) {
@@ -603,7 +602,7 @@ static int8_t scsi_write10(usb_core_driver *udev, uint8_t lun, uint8_t *params)
             return -1;
         }
 
-        msc->scsi_blk_addr = (params[2] << 24) | (params[3] << 16) | \
+        msc->scsi_blk_addr = ((uint32_t)params[2] << 24) | (params[3] << 16) | \
                              (params[4] << 8) |  params[5];
 
         msc->scsi_blk_len = (params[7] << 8) | params[8];
@@ -613,8 +612,7 @@ static int8_t scsi_write10(usb_core_driver *udev, uint8_t lun, uint8_t *params)
             return -1; /* error */
         }
 
-        msc->scsi_blk_addr *= msc->scsi_blk_size[lun];
-        msc->scsi_blk_len  *= msc->scsi_blk_size[lun];
+        msc->scsi_blk_len *= msc->scsi_blk_size[lun];
 
         /* cases 3,11,13 : Hn,Ho <> D0 */
         if(msc->bbb_cbw.dCBWDataTransferLength != msc->scsi_blk_len) {
@@ -655,7 +653,7 @@ static int8_t scsi_verify10(usb_core_driver *udev, uint8_t lun, uint8_t *params)
         return -1; /* error, verify mode not supported*/
     }
 
-    msc->scsi_blk_addr = (params[2] << 24) | (params[3] << 16) | \
+    msc->scsi_blk_addr = ((uint32_t)params[2] << 24) | (params[3] << 16) | \
         (params[4] <<  8) | params[5];
     msc->scsi_blk_len  = (params[7] <<  8) | params[8];
 
@@ -681,7 +679,7 @@ static inline int8_t scsi_check_address_range(usb_core_driver *udev, uint8_t lun
 {
     usbd_msc_handler *msc = (usbd_msc_handler *)udev->dev.class_data[USBD_MSC_INTERFACE];
 
-    if((blk_offset + blk_nbr) > msc->scsi_blk_nbr[lun]) {
+    if((blk_offset > msc->scsi_blk_nbr[lun]) || (blk_nbr > msc->scsi_blk_nbr[lun] - blk_offset)) {
         scsi_sense_code(udev, lun, ILLEGAL_REQUEST, ADDRESS_OUT_OF_RANGE);
 
         return -1;
@@ -702,11 +700,12 @@ static int8_t scsi_process_read(usb_core_driver *udev, uint8_t lun)
     usbd_msc_handler *msc = (usbd_msc_handler *)udev->dev.class_data[USBD_MSC_INTERFACE];
 
     uint32_t len = USB_MIN(msc->scsi_blk_len, MSC_MEDIA_PACKET_SIZE);
+    uint16_t blocks = (uint16_t)(len / msc->scsi_blk_size[lun]);
 
     if(usbd_mem_fops->mem_read(lun, \
                                msc->bbb_data, \
-                               msc->scsi_blk_addr/msc->scsi_blk_size[lun], \
-                               (uint16_t)(len / msc->scsi_blk_size[lun])) < 0) {
+                               msc->scsi_blk_addr, \
+                               blocks) < 0) {
         scsi_sense_code(udev, lun, HARDWARE_ERROR, UNRECOVERED_READ_ERROR);
 
         return -1;
@@ -714,7 +713,7 @@ static int8_t scsi_process_read(usb_core_driver *udev, uint8_t lun)
 
     usbd_ep_send(udev, MSC_IN_EP, msc->bbb_data, len);
 
-    msc->scsi_blk_addr += len;
+    msc->scsi_blk_addr += blocks;
     msc->scsi_blk_len  -= len;
 
     /* case 6 : Hi = Di */
@@ -739,17 +738,18 @@ static int8_t scsi_process_write(usb_core_driver *udev, uint8_t lun)
     usbd_msc_handler *msc = (usbd_msc_handler *)udev->dev.class_data[USBD_MSC_INTERFACE];
 
     uint32_t len = USB_MIN(msc->scsi_blk_len, MSC_MEDIA_PACKET_SIZE);
+    uint16_t blocks = (uint16_t)(len / msc->scsi_blk_size[lun]);
 
     if(usbd_mem_fops->mem_write(lun, \
                                 msc->bbb_data, \
-                                msc->scsi_blk_addr/msc->scsi_blk_size[lun], \
-                                (uint16_t)(len / msc->scsi_blk_size[lun])) < 0) {
+                                msc->scsi_blk_addr, \
+                                blocks) < 0) {
         scsi_sense_code(udev, lun, HARDWARE_ERROR, WRITE_FAULT);
 
         return -1;
     }
 
-    msc->scsi_blk_addr += len;
+    msc->scsi_blk_addr += blocks;
     msc->scsi_blk_len  -= len;
 
     /* case 12 : Ho = Do */

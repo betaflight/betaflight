@@ -24,11 +24,13 @@ PG_SRC = \
             pg/gps_rescue_multirotor.c \
             pg/gps_rescue_wing.c \
             pg/gyrodev.c \
+            pg/hx711.c \
             pg/launch_wing.c \
             pg/max7456.c \
             pg/mco.c \
             pg/motor.c \
             pg/msp.c \
+            pg/mavlink_gcs.c \
             pg/osd_nav_map.c \
             pg/pg.c \
             pg/pilot.c \
@@ -92,6 +94,7 @@ COMMON_SRC = \
             config/simplified_tuning.c \
             cli/cli.c \
             cli/settings.c \
+            cli/settings_value.c \
             drivers/dshot.c \
             drivers/dshot_command.c \
             drivers/buf_writer.c \
@@ -106,6 +109,7 @@ COMMON_SRC = \
             drivers/display.c \
             drivers/display_canvas.c \
             drivers/dma.c \
+            drivers/hx711.c \
             drivers/io.c \
             drivers/io_preinit.c \
             drivers/lcd_console.c \
@@ -289,6 +293,7 @@ COMMON_SRC = \
             sensors/barometer.c \
             sensors/pitot.c \
             drivers/pitot/pitot_ms4525.c \
+            drivers/pitot/pitot_virtual.c \
             sensors/rangefinder.c \
             sensors/opticalflow.c \
             telemetry/telemetry.c \
@@ -301,8 +306,10 @@ COMMON_SRC = \
             telemetry/smartport.c \
             telemetry/ltm.c \
             telemetry/mavlink.c \
+            telemetry/mavlink_frame.c \
             telemetry/mavlink_helpers.c \
             telemetry/mavlink_mission.c \
+            telemetry/mavlink_param.c \
             telemetry/msp_shared.c \
             telemetry/ibus.c \
             telemetry/ibus_shared.c \
@@ -323,6 +330,7 @@ COMMON_SRC += \
             drivers/accgyro/accgyro_mpu6050.c \
             drivers/accgyro/accgyro_mpu6500.c \
             drivers/accgyro/accgyro_mpu.c \
+            drivers/accgyro/accgyro_spi_adis1657x.c \
             drivers/accgyro/accgyro_spi_bmi160.c \
             drivers/accgyro/accgyro_spi_bmi270.c \
             drivers/accgyro/accgyro_spi_bmi423.c \
@@ -522,6 +530,7 @@ SIZE_OPTIMISED_SRC += \
             flight/mixer_init.c \
             cli/cli.c \
             cli/settings.c \
+            cli/settings_value.c \
             drivers/light_ws2811strip.c \
             drivers/usb_descriptor.c \
             drivers/vtx_common.c \
@@ -532,6 +541,7 @@ SIZE_OPTIMISED_SRC += \
             config/config_streamer.c \
             config/simplified_tuning.c \
             io/dashboard.c \
+            io/displayport_msp.c \
             io/serial.c \
             io/serial_feature_map.c \
             io/serial_4way.c \

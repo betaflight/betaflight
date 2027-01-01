@@ -139,13 +139,11 @@ void navTrailUpdate(timeUs_t currentTimeUs)
     navTrailIngestPosition(&posCm);
 }
 
-#ifdef UNIT_TEST
 void navTrailResetStateForTest(void)
 {
     navTrailReset();
     wasArmed = false;
     lastUpdateUs = 0;
 }
-#endif
 
 #endif // USE_OSD_NAV_MAP

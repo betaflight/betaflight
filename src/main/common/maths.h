@@ -21,7 +21,9 @@
 #pragma once
 
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #ifndef sq
 #define sq(x) ((x)*(x))
@@ -190,6 +192,31 @@ static inline float constrainf(float amt, float low, float high)
         return high;
     else
         return amt;
+}
+
+// The firmware builds with -ffast-math, which makes isnan() and isfinite() constant.
+static inline bool floatIsNan(float x)
+{
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return (bits & 0x7fffffffu) > 0x7f800000u;
+}
+
+static inline bool floatIsFinite(float x)
+{
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
+// A quiet NaN, for a protocol field where NaN means "default". Pass it on, do
+// not compute with it: under -ffast-math the compiler assumes no NaN.
+static inline float floatNan(void)
+{
+    const uint32_t bits = 0x7fc00000u;
+    float x;
+    memcpy(&x, &bits, sizeof(x));
+    return x;
 }
 
 // An angle in degrees brought into [-180, 180).
