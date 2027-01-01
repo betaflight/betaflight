@@ -866,6 +866,8 @@
 
 #define LSM6DSK320X_WHO_AM_I_CONST          (0x75)
 
+static bool lsm6dsvReset(const extDevice_t *dev, uint8_t whoAmI);
+
 uint8_t lsm6dsk320xSpiDetect(const extDevice_t *dev)
 {
     const uint8_t whoAmI = spiReadRegMsk(dev, LSM6DSV_WHO_AM_I);
@@ -874,10 +876,14 @@ uint8_t lsm6dsk320xSpiDetect(const extDevice_t *dev)
         return MPU_NONE;
     }
 
+    // On InvenSense parts register 0x0F holds a factory self-test value that can be 0x75.
+    // Only an LSM6DSV family part completes the software reset.
+    if (!lsm6dsvReset(dev, whoAmI)) {
+        return MPU_NONE;
+    }
+
     return LSM6DSK320X_SPI;
 }
-
-static bool lsm6dsvReset(const extDevice_t *dev, uint8_t whoAmI);
 
 static bool lsm6dsv16xIs32x(const extDevice_t *dev)
 {
