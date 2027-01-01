@@ -93,6 +93,12 @@ atomic_unittest_SRC := \
 		$(TEST_DIR)/atomic_stubs.c \
 		$(TEST_DIR)/atomic_unittest_c.c
 
+atomic_core_lock_unittest_SRC := \
+		$(TEST_DIR)/atomic_stubs.c
+
+atomic_core_lock_unittest_DEFINES := \
+		ENABLE_ATOMIC_CORE_LOCK=1
+
 beeper_unittest_SRC := \
 		$(USER_DIR)/io/beeper.c
 
@@ -264,7 +270,8 @@ bus_spi_unittest_DEFINES := \
 		USE_SPI_GYRO= \
 		SPI1=0x40013000UL \
 		SPIDEV_COUNT=1 \
-		MAX_SPI_PIN_SEL=1
+		MAX_SPI_PIN_SEL=1 \
+		ENABLE_ATOMIC_CORE_LOCK=1
 
 battery_profile_unittest_SRC := \
 		$(USER_DIR)/sensors/battery.c \

@@ -40,6 +40,8 @@ typedef struct {
 static queue_t core0_queue;
 static queue_t core1_queue;
 
+#if ENABLE_ATOMIC_CORE_LOCK
+
 #define ATOMIC_CORE_NONE -1
 
 static volatile int atomicCoreOwner = ATOMIC_CORE_NONE;
@@ -71,6 +73,8 @@ void atomicCoreUnlock(void)
 
     restore_interrupts(interrupts);
 }
+
+#endif // ENABLE_ATOMIC_CORE_LOCK
 
 static void core1_main(void)
 {

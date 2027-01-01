@@ -27,7 +27,7 @@
 //#define USE_MULTICORE
 //#define ENABLE_MULTICORE_INIT
 
-#ifdef USE_MULTICORE
+#if defined(USE_MULTICORE) && !defined(ENABLE_ATOMIC_CORE_LOCK)
 #define ENABLE_ATOMIC_CORE_LOCK 1
 #endif
 

@@ -22,10 +22,6 @@
 
 #include <stdint.h>
 
-#ifndef ENABLE_ATOMIC_CORE_LOCK
-#define ENABLE_ATOMIC_CORE_LOCK 0
-#endif
-
 #if ENABLE_ATOMIC_CORE_LOCK
 // BASEPRI only masks interrupts on the calling core. Platforms that service interrupts on
 // another core provide this recursive lock, and hold it in their interrupt handlers as well.

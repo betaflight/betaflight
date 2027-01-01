@@ -42,6 +42,9 @@ int abortDmaCalls;
 int sequenceStartCalls;
 const extDevice_t *lastStartedDev;
 IO_t lastNegatedCs;
+int atomicDepth;
+void (*beforeAtomic)(void);
+void (*afterAtomic)(void);
 
 const IO_t gyroCs = (IO_t)1;
 const IO_t otherCs = (IO_t)2;
@@ -60,6 +63,9 @@ protected:
         sequenceStartCalls = 0;
         lastStartedDev = nullptr;
         lastNegatedCs = IO_NONE;
+        atomicDepth = 0;
+        beforeAtomic = nullptr;
+        afterAtomic = nullptr;
 
         memset(spiBusDevice, 0, sizeof(spiBusDevice));
         memset(spiDevice, 0, sizeof(spiDevice));
@@ -174,9 +180,92 @@ TEST_F(SpiDmaRecoveryTest, GyroQueuedBehindAnotherDeviceIsNotAbandoned)
     EXPECT_EQ(&gyro.dev, otherSegments[1].u.link.dev);
 }
 
+class SpiPolledCompletionTest : public SpiDmaRecoveryTest {
+protected:
+    static SpiPolledCompletionTest *current;
+
+    void SetUp() override
+    {
+        SpiDmaRecoveryTest::SetUp();
+        current = this;
+        gyro.segments[0].callback = nullptr;
+        spiSequence(&gyro.dev, gyro.segments);
+        ASSERT_EQ(1, sequenceStartCalls);
+    }
+
+    static void queueOther()
+    {
+        spiSequence(&current->other, current->otherSegments);
+    }
+
+    void expectOtherStartedOnce()
+    {
+        EXPECT_EQ(2, sequenceStartCalls);
+        EXPECT_EQ(&other, lastStartedDev);
+        EXPECT_EQ(otherSegments, spiBusDevice[0].curSegment);
+        EXPECT_EQ(nullptr, gyro.segments[1].u.link.dev);
+        EXPECT_EQ(nullptr, gyro.segments[1].u.link.segments);
+    }
+};
+
+SpiPolledCompletionTest *SpiPolledCompletionTest::current;
+
+TEST_F(SpiPolledCompletionTest, FreesBusWhenNothingIsQueued)
+{
+    spiProcessSegmentsPolled(&gyro.dev);
+
+    EXPECT_FALSE(spiIsBusy(&gyro.dev));
+    EXPECT_EQ(1, sequenceStartCalls);
+}
+
+TEST_F(SpiPolledCompletionTest, StartsTransferQueuedJustBeforeBusIsFreed)
+{
+    beforeAtomic = queueOther;
+
+    spiProcessSegmentsPolled(&gyro.dev);
+
+    EXPECT_EQ(nullptr, beforeAtomic);
+    expectOtherStartedOnce();
+}
+
+TEST_F(SpiPolledCompletionTest, StartsTransferRequestedJustAfterBusIsFreed)
+{
+    afterAtomic = queueOther;
+
+    spiProcessSegmentsPolled(&gyro.dev);
+
+    EXPECT_EQ(nullptr, afterAtomic);
+    expectOtherStartedOnce();
+}
+
 } // namespace
 
 extern "C" {
+
+static void runOnce(void (**hook)(void))
+{
+    void (*pending)(void) = *hook;
+    *hook = nullptr;
+    if (pending) {
+        pending();
+    }
+}
+
+void atomicCoreLock(void)
+{
+    if (atomicDepth == 0) {
+        runOnce(&beforeAtomic);
+    }
+    atomicDepth++;
+}
+
+void atomicCoreUnlock(void)
+{
+    atomicDepth--;
+    if (atomicDepth == 0) {
+        runOnce(&afterAtomic);
+    }
+}
 
 void spiSequenceStart(const extDevice_t *dev)
 {
