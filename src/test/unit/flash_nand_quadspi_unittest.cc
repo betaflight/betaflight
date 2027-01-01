@@ -34,7 +34,6 @@ extern "C" {
 #include "drivers/bus_spi.h"
 #include "drivers/flash/flash.h"
 #include "drivers/flash/flash_impl.h"
-#include "drivers/flash/flash_w25n.h"
 #include "drivers/io.h"
 #include "drivers/system.h"
 #include "io/flashfs.h"
@@ -46,7 +45,14 @@ extern "C" {
 
 namespace {
 
-// Behavioural model of a W25N01GV on QSPI: 2048-byte pages plus 64 spare bytes, 64 pages per block.
+struct NandChip {
+    uint32_t jedecId;
+    uint8_t readStatus;
+};
+
+constexpr NandChip W25N01GV = { 0xEFAA21, 0x05 };
+constexpr NandChip MT29F1G01 = { 0x2C1400, 0x0F };
+
 constexpr uint32_t PAGE_SIZE = 2048;
 constexpr uint32_t BUFFER_SIZE = PAGE_SIZE + 64;
 constexpr uint32_t PAGES_PER_BLOCK = 64;
@@ -54,7 +60,6 @@ constexpr uint32_t PAGES_PER_BLOCK = 64;
 constexpr uint8_t INSTRUCTION_RDID = 0x9F;
 constexpr uint8_t INSTRUCTION_DEVICE_RESET = 0xFF;
 constexpr uint8_t INSTRUCTION_WRITE_ENABLE = 0x06;
-constexpr uint8_t INSTRUCTION_READ_STATUS_REG = 0x05;
 constexpr uint8_t INSTRUCTION_PROGRAM_DATA_LOAD = 0x02;
 constexpr uint8_t INSTRUCTION_RANDOM_PROGRAM_DATA_LOAD = 0x84;
 constexpr uint8_t INSTRUCTION_PROGRAM_EXECUTE = 0x10;
@@ -73,6 +78,7 @@ int busyPolls;
 int busyPollsAfterProgram;
 uint32_t statusPolls;
 
+NandChip chip;
 busDevice_t bus;
 
 void resetChip()
@@ -168,7 +174,7 @@ void quadSpiSetDivisor(const extDevice_t *, uint16_t) {}
 
 bool quadSpiReceive1LINE(const extDevice_t *, uint8_t instruction, uint8_t, uint8_t *in, int length)
 {
-    const uint8_t id[] = { 0x00, 0xEF, 0xAA, 0x21 };
+    const uint8_t id[] = { 0, uint8_t(chip.jedecId >> 16), uint8_t(chip.jedecId >> 8), uint8_t(chip.jedecId) };
     std::memset(in, 0, length);
     if (instruction == INSTRUCTION_RDID) {
         std::memcpy(in, id, std::min<int>(length, sizeof(id)));
@@ -222,7 +228,7 @@ bool quadSpiInstructionWithAddress1LINE(const extDevice_t *, uint8_t instruction
 bool quadSpiReceiveWithAddress1LINE(const extDevice_t *, uint8_t instruction, uint8_t, uint32_t address, uint8_t, uint8_t *in, int length)
 {
     std::memset(in, 0, length);
-    if (instruction == INSTRUCTION_READ_STATUS_REG && address == STAT_REG) {
+    if (instruction == chip.readStatus && address == STAT_REG) {
         statusPolls++;
         in[0] = (writeEnableLatch ? STATUS_WEL : 0) | (busyPolls > 0 ? STATUS_BUSY : 0);
         if (busyPolls > 0) {
@@ -281,15 +287,17 @@ void ioPreinitByTag(ioTag_t, ioConfig_t, ioPreinitPinState_e) {}
 
 } // extern "C"
 
-class W25nQuadSpiFlashfsTest : public ::testing::Test {
+class NandQuadSpiFlashfsTest : public ::testing::TestWithParam<NandChip> {
 protected:
     void SetUp() override
     {
+        chip = GetParam();
         resetChip();
 
         flashConfig_t config = {};
         config.quadSpiDevice = QUADSPI_DEV_TO_CFG(QUADSPIDEV_1);
         ASSERT_TRUE(flashInit(&config));
+        ASSERT_EQ(chip.jedecId, flashGetGeometry()->jedecId);
         ASSERT_EQ(PAGE_SIZE, flashGetGeometry()->pageSize);
 
         flashfsInit();
@@ -317,18 +325,20 @@ protected:
     }
 };
 
-TEST_F(W25nQuadSpiFlashfsTest, ConsecutiveLogsSurviveWhenDeviceAlwaysReady)
+INSTANTIATE_TEST_SUITE_P(Chips, NandQuadSpiFlashfsTest, ::testing::Values(W25N01GV, MT29F1G01));
+
+TEST_P(NandQuadSpiFlashfsTest, ConsecutiveLogsSurviveWhenDeviceAlwaysReady)
 {
     writeAndVerifyConsecutiveLogs(48);
 }
 
-TEST_F(W25nQuadSpiFlashfsTest, ConsecutiveLogsSurviveWhenProgramExecuteKeepsDeviceBusy)
+TEST_P(NandQuadSpiFlashfsTest, ConsecutiveLogsSurviveWhenProgramExecuteKeepsDeviceBusy)
 {
     busyPollsAfterProgram = 5;
     writeAndVerifyConsecutiveLogs(37);
 }
 
-TEST_F(W25nQuadSpiFlashfsTest, SeekWithPartialPageBufferedKeepsBothWrites)
+TEST_P(NandQuadSpiFlashfsTest, SeekWithPartialPageBufferedKeepsBothWrites)
 {
     const uint32_t length = 100;
     const uint32_t secondStart = 2 * PAGE_SIZE;
