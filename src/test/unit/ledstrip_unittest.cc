@@ -422,7 +422,6 @@ bool isCrashFlipModeActive(void) { return false; }
 void ws2811LedStripEnable(void) { }
 
 void setUsedLedCount(unsigned) { }
-void pinioBoxTaskControl(void) {}
 void rescheduleTask(taskId_e, timeDelta_t){}
 void schedulerIgnoreTaskExecTime(void) {}
 void schedulerIgnoreTaskExecRate(void) {}

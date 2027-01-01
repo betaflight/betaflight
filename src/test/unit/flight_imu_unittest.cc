@@ -818,7 +818,6 @@ extern "C" {
     void mixerSetThrottleAngleCorrection(int) {};
     bool gpsRescueIsRunning(void) { return false; }
     bool isFixedWing(void) { return testIsFixedWing; }
-    void pinioBoxTaskControl(void) {}
     void schedulerIgnoreTaskExecTime(void) {}
     void schedulerIgnoreTaskStateTime(void) {}
     void schedulerSetNextStateTime(timeDelta_t) {}

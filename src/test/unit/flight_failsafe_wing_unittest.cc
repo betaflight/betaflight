@@ -290,7 +290,6 @@ bool flightPlanNavStageRescuePlan(void)
 }
 void beeperConfirmationBeeps(uint8_t) {}
 bool crashRecoveryModeActive(void) { return false; }
-void pinioBoxTaskControl(void) {}
 bool usbCableIsInserted(void) { return false; }
 bool mspSerialIsConfiguratorActive(void) { return false; }
 bool isFixedWing(void) { return true; }
