@@ -501,9 +501,9 @@ TEST(AlignSensorTest, MagCustomAlignmentMigrationFromLegacyConvention)
 {
     // Up to 2025.12 mag custom angles used the gyro/acc convention. The same
     // physical mounting is described in the current convention by negating all
-    // three angles, e.g. roll 0 / pitch 155 / yaw 180 -> 0 / -155 / -180.
-    const sensorAlignment_t legacy = SENSOR_ALIGNMENT(0, 155, 180);
-    const sensorAlignment_t migrated = SENSOR_ALIGNMENT(0, -155, -180);
+    // three angles, e.g. roll 20 / pitch 155 / yaw 180 -> -20 / -155 / -180.
+    const sensorAlignment_t legacy = SENSOR_ALIGNMENT(20, 155, 180);
+    const sensorAlignment_t migrated = SENSOR_ALIGNMENT(-20, -155, -180);
 
     const vector3_t inputs[] = {
         { .x = 1.0f, .y = 0.0f, .z = 0.0f },
