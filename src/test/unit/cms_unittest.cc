@@ -28,13 +28,16 @@
 extern "C" {
     #include "platform.h"
     #include "target.h"
+    #include "cli/settings.h"
     #include "cms/cms.h"
+    #include "cms/cms_menu_gps_rescue.h"
     #include "cms/cms_menu_quick.h"
     #include "cms/cms_types.h"
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
     #include "flight/pid.h"
     #include "osd/osd.h"
+    #include "pg/autopilot.h"
     #include "pg/pg_ids.h"
     #include "sensors/gyro.h"
 
@@ -135,6 +138,57 @@ TEST(CMSUnittest, TestCmsMenuKey)
     uint16_t result = cmsHandleKey(displayPort, KEY_ESC);
     EXPECT_EQ(BUTTON_PAUSE, result);
 }
+// Opens the GPS rescue menu with the given ap_hover_throttle, presses one key a number of times on
+// THROTTLE HOV, leaves the menu and returns the ap_hover_throttle it wrote back
+static uint16_t hoverThrottleAfterKeys(uint16_t hoverThrottle, cms_key_e key, int count)
+{
+    cmsInit();
+    displayPort_t *displayPort = displayPortTestInit();
+    cmsDisplayPortRegister(displayPort);
+    cmsMenuOpen();
+
+    autopilotConfigMutable()->hoverThrottle = hoverThrottle;
+    cmsMenuChange(displayPort, &cmsx_menuGpsRescue);
+
+    // the menu opens with the cursor on its first entry
+    const OSD_Entry *entry = cmsx_menuGpsRescue.entries;
+    while (entry->text && strcmp(entry->text, "THROTTLE HOV") != 0) {
+        cmsHandleKey(displayPort, CMS_KEY_DOWN);
+        entry++;
+    }
+    EXPECT_NE(nullptr, entry->text);
+
+    for (int i = 0; i < count; i++) {
+        cmsHandleKey(displayPort, key);
+    }
+
+    cmsMenuBack(displayPort);
+
+    return autopilotConfig()->hoverThrottle;
+}
+
+TEST(CMSUnittest, TestHoverThrottleStepsBetweenZeroAndLowestFixedValue)
+{
+    // up from 0 (no fixed hover throttle) goes to the lowest fixed value, and back down to 0
+    EXPECT_EQ(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN, hoverThrottleAfterKeys(0, CMS_KEY_RIGHT, 1));
+    EXPECT_EQ(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN + 1, hoverThrottleAfterKeys(0, CMS_KEY_RIGHT, 2));
+    EXPECT_EQ(0, hoverThrottleAfterKeys(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN, CMS_KEY_LEFT, 1));
+    EXPECT_EQ(0, hoverThrottleAfterKeys(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN, CMS_KEY_LEFT, 2));
+    EXPECT_EQ(0, hoverThrottleAfterKeys(0, CMS_KEY_LEFT, 1));
+
+    // the fixed range itself steps as before
+    EXPECT_EQ(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN, hoverThrottleAfterKeys(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN + 1, CMS_KEY_LEFT, 1));
+    EXPECT_EQ(AUTOPILOT_HOVER_THROTTLE_MAX, hoverThrottleAfterKeys(AUTOPILOT_HOVER_THROTTLE_MAX, CMS_KEY_RIGHT, 1));
+}
+
+TEST(CMSUnittest, TestHoverThrottleBelowLowestFixedValueIsShownAsZero)
+{
+    // a value written over MSP or the CLI and not saved yet
+    EXPECT_EQ(0, hoverThrottleAfterKeys(2, CMS_KEY_RIGHT, 0));
+    EXPECT_EQ(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN, hoverThrottleAfterKeys(2, CMS_KEY_RIGHT, 1));
+    EXPECT_EQ(0, hoverThrottleAfterKeys(AUTOPILOT_HOVER_THROTTLE_FIXED_MIN - 1, CMS_KEY_LEFT, 1));
+}
+
 // STUBS
 
 extern "C" {
@@ -155,6 +209,7 @@ CMS_Menu cmsx_menuMain = {
     .onDisplayUpdate = NULL,
     .entries = menuMainEntries,
 };
+const char * const lookupTableRescueAltitudeMode[] = { "MAX_ALT", "FIXED_ALT", "CURRENT_ALT" };
 uint8_t armingFlags;
 int16_t debug[4];
 float rcData[18];

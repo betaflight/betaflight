@@ -167,8 +167,7 @@ static float altitudeKa;
 static float altitudeKf;
 
 // When autopilot hoverThrottle PG is 0, altitude hold captures rcCommand[THROTTLE] on mode entry.
-#define AP_HOVER_THROTTLE_CAPTURE_MIN 1100U
-#define AP_HOVER_THROTTLE_CAPTURE_MAX 1700U
+// The captured value stands in for a fixed hover throttle, so it is held to the same range.
 static uint16_t altHoldCapturedHoverPwm;
 static struct {
     float targetAltitudeCm;
@@ -393,7 +392,7 @@ void resetAltitudeControl(void)
 
 uint16_t autopilotGetEffectiveHoverThrottlePwm(void)
 {
-    const uint16_t cfgHover = autopilotConfig()->hoverThrottle;
+    const uint16_t cfgHover = autopilotFixedHoverThrottle(autopilotConfig()->hoverThrottle);
     if (cfgHover != 0) {
         return cfgHover;
     }
@@ -405,11 +404,11 @@ uint16_t autopilotGetEffectiveHoverThrottlePwm(void)
 
 void autopilotCaptureHoverThrottleForAltHold(void)
 {
-    if (autopilotConfig()->hoverThrottle != 0) {
+    if (autopilotFixedHoverThrottle(autopilotConfig()->hoverThrottle) != 0) {
         altHoldCapturedHoverPwm = 0;
         return;
     }
-    altHoldCapturedHoverPwm = (uint16_t)lrintf(constrainf(rcThrottleToUs(rcCommand[THROTTLE]), (float)AP_HOVER_THROTTLE_CAPTURE_MIN, (float)AP_HOVER_THROTTLE_CAPTURE_MAX));
+    altHoldCapturedHoverPwm = (uint16_t)lrintf(constrainf(rcThrottleToUs(rcCommand[THROTTLE]), (float)AUTOPILOT_HOVER_THROTTLE_FIXED_MIN, (float)AUTOPILOT_HOVER_THROTTLE_MAX));
 }
 
 void autopilotClearAltHoldHoverThrottle(void)

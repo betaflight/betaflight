@@ -1217,7 +1217,7 @@ static uint8_t takeoffReadiness(groundStart_e kind, int32_t targetAltCm)
     if (ARMING_FLAG(ARMED) && !posHoldReady()) {
         return refuseStart(kind, MAV_RESULT_TEMPORARILY_REJECTED, "no position");
     }
-    if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotConfig()->hoverThrottle == 0) {
+    if (!autopilotAltitudeControlAvailable() || !autopilotPositionControlAvailable() || autopilotFixedHoverThrottle(autopilotConfig()->hoverThrottle) == 0) {
         return refuseStart(kind, MAV_RESULT_DENIED, "autopilot not set up");
     }
     if (targetAltCm < gpsSol.llh.altCm + TAKEOFF_MIN_CLIMB_CM) {

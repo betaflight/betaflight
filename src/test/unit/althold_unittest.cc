@@ -194,6 +194,64 @@ TEST(AltholdUnittest, altHoldCapturesHoverThrottleWhenConfigZero)
     EXPECT_EQ(autopilotGetEffectiveHoverThrottlePwm(), AP_HOVER_THROTTLE_DEFAULT);
 }
 
+TEST(AltholdUnittest, fixedHoverThrottleIsZeroBelowLowestFixedValue)
+{
+    EXPECT_EQ(autopilotFixedHoverThrottle(0), 0);
+    EXPECT_EQ(autopilotFixedHoverThrottle(1), 0);
+    EXPECT_EQ(autopilotFixedHoverThrottle(2), 0);
+    EXPECT_EQ(autopilotFixedHoverThrottle(1099), 0);
+    EXPECT_EQ(autopilotFixedHoverThrottle(1100), 1100);
+    EXPECT_EQ(autopilotFixedHoverThrottle(1700), 1700);
+}
+
+TEST(AltholdUnittest, effectiveHoverThrottleUsesOnlyFixedConfigValues)
+{
+    altHoldInit();
+
+    // 2 is what the app's Failsafe tab stored on 2026.12.1 and 2026.12.2
+    for (const uint16_t notFixed : { 0, 1, 2, 1099 }) {
+        autopilotConfigMutable()->hoverThrottle = notFixed;
+        EXPECT_EQ(autopilotGetEffectiveHoverThrottlePwm(), AP_HOVER_THROTTLE_DEFAULT) << "hoverThrottle " << notFixed;
+    }
+
+    for (const uint16_t fixed : { 1100, 1700 }) {
+        autopilotConfigMutable()->hoverThrottle = fixed;
+        EXPECT_EQ(autopilotGetEffectiveHoverThrottlePwm(), fixed) << "hoverThrottle " << fixed;
+    }
+}
+
+TEST(AltholdUnittest, altHoldCapturesHoverThrottleWhenConfigNotFixed)
+{
+    for (const uint16_t notFixed : { 0, 1, 2, 1099 }) {
+        altHoldInit();
+        autopilotConfigMutable()->hoverThrottle = notFixed;
+        rcCommand[THROTTLE] = rcUsToThrottle(1450);
+
+        flightModeFlags |= ALT_HOLD_MODE;
+        updateAltHold(currentTimeUs);
+        EXPECT_EQ(autopilotGetEffectiveHoverThrottlePwm(), 1450) << "hoverThrottle " << notFixed;
+
+        flightModeFlags &= ~ALT_HOLD_MODE;
+        updateAltHold(currentTimeUs);
+    }
+}
+
+TEST(AltholdUnittest, altHoldDoesNotCaptureHoverThrottleWhenConfigFixed)
+{
+    for (const uint16_t fixed : { 1100, 1700 }) {
+        altHoldInit();
+        autopilotConfigMutable()->hoverThrottle = fixed;
+        rcCommand[THROTTLE] = rcUsToThrottle(1450);
+
+        flightModeFlags |= ALT_HOLD_MODE;
+        updateAltHold(currentTimeUs);
+        EXPECT_EQ(autopilotGetEffectiveHoverThrottlePwm(), fixed) << "hoverThrottle " << fixed;
+
+        flightModeFlags &= ~ALT_HOLD_MODE;
+        updateAltHold(currentTimeUs);
+    }
+}
+
 TEST_F(AltholdControlUnittest, AltitudeControlRaisesThrottleWhenBelowTarget)
 {
     testAltitudeCm = 0.0f;
