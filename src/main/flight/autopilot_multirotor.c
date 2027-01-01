@@ -304,8 +304,8 @@ void altitudeControl(float targetAltitudeCm, float taskIntervalS, float targetAl
     const float velMax = (velLimitCmS > 1.0f) ? velLimitCmS : ALTITUDE_VEL_CMD_MAX_DEFAULT_CM_S;
     // D acts on the velocity error, so P + D = 0 where the vertical velocity is
     // the target velocity plus errorCm * Kp / Kd. Clamping P to velMax * Kd
-    // limits that excess to velMax, so a large altitude error cannot drive the
-    // climb or descent more than velMax beyond the target velocity.
+    // limits that excess to velMax, so P alone cannot move the balance point
+    // more than velMax from the target velocity. I and F add to it.
     // With D disabled there is nothing for P to settle against, so the clamp
     // would only strip the proportional response: leave P alone in that case.
     float altitudeP = altitudeErrorCm * altitudeKp;
