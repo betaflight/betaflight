@@ -154,6 +154,31 @@ TEST_F(BlackboxVirtualTest, StartsAfterHighestLogAndDrainsOnClose)
     EXPECT_EQ(3, blackboxVirtualLogFileNumber());
 }
 
+TEST_F(BlackboxVirtualTest, PreservesDataAcrossBufferWrap)
+{
+    constexpr size_t blockSize = 64 * 1024;
+    std::string expected(1 + 24 * blockSize, '\0');
+    for (size_t i = 0; i < expected.size(); ++i) {
+        expected[i] = static_cast<char>(i % 251); // Avoid repeating the pattern at the 1 MiB boundary.
+    }
+
+    ASSERT_TRUE(blackboxVirtualOpen());
+    ASSERT_TRUE(waitForWriter(blackboxVirtualBeginLog));
+
+    // Offset the blocks so one write crosses the end of the buffer.
+    blackboxVirtualPutChar(expected[0]);
+    for (size_t offset = 1; offset < expected.size(); offset += blockSize) {
+        blackboxVirtualWrite(reinterpret_cast<const uint8_t *>(expected.data() + offset), blockSize);
+        ASSERT_TRUE(waitForWriter(blackboxVirtualFlush));
+    }
+    blackboxVirtualClose();
+    ASSERT_TRUE(waitForWriter(blackboxVirtualFlush));
+
+    const std::string actual = readLog("LOG00001.BFL");
+    ASSERT_EQ(expected.size(), actual.size());
+    EXPECT_TRUE(expected == actual);
+}
+
 TEST_F(BlackboxVirtualTest, PreservesWriteOrderAcrossFlushAndReopen)
 {
     ASSERT_TRUE(blackboxVirtualOpen());
