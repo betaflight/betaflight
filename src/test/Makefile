@@ -303,9 +303,16 @@ cli_unittest_DEFINES := \
 
 cms_unittest_SRC := \
 		$(USER_DIR)/cms/cms.c \
+		$(USER_DIR)/cms/cms_menu_gps_rescue_multirotor.c \
 		$(USER_DIR)/cms/cms_menu_saveexit.c \
 		$(USER_DIR)/common/typeconversion.c \
-		$(USER_DIR)/drivers/display.c
+		$(USER_DIR)/drivers/display.c \
+		$(USER_DIR)/pg/autopilot.c \
+		$(USER_DIR)/pg/gps_rescue_multirotor.c
+
+cms_unittest_DEFINES := \
+		USE_CMS_GPS_RESCUE_MENU= \
+		USE_GPS_RESCUE=
 
 
 common_filter_unittest_SRC := \
