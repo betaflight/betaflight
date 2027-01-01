@@ -21,13 +21,20 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 
 extern "C" {
     #include "platform.h"
 
+    #include "fc/rc_modes.h"
+    #include "pg/pg.h"
+    #include "pg/pg_ids.h"
     #include "pg/rx.h"
     #include "rx/rx.h"
     #include "rx/msp.h"
+    #include "rx/msp_override.h"
+
+    PG_REGISTER_ARRAY(modeActivationCondition_t, MAX_MODE_ACTIVATION_CONDITION_COUNT, modeActivationConditions, PG_MODE_ACTIVATION_PROFILE, 0);
 }
 
 #include "gtest/gtest.h"
@@ -37,6 +44,7 @@ static uint32_t simulationMillis = 0;
 extern "C" {
     uint32_t millis(void) { return simulationMillis; }
     uint32_t micros(void) { return simulationMillis * 1000; }
+    bool IS_RC_MODE_ACTIVE(boxId_e) { return false; }
 }
 
 // rxMspIsRcChannelFresh returns true only when the most recent MSP_SET_RAW_RC
@@ -86,4 +94,71 @@ TEST(MspOverrideTest, ChannelFreshness)
     rxMspFrameReceive(frame4, 4);
     EXPECT_TRUE(rxMspIsRcChannelFresh(3));
     EXPECT_FALSE(rxMspIsRcChannelFresh(5));
+}
+
+class MspOverrideSwitchTest : public ::testing::Test
+{
+protected:
+    rxConfig_t rxConfig = {};
+
+    void SetUp() override
+    {
+        memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
+        setMap({ 0, 1, 3, 2, 4, 5, 6, 7 }); // AETR1234
+    }
+
+    // Radio channel of each function, in the order AERT1234
+    void setMap(const uint8_t (&rcmap)[RX_MAPPABLE_CHANNEL_COUNT])
+    {
+        memcpy(rxConfig.rcmap, rcmap, sizeof(rxConfig.rcmap));
+    }
+
+    void setCondition(int index, boxId_e modeId, uint8_t auxChannelIndex, boxId_e linkedTo = BOXARM)
+    {
+        modeActivationCondition_t *mac = modeActivationConditionsMutable(index);
+        mac->modeId = modeId;
+        mac->auxChannelIndex = auxChannelIndex;
+        mac->range.startStep = CHANNEL_VALUE_TO_STEP(1700);
+        mac->range.endStep = CHANNEL_VALUE_TO_STEP(2100);
+        mac->linkedTo = linkedTo;
+    }
+};
+
+TEST_F(MspOverrideSwitchTest, NoOverrideSwitch)
+{
+    setCondition(0, BOXANGLE, 1);
+    EXPECT_EQ(0U, rxMspOverrideGetSwitchChannelsMask(&rxConfig));
+}
+
+TEST_F(MspOverrideSwitchTest, DefaultMap)
+{
+    setCondition(0, BOXMSPOVERRIDE, 0);
+    setCondition(1, BOXMSPOVERRIDE, 6); // AUX7 is not mappable
+    setCondition(2, BOXANGLE, 1);
+    EXPECT_EQ((1U << 4) | (1U << 10), rxMspOverrideGetSwitchChannelsMask(&rxConfig));
+}
+
+TEST_F(MspOverrideSwitchTest, MappedAuxChannel)
+{
+    setMap({ 6, 7, 1, 0, 2, 3, 4, 5 }); // TR1234AE
+    setCondition(0, BOXMSPOVERRIDE, 0);
+    EXPECT_EQ(1U << 2, rxMspOverrideGetSwitchChannelsMask(&rxConfig));
+}
+
+TEST_F(MspOverrideSwitchTest, LinkedMode)
+{
+    // The AUX channel of the linked condition itself (AUX1) is not used
+    setCondition(0, BOXMSPOVERRIDE, 0, BOXANGLE);
+    setCondition(1, BOXANGLE, 1);
+    EXPECT_EQ(1U << 5, rxMspOverrideGetSwitchChannelsMask(&rxConfig));
+}
+
+TEST_F(MspOverrideSwitchTest, UnusableRange)
+{
+    // A condition with an empty range cannot set the mode on, so its channel stays available
+    setCondition(0, BOXMSPOVERRIDE, 0, BOXANGLE);
+    setCondition(1, BOXANGLE, 1);
+    setCondition(2, BOXANGLE, 2);
+    modeActivationConditionsMutable(2)->range.endStep = modeActivationConditions(2)->range.startStep;
+    EXPECT_EQ(1U << 5, rxMspOverrideGetSwitchChannelsMask(&rxConfig));
 }

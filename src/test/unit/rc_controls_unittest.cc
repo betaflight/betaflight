@@ -127,6 +127,97 @@ TEST_F(RcControlsModesTest, isRangeActiveOpenEndedBeyondChannelRange)
     EXPECT_TRUE(isRangeActive(AUX1 - NON_AUX_CHANNEL_COUNT, &range));
 }
 
+class LinkedModesTest : public ::testing::Test {
+protected:
+    int conditionCount = 0;
+
+    void SetUp() override { clearConditions(); }
+    void TearDown() override { clearConditions(); }
+
+    void clearConditions()
+    {
+        memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
+    }
+
+    void addSwitch(boxId_e modeId)
+    {
+        modeActivationCondition_t *mac = modeActivationConditionsMutable(conditionCount++);
+        mac->modeId = modeId;
+        mac->range.startStep = CHANNEL_VALUE_TO_STEP(1700);
+        mac->range.endStep = CHANNEL_VALUE_TO_STEP(2100);
+    }
+
+    void addLink(boxId_e modeId, boxId_e linkedTo)
+    {
+        modeActivationCondition_t *mac = modeActivationConditionsMutable(conditionCount++);
+        mac->modeId = modeId;
+        mac->linkedTo = linkedTo;
+    }
+};
+
+TEST_F(LinkedModesTest, keepsValidLinks)
+{
+    addSwitch(BOXARM);
+    addSwitch(BOXANGLE);
+    addLink(BOXHORIZON, BOXANGLE);
+    addLink(BOXBEEPERON, BOXANGLE);
+
+    removeInvalidLinkedModes();
+
+    EXPECT_TRUE(isModeActivationConditionPresent(BOXARM));
+    EXPECT_TRUE(isModeActivationConditionPresent(BOXANGLE));
+    EXPECT_TRUE(isModeActivationConditionLinked(BOXHORIZON));
+    EXPECT_TRUE(isModeActivationConditionLinked(BOXBEEPERON));
+}
+
+TEST_F(LinkedModesTest, removesLinkedArm)
+{
+    addSwitch(BOXANGLE);
+    addLink(BOXARM, BOXANGLE);
+
+    removeInvalidLinkedModes();
+
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXARM));
+    EXPECT_TRUE(isModeActivationConditionPresent(BOXANGLE));
+}
+
+TEST_F(LinkedModesTest, removesConsecutiveLinksToLinkedMode)
+{
+    addSwitch(BOXANGLE);
+    addLink(BOXHORIZON, BOXANGLE);
+    addLink(BOXBEEPERON, BOXHORIZON);
+    addLink(BOXOSD, BOXHORIZON);
+    addLink(BOXBLACKBOX, BOXHORIZON);
+    addLink(BOXMSPOVERRIDE, BOXHORIZON);
+
+    removeInvalidLinkedModes();
+
+    EXPECT_TRUE(isModeActivationConditionPresent(BOXANGLE));
+    EXPECT_TRUE(isModeActivationConditionLinked(BOXHORIZON));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXBEEPERON));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXOSD));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXBLACKBOX));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXMSPOVERRIDE));
+}
+
+TEST_F(LinkedModesTest, removesLinkAfterModeWithMoreConditions)
+{
+    // The removal of BEEPER also deletes a condition before the link
+    addSwitch(BOXBEEPERON);
+    addSwitch(BOXANGLE);
+    addLink(BOXHORIZON, BOXANGLE);
+    addLink(BOXBEEPERON, BOXHORIZON);
+    addLink(BOXOSD, BOXHORIZON);
+    addLink(BOXMSPOVERRIDE, BOXHORIZON);
+
+    removeInvalidLinkedModes();
+
+    EXPECT_TRUE(isModeActivationConditionLinked(BOXHORIZON));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXBEEPERON));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXOSD));
+    EXPECT_FALSE(isModeActivationConditionPresent(BOXMSPOVERRIDE));
+}
+
 TEST_F(RcControlsModesTest, updateActivatedModesUsingValidAuxConfigurationAndRXValues)
 {
     // given
