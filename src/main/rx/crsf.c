@@ -515,7 +515,8 @@ static bool crsfTakeChannelDataFrame(crsfFrame_t *frame)
 {
     bool frameDone = false;
 
-    // The receive ISR can replace the frame at any time, even from another core
+    // Hold off the receive ISR of every serial port, so that it cannot replace the frame during the copy.
+    // No serial receive interrupt has a higher priority than NVIC_PRIO_SERIALUART1.
     ATOMIC_BLOCK(NVIC_PRIO_SERIALUART1) {
         frameDone = crsfFrameDone;
         if (frameDone) {
