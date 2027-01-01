@@ -160,6 +160,9 @@ void resetConfig(void)
 {
     pgResetAll();
 
+    // The list of active adjustment ranges refers to the ranges that were just reset
+    activeAdjustmentRangeReset();
+
 #if defined(USE_TARGET_CONFIG)
     targetConfiguration();
 #endif

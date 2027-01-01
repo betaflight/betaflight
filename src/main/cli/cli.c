@@ -1970,6 +1970,7 @@ RAM_CODE static void cliAdjustmentRange(const char *cmdName, char *cmdline)
 
             if (validArgumentCount != 6) {
                 memset(ar, 0, sizeof(adjustmentRange_t));
+                activeAdjustmentRangeReset();
                 cliShowInvalidArgumentCountError(cmdName);
                 return;
             }
