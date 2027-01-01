@@ -656,7 +656,7 @@ rx_crsf_unittest_SRC := \
 		$(USER_DIR)/drivers/serial_impl.c
 
 rx_crsf_unittest_DEFINES := \
-		USE_ATOMIC_UNMASK_HOOK=
+		ENABLE_ATOMIC_UNMASK_HOOK=1
 
 
 rx_ibus_unittest_SRC := \
