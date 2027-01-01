@@ -34,7 +34,6 @@ void dshotEnableChannels(unsigned motorCount);
 
 void pwmDshotRequestTelemetry(unsigned index);
 bool pwmDshotIsMotorIdle(unsigned index);
-bool pwmTelemetryDecode(void);
 
 #ifdef USE_DSHOT_TELEMETRY
 void pwmDshotSetDirectionOutput(
