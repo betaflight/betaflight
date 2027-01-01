@@ -331,6 +331,11 @@ static void validateAndFixConfig(void)
         motorConfigMutable()->dev.motorPwmRate = BRUSHLESS_MOTORS_PWM_RATE;
     }
 
+#ifndef USE_DSHOT_TELEMETRY
+    // This build has no dshot_bidir setting; clear a value stored by a build that has it
+    motorConfigMutable()->dev.useDshotTelemetry = false;
+#endif
+
     validateAndFixGyroConfig();
 
 #if defined(USE_MAG)
