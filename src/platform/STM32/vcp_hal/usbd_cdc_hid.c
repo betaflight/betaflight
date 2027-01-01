@@ -21,6 +21,8 @@
  *
  */
 
+#include <string.h>
+
 #include "platform.h"
 
 #ifdef USE_USB_CDC_HID
@@ -38,11 +40,14 @@
 #include "vcp_hal/usbd_cdc_interface.h"
 
 #include "io/usb_cdc_hid.h"
+#include "common/utils.h"
+
+// A report larger than the endpoint would be split across polls, adding latency
+STATIC_ASSERT(HID_EPIN_SIZE >= USB_CDC_HID_REPORT_SIZE, hid_report_fits_endpoint);
 
 #define USB_HID_CDC_CONFIG_DESC_SIZ  (USB_HID_CONFIG_DESC_SIZ - 9 + USB_CDC_CONFIG_DESC_SIZ + 8)
 
 #define HID_INTERFACE 0x0
-#define HID_POOLING_INTERVAL 0x0A // 10ms - 100Hz update rate
 
 #define CDC_COM_INTERFACE 0x1
 
@@ -122,9 +127,9 @@ __ALIGN_BEGIN static uint8_t USBD_HID_CDC_CfgDesc[USB_HID_CDC_CONFIG_DESC_SIZ] _
 
     HID_EPIN_ADDR,                           /*bEndpointAddress: Endpoint Address (IN)*/
     0x03,                                    /*bmAttributes: Interrupt endpoint*/
-    HID_EPIN_SIZE,                           /*wMaxPacketSize: 8 Byte max */
+    HID_EPIN_SIZE,                           /*wMaxPacketSize*/
     0x00,
-    HID_POOLING_INTERVAL,                    /*bInterval: Polling Interval (10 ms)*/
+    HID_FS_BINTERVAL,                        /*bInterval: Polling Interval (1 ms)*/
     /* 34 */
 
     /******** /IAD should be positioned just before the CDC interfaces ******
@@ -351,7 +356,19 @@ uint8_t  *USBD_HID_CDC_GetDeviceQualifierDescriptor (uint16_t *length)
 
 void sendReport(uint8_t *report, uint8_t len)
 {
-    USBD_HID_SendReport(&USBD_Device, report, len);
+    // The USB stack keeps a pointer to the report and sends it when the host polls.
+    // The OTG cores copy it to the TX FIFO later, in an interrupt. Thus keep our own
+    // copy, and change it only while no transfer is pending.
+    static uint8_t hidReport[USB_CDC_HID_REPORT_SIZE];
+    const USBD_HID_HandleTypeDef *hhid = (USBD_HID_HandleTypeDef *)USBD_Device.pHID_ClassData;
+
+    if (USBD_Device.dev_state != USBD_STATE_CONFIGURED || hhid == NULL || hhid->state != HID_IDLE) {
+        return;
+    }
+
+    len = MIN(len, sizeof(hidReport));
+    memcpy(hidReport, report, len);
+    USBD_HID_SendReport(&USBD_Device, hidReport, len);
 }
 
 #endif

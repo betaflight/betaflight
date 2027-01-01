@@ -1306,6 +1306,12 @@ mavlink_mission_unittest_DEFINES := \
 rcdevice_unittest_DEFINES := \
 		USE_RCDEVICE=
 
+usb_cdc_hid_unittest_SRC := \
+		$(USER_DIR)/io/usb_cdc_hid.c
+
+usb_cdc_hid_unittest_DEFINES := \
+		USE_USB_CDC_HID=
+
 usb_vcp_tx_drain_unittest_SRC := \
 		$(TEST_DIR)/usb_vcp_tx_drain_test_support.c
 

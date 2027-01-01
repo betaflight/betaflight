@@ -75,7 +75,7 @@ OF SUCH DAMAGE.
 
 /* HID */
 #define HID_IN_EP                       EP3_IN
-#define HID_IN_PACKET                   9U
+#define HID_IN_PACKET                   17U
 #define USBD_HID_INTERFACE              0U
 /* END HID */
 
