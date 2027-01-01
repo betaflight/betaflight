@@ -62,6 +62,7 @@
 #include "pg/gps_rescue.h"
 #endif
 #if ENABLE_RESCUE_PLAN
+#include "flight/failsafe.h"
 #include "flight/gps_rescue.h"
 #include "flight/imu.h"
 #endif
@@ -312,6 +313,13 @@ static struct {
     bool rescueHeadingTrusted;  // the IMU trusts its heading now, since rescueHeadingTrustedUs
     timeUs_t rescueHeadingTrustedUs;
     timeUs_t rescueHeadingOffCourseUs;  // last seen off the course
+    bool rescueSwitchHeld;       // the switch had a plan to fly in the previous cycle
+    bool rescueSwitchAborted;    // that plan aborted: descend until the switch is released
+    bool failsafeContinueMission; // failsafe owned the stored mission before disengagement
+#ifndef USE_WING
+    bool rescueSwitchReturning;      // a held Rescue has a saved return altitude for its next plan
+    int32_t rescueSwitchReturnAltCm; // saved altitude in cm above mean sea level
+#endif
     bool rescueDescentActive;   // altitude-only fallback descent (no executor)
 #endif
 
@@ -2076,6 +2084,75 @@ void flightPlanNavRescueDescent(bool request, timeUs_t currentTimeUs)
 #endif
 }
 
+bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs)
+{
+    const bool rescueActive = flightPlanNavIsRescuePlanActive();
+    const bool aborted = fp.state == FP_NAV_ABORTED;
+
+    // A guided command or mission start can replace Rescue while the switch stays on.
+    const bool keepPlan = (rescueActive && !aborted)
+        || (fp.rescueSwitchHeld && !fp.stagedCount && (fp.active || fp.guidedPending || fp.missionStartPending));
+
+#ifdef USE_WING
+    const bool positionExpired = false; // wings already ride out brief position losses
+#else
+    // XY can expire before GPS_FIX clears.
+    const bool positionExpired = aborted && fp.abortReason == FP_ABORT_ESTIMATOR;
+    const bool fixLost = !aborted && !STATE(GPS_FIX);
+    if (requested && keepPlan && rescueActive && (positionExpired || fixLost)) {
+        // Keep altitude hold on in this RX cycle. Disengagement saves the climb target for retry.
+        fp.rescueSwitchHeld = true;
+        flightPlanNavRescueDescent(true, currentTimeUs);
+        return false;
+    }
+#endif
+
+    if (!requested) {
+        fp.rescueSwitchAborted = false;
+    } else if (keepPlan && aborted) {
+        fp.rescueSwitchAborted = true;
+    }
+
+    // A GPS fix can return before the position estimate is usable.
+    const bool ready = requested && !fp.rescueSwitchAborted
+        && (keepPlan || (positionEstimatorIsValidXY() && flightPlanNavStageRescuePlan()));
+#ifndef USE_WING
+    // Keep the original climb target across GPS losses. A single LAND waypoint has no climb.
+    if (!requested) {
+        fp.rescueSwitchReturning = false;
+    } else if (ready && fp.rescueSwitchReturning && fp.stagedCount > 1) {
+        // After a long descent, CURRENT can call for a lower climb than the original target.
+        const int32_t returnAltCm = constrain(fp.rescueSwitchReturnAltCm, gpsSol.llh.altCm, fp.staged[0].altitude);
+        for (unsigned i = 0; i < fp.stagedCount; i++) {
+            fp.staged[i].altitude = returnAltCm;
+        }
+    }
+#endif
+    fp.rescueSwitchHeld = ready;
+    if (!ready && !failsafeAutopilot) {
+        fp.stagedCount = 0;
+    }
+    flightPlanNavRescueDescent(requested && !ready, currentTimeUs);
+
+    if (!failsafeAutopilot) {
+        fp.failsafeContinueMission = false;
+        return ready;
+    }
+
+    // A paused mission alone is insufficient: a failsafe Rescue can interrupt a mission too.
+    if (fp.active || fp.stagedCount) {
+        // Keep the same mission eligible if GPS loss subsequently disengages it.
+        const bool keepMission = positionExpired && fp.failsafeContinueMission;
+        fp.failsafeContinueMission = (missionRunning() || missionReturning())
+            && (!aborted || keepMission)
+            && autopilotConfig()->rxLossPolicy == AP_RX_LOSS_CONTINUE;
+        return true;
+    }
+    // Resume only while failsafe is waiting for the pilot to take over.
+    return fp.failsafeContinueMission && fp.missionPaused && !fp.guidedPending && !fp.missionStartPending
+        && failsafeCanRecover() && !failsafeGcsLossActive() && positionEstimatorIsValidXY();
+}
+
 bool flightPlanNavIsRescueDescentActive(void)
 {
     return fp.rescueDescentActive;
@@ -2542,6 +2619,12 @@ void flightPlanNavInit(void)
     fp.rescueBlindClimb = false;
     fp.rescueClimbed = false;
     fp.rescueHeadingHold = false;
+    fp.rescueSwitchHeld = false;
+    fp.rescueSwitchAborted = false;
+    fp.failsafeContinueMission = false;
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
     fp.rescueDescentActive = false;
     altHoldSetEmergencyDescent(false, 0.0f);
 #endif
@@ -2627,6 +2710,14 @@ void flightPlanNavEngage(void)
 void flightPlanNavDisengage(void)
 {
     rememberMissionIndex();
+#if ENABLE_RESCUE_PLAN && !defined(USE_WING)
+    if (!fp.rescueSwitchHeld || !flightPlanNavIsRescuePlanActive()) {
+        fp.rescueSwitchReturning = false;
+    } else if (fp.injectedCount > 1) {
+        fp.rescueSwitchReturning = true;
+        fp.rescueSwitchReturnAltCm = fp.injected[0].altitude;
+    }
+#endif
     fp.active = false;
     fp.state = FP_NAV_IDLE;
     fp.injectedCount = 0;
@@ -2659,6 +2750,9 @@ void flightPlanNavDisengage(void)
 static void leaveRescuePlan(void)
 {
 #if ENABLE_RESCUE_PLAN
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
     fp.stagedCount = 0;
     if (fp.isRescuePlan) {
         fp.isRescuePlan = false;
@@ -2943,6 +3037,15 @@ void flightPlanNavResetFlight(void)
     if (fp.active) {
         flightPlanNavDisengage();
     }
+#if ENABLE_RESCUE_PLAN
+    fp.stagedCount = 0;
+    fp.rescueSwitchHeld = false;
+    fp.rescueSwitchAborted = false;
+    fp.failsafeContinueMission = false;
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
+#endif
     resetMission();
     fp.speedOverrideCmS = 0;
     fp.missionStartPending = false;

@@ -179,6 +179,9 @@ float positionEstimatorGetAltitudeCm(void) { return gpsSol.llh.altCm - g_origin.
 const positionEstimate3d_t *positionEstimatorGetEstimate(void) { return &g_estimate; }
 bool positionEstimatorIsValidXY(void) { return g_validXY; }
 
+bool failsafeCanRecover(void) { return false; }
+bool failsafeGcsLossActive(void) { return false; }
+
 float altHoldGetClimbRateCmS(void) { return 200.0f; }
 
 void altHoldSetEmergencyDescent(bool active, float rateCmS)
