@@ -535,6 +535,50 @@ TEST(CrossFireTest, TestInvalidFrameLengthBoundsAreRejectedAndRecover)
     }
 }
 
+static crsfFrame_t pendingIsrFrame;
+static bool isrPending = false;
+
+extern "C" void atomicUnmaskHook(void)
+{
+    if (isrPending) {
+        isrPending = false;
+        crsfChannelDataFrame = pendingIsrFrame;
+        crsfFrameDone = true;
+    }
+}
+
+static crsfFrame_t buildRcChannelsFrame(uint8_t payloadByte)
+{
+    crsfFrame_t frame = {};
+    frame.frame.deviceAddress = CRSF_ADDRESS_FLIGHT_CONTROLLER;
+    frame.frame.frameLength = CRSF_FRAME_RC_CHANNELS_PAYLOAD_SIZE + CRSF_FRAME_LENGTH_TYPE_CRC;
+    frame.frame.type = CRSF_FRAMETYPE_RC_CHANNELS_PACKED;
+    memset(frame.frame.payload, payloadByte, CRSF_FRAME_RC_CHANNELS_PAYLOAD_SIZE);
+    return frame;
+}
+
+TEST(CrossFireTest, TestFrameReceivedDuringUnpackingIsNotMixedOrLost)
+{
+    crsfChannelDataFrame = buildRcChannelsFrame(0x00);
+    crsfFrameDone = true;
+    pendingIsrFrame = buildRcChannelsFrame(0xFF);
+    isrPending = true;
+
+    EXPECT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus());
+    EXPECT_FALSE(isrPending);
+    for (int ii = 0; ii < CRSF_MAX_CHANNEL; ++ii) {
+        EXPECT_EQ(0, crsfChannelData[ii]);
+    }
+
+    EXPECT_TRUE(crsfFrameDone);
+    EXPECT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus());
+    for (int ii = 0; ii < CRSF_MAX_CHANNEL; ++ii) {
+        EXPECT_EQ(0x7FF, crsfChannelData[ii]);
+    }
+
+    EXPECT_EQ(RX_FRAME_PENDING, crsfFrameStatus());
+}
+
 // STUBS
 
 extern "C" {

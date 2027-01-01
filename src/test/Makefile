@@ -607,7 +607,8 @@ link_quality_unittest_SRC := \
 		$(USER_DIR)/pg/pg.c \
 		$(USER_DIR)/pg/rx.c \
 		$(USER_DIR)/rx/rx.c \
-		$(USER_DIR)/rx/crsf.c
+		$(USER_DIR)/rx/crsf.c \
+		$(TEST_DIR)/atomic_stubs.c
 
 link_quality_unittest_DEFINES := \
 		USE_OSD= \
@@ -646,12 +647,16 @@ rc_controls_unittest_SRC := \
 
 rx_crsf_unittest_SRC := \
 		$(USER_DIR)/rx/crsf.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/printf.c \
 		$(USER_DIR)/common/typeconversion.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/drivers/serial.c \
 		$(USER_DIR)/drivers/serial_impl.c
+
+rx_crsf_unittest_DEFINES := \
+		USE_ATOMIC_UNMASK_HOOK=
 
 
 rx_ibus_unittest_SRC := \
@@ -843,6 +848,7 @@ sitl_sensors_unittest_INCLUDE_DIRS := \
 
 telemetry_crsf_unittest_SRC := \
 		$(USER_DIR)/rx/crsf.c \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/telemetry/crsf.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/maths.c \
