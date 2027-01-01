@@ -249,6 +249,9 @@ battery_unittest_DEFINES := \
 bus_i2c_busdev_unittest_SRC := \
 		$(USER_DIR)/drivers/bus_i2c_busdev.c
 
+bus_i2c_tracked_unittest_SRC := $(TEST_DIR)/bus_i2c_ll_test.c
+bus_i2c_tracked_unittest_DEFINES := USE_I2C= USE_I2C_DEVICE_1= I2CDEV_COUNT=1 I2C_TRAIT_STATE=1 I2C_TRAIT_TRACKED_TRANSFER=1
+
 bus_i2c_busdev_unittest_DEFINES := \
 		USE_I2C= \
 		I2CDEV_COUNT=3
