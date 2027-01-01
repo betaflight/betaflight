@@ -47,6 +47,7 @@ extern "C" {
     #include "flight/imu.h"
     #include "flight/mixer.h"
     #include "flight/pid.h"
+    #include "flight/position.h"
 
     #include "io/beeper.h"
     #include "io/gps.h"
@@ -111,6 +112,7 @@ extern "C" {
     int32_t simulationVerticalSpeed;
     uint16_t simulationCoreTemperature;
     bool simulationGpsHealthy;
+    aslAltitudeState_e aslSimulationState = ALTITUDE_ASL_NORMAL;
 }
 
 uint32_t simulationFeatureFlags = FEATURE_GPS;
@@ -878,6 +880,48 @@ TEST_F(OsdTest, TestElementRssiAlarmSeverity)
 }
 
 /*
+ * Tests the decimal compass bar at each cardinal heading and across the
+ * north/360-degree wraparound.  Labels near either end of the nine-character
+ * window must be shifted inward so the complete degree value remains visible.
+ */
+TEST_F(OsdTest, TestElementDecimalCompassBar)
+{
+    // given
+    osdElementConfigMutable()->item_pos[OSD_DECIMAL_COMPASS_BAR] = OSD_POS(2, 3) | OSD_PROFILE_1_FLAG;
+
+    osdAnalyzeActiveElements();
+
+    const char headingLine = SYM_HEADING_LINE;
+    const char headingDividedLine = SYM_HEADING_DIVIDED_LINE;
+    const struct {
+        int16_t headingDeciDegrees;
+        char expected[10];
+    } testCases[] = {
+        { 3590, { '2', '7', '0', headingLine, '0', headingLine, headingDividedLine, '9', '0', '\0' } },
+        {    0, { '2', '7', '0', headingLine, '0', headingLine, headingDividedLine, '9', '0', '\0' } },
+        {   10, { '2', '7', '0', headingLine, '0', headingLine, headingDividedLine, '9', '0', '\0' } },
+        {  900, { '0', headingLine, headingDividedLine, '9', '0', headingLine, '1', '8', '0', '\0' } },
+        { 1800, { '9', '0', headingDividedLine, '1', '8', '0', '2', '7', '0', '\0' } },
+        // Yaw is signed: -900 represents 270 degrees
+        { -900, { '1', '8', '0', '2', '7', '0', headingDividedLine, headingLine, '0', '\0' } },
+    };
+
+    for (const auto &testCase : testCases) {
+        SCOPED_TRACE(testCase.headingDeciDegrees);
+
+        // when
+        attitude.values.yaw = testCase.headingDeciDegrees;
+        displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+        osdRefresh();
+
+        // then
+        displayPortTestBufferSubstring(2, 3, "%s", testCase.expected);
+    }
+
+    attitude.values.yaw = 0;
+}
+
+/*
  * Tests the instantaneous battery current OSD element.
  */
 TEST_F(OsdTest, TestElementAmperage)
@@ -1321,6 +1365,48 @@ TEST_F(OsdTest, TestConvertTemperatureUnits)
     EXPECT_EQ(osdConvertTemperatureToSelectedUnit(41), 106);
 }
 
+TEST_F(OsdTest, TestElementEfficiencyUnits)
+{
+    // given
+    osdAnalyzeActiveElements();
+    doTestArm();
+    osdElementConfigMutable()->item_pos[OSD_EFFICIENCY] = OSD_POS(1, 8) | OSD_PROFILE_1_FLAG;
+    sensorsSet(SENSOR_GPS);
+    const uint8_t originalStateFlags = stateFlags;
+    ENABLE_STATE(GPS_FIX);
+    gpsSol.groundSpeed = 1000; // 10 m/s
+    simulationBatteryAmperage = 360; // 3.6 A
+
+    const uint8_t originalUnits = osdConfig()->units;
+    const struct {
+        unit_e units;
+        int efficiency;
+        char symbol;
+    } cases[] = {
+        { UNIT_METRIC, 100, SYM_KM },
+        { UNIT_BRITISH, 100, SYM_KM },
+        { UNIT_IMPERIAL, 164, SYM_MILES },
+    };
+
+    for (const auto &testCase : cases) {
+        // when
+        osdConfigMutable()->units = testCase.units;
+        osdElementsInit(false);
+        osdAnalyzeActiveElements();
+        displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+        // Let the efficiency filter settle at a constant speed and current.
+        for (int i = 0; i < 100; i++) {
+            osdRefresh();
+        }
+
+        // then
+        displayPortTestBufferSubstring(1, 8, "%4d%c/%c", testCase.efficiency, SYM_MAH, testCase.symbol);
+    }
+
+    stateFlags = originalStateFlags;
+    osdConfigMutable()->units = originalUnits;
+}
+
 TEST_F(OsdTest, TestGpsElements)
 {
     // given
@@ -1585,6 +1671,88 @@ TEST_F(OsdTest, TestBatteryUsageCapacityZero)
     displayPortTestBufferAttrBits(2, 1, DISPLAYPORT_SEVERITY_CRITICAL);
 }
 
+TEST_F(OsdTest, TestAslAltitudeElements)
+{
+    // given
+    sensorsSet(SENSOR_GPS);
+    ENABLE_STATE(GPS_FIX);
+    osdElementConfigMutable()->item_pos[OSD_ALTITUDE] = OSD_POS(3, 7) | (OSD_ELEMENT_TYPE_3 << 14) |
+                                                        OSD_PROFILE_1_FLAG;
+    osdConfigMutable()->units = UNIT_METRIC;
+    osdAnalyzeActiveElements();
+
+    // when NORMAL
+    aslSimulationState = ALTITUDE_ASL_NORMAL;
+    simulationAltitude = 1000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, "%c10.0%c", SYM_ALTITUDE, SYM_M);
+
+    // when ESTIMATED
+    aslSimulationState = ALTITUDE_ASL_ESTIMATED;
+    simulationAltitude = 2000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, "%c20.0%cE", SYM_ALTITUDE, SYM_M);
+
+    // when RELATIVE
+    aslSimulationState = ALTITUDE_ASL_RELATIVE;
+    simulationAltitude = 3000;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, "%c30.0%cR", SYM_ALTITUDE, SYM_M);
+
+    // when FAULT
+    aslSimulationState = ALTITUDE_ASL_FAULT;
+    simulationAltitude = 0;
+    displayClearScreen(&testDisplayPort, DISPLAY_CLEAR_WAIT);
+    osdRefresh();
+
+    // then
+    displayPortTestBufferSubstring(3, 7, " ");
+}
+/*
+ * Tests the blackbox statistic with a device that does not give its size (the virtual blackbox of SITL).
+ */
+TEST_F(OsdTest, TestStatsBlackboxDeviceWithoutSize)
+{
+    // given
+    // no visible elements
+    for (int i = 0; i < OSD_ITEM_COUNT; i++) {
+        osdElementConfigMutable()->item_pos[i] = 0;
+    }
+    osdAnalyzeActiveElements();
+
+    // and
+    // only the blackbox statistic
+    const uint32_t enabledStats = osdConfig()->enabled_stats;
+    osdConfigMutable()->enabled_stats = 0;
+    osdStatSetState(OSD_STAT_BLACKBOX, true);
+
+    // and
+    blackboxConfigMutable()->device = BLACKBOX_DEVICE_VIRTUAL;
+
+    // when
+    doTestArm();
+    simulateFlight();
+    doTestDisarm();
+
+    // then
+    const std::string screen(testDisplayPortBuffer, UNITTEST_DISPLAYPORT_BUFFER_LEN);
+    const size_t label = screen.find("BLACKBOX");
+    ASSERT_NE(std::string::npos, label);
+    EXPECT_EQ(std::string("BLACKBOX") + std::string(10, ' ') + ": OK", screen.substr(label, 22));
+
+    osdConfigMutable()->enabled_stats = enabledStats;
+    blackboxConfigMutable()->device = BLACKBOX_DEVICE_NONE;
+}
+
 // STUBS
 extern "C" {
     bool featureIsEnabled(uint32_t f) { return simulationFeatureFlags & f; }
@@ -1663,11 +1831,12 @@ extern "C" {
         return simulationAltitude;
     }
 
-    int32_t getAltitudeAsl() {
-        return simulationAltitude;
+    aslAltitudeState_e getAltitudeAsl(int32_t *aslAlt) {
+        *aslAlt = simulationAltitude;
+        return aslSimulationState;
     }
 
-    int32_t getEstimatedVario() {
+    int16_t getEstimatedVario() {
         return simulationVerticalSpeed;
     }
 

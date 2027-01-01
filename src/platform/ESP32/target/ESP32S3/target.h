@@ -47,6 +47,10 @@
 
 #define USE_VCP
 
+// Dual-slot OTA firmware update: partition table with app0/app1 and otadata,
+// updated over the CLI port (see ESP32/ota_esp32.c).
+#define USE_OTA
+
 // Dual-core: turn on the multicore API. Core 0 runs the FC and owns all
 // interrupts/peripherals; core 1 (APP_CPU) is a compute-offload helper reached
 // via multicoreExecute(). We do NOT define ENABLE_MULTICORE_INIT (the RP2350

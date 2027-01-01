@@ -99,6 +99,8 @@ MCU_COMMON_SRC = \
             drivers/bus_spi_config.c \
             ESP32/bus_spi_esp32.c \
             ESP32/config_flash.c \
+            ESP32/flash_rom_esp32.c \
+            ESP32/ota_esp32.c \
             ESP32/debug_esp32.c \
             ESP32/dma_esp32.c \
             ESP32/dshot_esp32.c \

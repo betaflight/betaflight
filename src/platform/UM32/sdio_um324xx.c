@@ -25,7 +25,7 @@
  * The UM324xx SDIO peripheral is a completely different architecture from STM32F4 SDIO.
  * It uses an internal DMA (IDMA) with descriptor chains instead of external DMA streams.
  *
- * Reference: UM324xF Datasheet, Chapter 33 - SDIO
+ * Reference: UM3241F/UM3247F User Manual, Chapter 33: Secure Digital Input and Output (SDIO)
  *
  * Adapted from STM32F4 sdio_f4xx.c for BF source.
  */
@@ -56,6 +56,7 @@
 
 #include "build/atomic.h"
 #include "build/debug.h"
+#include "common/time.h"
 #include "common/utils.h"
 
 
@@ -63,11 +64,11 @@
 
 #define BLOCK_SIZE                      ((uint32_t)(512))
 
-// SDIO clock divider register offset within SDIO peripheral
-// CLKDIV = AHB_CLK / (2 * n) where n = clk_div0
-// clk_div0=0 => no clock output
-#define SDIO_INIT_CLK_DIV               ((uint8_t)0x50)     // ~400kHz for card init
-#define SDIO_TRANSFER_CLK_DIV           ((uint8_t)0x01)     // ~3MHz transfer clock (0x01=24MHz is too fast, causes CMD timeouts on read)
+// UM3241F/UM3247F User Manual, Chapter 33 (SDIO): USB/SDIO kernel clock is 48 MHz.
+// CLKDIV = 0 bypasses the divider (48 MHz); CLKDIV = n divides by 2 * n.
+#define SDIO_INIT_CLK_DIV               ((uint8_t)0x50)     // 300 kHz for card identification
+#define SDIO_TRANSFER_CLK_DIV           ((uint8_t)0x01)     // 24 MHz default transfer clock
+#define SDIO_HIGH_SPEED_CLK_DIV         ((uint8_t)0x00)     // 48 MHz bypass for High Speed mode
 
 #define SD_SOFTWARE_COMMAND_TIMEOUT     ((uint32_t)0x00020000)
 
@@ -101,7 +102,8 @@
 #define SD_RESP_STD_CAPACITY            ((uint32_t)0x00000000)
 #define SD_CHECK_PATTERN                ((uint32_t)0x000001AA)
 
-#define SD_MAX_VOLT_TRIAL               ((uint32_t)0x0000FFFF)
+// SD Physical Layer Simplified Specification, section 4.2.3: ACMD41 initialization takes at most 1 s.
+#define SD_INIT_TIMEOUT_MS              1000
 #define SD_ALLZERO                      ((uint32_t)0x00000000)
 
 #define SD_WIDE_BUS_SUPPORT             ((uint32_t)0x00040000)
@@ -637,6 +639,30 @@ static bool SD_WaitForReset(volatile const uint32_t *reg, uint32_t resetMask)
     return false;
 }
 
+static bool sdioUpdateClockCommand(void)
+{
+    SDIO->CMD = SDIO_CMD_START_CMD | SDIO_CMD_UPDATE_CLK | SDIO_CMD_WAIT_PRV_DATA_FINISH;
+    return SD_WaitForReset(&SDIO->CMD, SDIO_CMD_START_CMD);
+}
+
+static bool sdioSetClockDivider(uint8_t divider)
+{
+    // UM3241F/UM3247F User Manual, Chapter 33 (SDIO): stop the card clock and update,
+    // write CLKDIV and update, then re-enable the card clock and update.
+    SDIO->CLKENA &= ~SDIO_CLKENA_CLK_EN;
+    if (!sdioUpdateClockCommand()) {
+        return false;
+    }
+
+    SDIO->CLKDIV = divider;
+    if (!sdioUpdateClockCommand()) {
+        return false;
+    }
+
+    SDIO->CLKENA |= SDIO_CLKENA_CLK_EN;
+    return sdioUpdateClockCommand();
+}
+
 static bool SD_ResetBlockDMA(void)
 {
     // Stop and reset the DMA before reusing descriptors or transfer buffers.
@@ -802,13 +828,6 @@ SD_Error_t SD_ReadBlocks_DMA(uint64_t ReadAddress, uint32_t *buffer, uint32_t Bl
     }
     SD_Handle.ReadToEnd = readToEnd;
 
-    // Set Block Size for Card
-    SD_TransmitCommand((SD_CMD_SET_BLOCKLEN | SD_CMD_RESPONSE_SHORT | SDIO_CMD_WAIT_PRV_DATA_FINISH | SDIO_CMD_CHECK_REP_CRC), BlockSize, 1);
-
-    if (SD_Handle.TransferError != SD_OK) {
-        return SD_TransferResult();
-    }
-
     // Send CMD18 READ_MULT_BLOCK or CMD17 READ_SINGLE_BLOCK
     uint8_t retries = 10;
     CmdIndex = (NumberOfBlocks > 1) ? SD_CMD_READ_MULT_BLOCK : SD_CMD_READ_SINGLE_BLOCK;
@@ -858,9 +877,6 @@ SD_Error_t SD_WriteBlocks_DMA(uint64_t WriteAddress, uint32_t *buffer, uint32_t 
         WriteAddress *= 512;
     }
 
-    // Set Block Size for Card
-    SD_TransmitCommand((SD_CMD_SET_BLOCKLEN | SD_CMD_RESPONSE_SHORT), BlockSize, 1);
-
     // For writes, DMA must be set up BEFORE sending the write command.
     // The card expects data as soon as it responds to CMD24/CMD25,
     // so the DMA descriptor must already have OWN=1 (DMA ready).
@@ -908,9 +924,11 @@ static SD_Error_t SD_CheckBlockTransfer(volatile const uint32_t *pending, uint32
     __disable_irq();
     if (*pending) {
         const uint32_t status = SDIO->RINTSTS;
+        const bool hostIdle = pending != &SD_Handle.RXCplt
+            || (SDIO->STATUS & (SDIO_STATUS_DATA_BUSY | SDIO_STATUS_DATA_STATE_MACHINE_BUSY)) == 0;
         if ((status & errorFlags) || (SDIO->IDSTS & (SDIO_IDSTS_FBE | SDIO_IDSTS_CES))) {
             SD_RecordTransferFailure(SD_ERROR);
-        } else if (SD_Handle.DmaComplete && (status & doneFlags) == doneFlags) {
+        } else if (SD_Handle.DmaComplete && (status & doneFlags) == doneFlags && hostIdle) {
             SD_Error_t stopResponse = SD_OK;
             if (SD_Handle.AutoStop) {
                 uint32_t response = SDIO->RESP1;
@@ -1346,6 +1364,12 @@ SD_Error_t SD_GetStatus(void)
     uint32_t       Response1;
     SD_CardState_t CardState;
 
+    // UM3241F/UM3247F User Manual, Chapter 33 (SDIO), STATUS bits 9-10:
+    // report busy without blocking while DAT0 is low (DATA_BUSY) or the data FSM is active.
+    if (SDIO->STATUS & (SDIO_STATUS_DATA_BUSY | SDIO_STATUS_DATA_STATE_MACHINE_BUSY)) {
+        return SD_BUSY;
+    }
+
     // Send Status command
     if ((ErrorState = SD_TransmitCommand((SD_CMD_SEND_STATUS | SD_CMD_RESPONSE_SHORT), SD_CardRCA, 1)) == SD_OK)
     {
@@ -1374,21 +1398,14 @@ SD_Error_t SD_GetStatus(void)
 static SD_Error_t SD_PowerON(void)
 {
     SD_Error_t ErrorState;
-    uint32_t   Response;
-    uint32_t   Count;
-    uint32_t   ValidVoltage;
-    uint32_t   SD_Type;
+    uint32_t   Response = 0;
+    uint32_t   ValidVoltage = 0;
+    uint32_t   SD_Type = SD_RESP_STD_CAPACITY;
 
-    Count        = 0;
-    ValidVoltage = 0;
-    SD_Type      = SD_RESP_STD_CAPACITY;
-
-    SDIO->POWEN   = SDIO_POWEN_POWER_ENABLE;       // Set Power State to ON
-
-    /* open all card clk */
-    SDIO->CLKENA |= SDIO_CLKENA_CLK_EN;
-    // Send UPDATE_CLK command to apply clock settings (DWC_mshc requirement)
-    SDIO->CMD = SDIO_CMD_UPDATE_CLK | SDIO_CMD_START_CMD;
+    SDIO->POWEN = SDIO_POWEN_POWER_ENABLE;       // Set Power State to ON
+    if (!sdioSetClockDivider(SDIO_INIT_CLK_DIV)) {
+        return SD_CMD_RSP_TIMEOUT;
+    }
 
     delay(5);
     // CMD0: GO_IDLE_STATE -----------------------------------------------------
@@ -1419,7 +1436,8 @@ static SD_Error_t SD_PowerON(void)
     {
         // SD CARD
         // Send ACMD41 SD_APP_OP_COND with Argument 0x80100000
-        while ((ValidVoltage == 0) && (Count < SD_MAX_VOLT_TRIAL))
+        const timeMs_t startMs = millis();
+        while (ValidVoltage == 0)
         {
             // SEND CMD55 APP_CMD with RCA as 0
             if ((ErrorState = SD_TransmitCommand((SD_CMD_APP_CMD | SD_CMD_RESPONSE_SHORT), 0, 1)) != SD_OK)
@@ -1436,13 +1454,13 @@ static SD_Error_t SD_PowerON(void)
 
             Response = SDIO->RESP0;                               // Get command response
             ValidVoltage = (((Response >> 31) == 1) ? 1 : 0);     // Get operating voltage
-            Count++;
+            if (ValidVoltage != 0) {
+                break;
+            }
+            if (cmpTimeMs(millis(), startMs) >= SD_INIT_TIMEOUT_MS) {
+                return SD_INVALID_VOLTRANGE;
+            }
             delay(1);
-        }
-
-        if (Count >= SD_MAX_VOLT_TRIAL)
-        {
-            return SD_INVALID_VOLTRANGE;
         }
 
         if ((Response & SD_RESP_HIGH_CAPACITY) == SD_RESP_HIGH_CAPACITY)
@@ -1557,33 +1575,11 @@ bool SD_InitialiseHardware(dmaResource_t *dma)
     sdioConfigurePin(IOGetByTag(IO_TAG(PC12)), GPIO_DS_20MA);
     sdioConfigurePin(IOGetByTag(IO_TAG(PD2)), GPIO_DS_2MA);
 
-    // Set bus width to 1-bit initially
+    // Set bus width to 1-bit initially and set the identification clock divider.
     SDIO->WIDTH = 0;
-    /* close all card clk */
-    SDIO->CLKENA &= ~(SDIO_CLKENA_CLK_EN);
-    // Initialize SDIO Controller
-
-    /*until START_CMD & UPDATE_CLK_ONLY is set ,CLK register is set*/
-    SDIO->CMD = SDIO_CMD_START_CMD | SDIO_CMD_UPDATE_CLK | SDIO_CMD_WAIT_PRV_DATA_FINISH;
-
-    /*waiting for START_CMD clear*/
-    while(SDIO->CMD & SDIO_CMD_START_CMD);
-    // Set initial clock divider for identification (400kHz or less)
-    SDIO->CLKDIV = SDIO_INIT_CLK_DIV;
-
-    /*until START_CMD & UPDATE_CLK_ONLY is set ,CLK register is set*/
-    SDIO->CMD = SDIO_CMD_START_CMD | SDIO_CMD_UPDATE_CLK | SDIO_CMD_WAIT_PRV_DATA_FINISH;
-
-    /*waiting for START_CMD clear*/
-    while(SDIO->CMD & SDIO_CMD_START_CMD);
-
-    /* open all card clk */
-    SDIO->CLKENA |= SDIO_CLKENA_CLK_EN;
-
-
-    // Send UPDATE_CLK command to apply clock settings (DWC_mshc requirement)
-    SDIO->CMD = SDIO_CMD_UPDATE_CLK | SDIO_CMD_START_CMD;
-    while (SDIO->CMD & SDIO_CMD_START_CMD);
+    if (!sdioSetClockDivider(SDIO_INIT_CLK_DIV)) {
+        return false;
+    }
 
     // Clear all pending interrupts
     SDIO->RINTSTS = 0xFFFFFFFF;
@@ -1628,11 +1624,6 @@ static SD_Error_t SD_DoInit(void)
 {
     SD_Error_t errorState;
 
-    // Ensure init clock divider is set (SD_PowerON will handle clock toggling)
-    // CLKDIV may have been changed by previous operations; reset to init value
-    SDIO->CLKDIV = SDIO_INIT_CLK_DIV;
-    // Apply via SD_PowerON which properly handles clock disable/reenable with UPDATE_CLK
-
     // Identify card operating voltage
     errorState = SD_PowerON();
     if (errorState != SD_OK) {
@@ -1653,43 +1644,39 @@ static SD_Error_t SD_DoInit(void)
 
     // Select the Card - Send CMD7 SDIO_SEL_DESEL_CARD
     errorState = SD_TransmitCommand((SD_CMD_SEL_DESEL_CARD | SD_CMD_RESPONSE_SHORT), SD_CardRCA, 1);
+    if (errorState != SD_OK) {
+        return errorState;
+    }
 
-    // Configure SDIO peripheral interface for high speed operation
-    // Per DWC_mshc databook: CLKDIV must be changed only when clock is disabled
-    SDIO->CLKENA &= ~SDIO_CLKENA_CLK_EN;               // Disable SDIO Clock
-    SDIO->CMD = SDIO_CMD_UPDATE_CLK | SDIO_CMD_START_CMD;
-    while (SDIO->CMD & SDIO_CMD_START_CMD);
-    SDIO->CLKDIV = SDIO_TRANSFER_CLK_DIV;              // Set transfer clock divider
-    SDIO->CLKENA |= SDIO_CLKENA_CLK_EN;                // Re-enable SDIO Clock
-    SDIO->CMD = SDIO_CMD_UPDATE_CLK | SDIO_CMD_START_CMD;
-    while (SDIO->CMD & SDIO_CMD_START_CMD);
+    if (!sdioSetClockDivider(SDIO_TRANSFER_CLK_DIV)) {
+        return SD_CMD_RSP_TIMEOUT;
+    }
 
     // Configure SD Bus width
-    if (errorState == SD_OK)
-    {
-        // Enable wide operation
-        if (sdioConfig()->use4BitWidth) {
-            errorState = SD_WideBusOperationConfig(SD_BUS_WIDE_4B);
-        } else {
-            errorState = SD_WideBusOperationConfig(SD_BUS_WIDE_1B);
+    if (sdioConfig()->use4BitWidth) {
+        errorState = SD_WideBusOperationConfig(SD_BUS_WIDE_4B);
+    } else {
+        errorState = SD_WideBusOperationConfig(SD_BUS_WIDE_1B);
+    }
+    if (errorState == SD_OK && sdioConfig()->clockBypass) {
+        const SD_Error_t highSpeedResult = SD_HighSpeed();
+        if (highSpeedResult != SD_OK && highSpeedResult != SD_UNSUPPORTED_FEATURE) {
+            return highSpeedResult;
         }
-        if (errorState == SD_OK && sdioConfig()->clockBypass) {
-            const SD_Error_t highSpeedResult = SD_HighSpeed();
-            if (highSpeedResult != SD_OK && highSpeedResult != SD_UNSUPPORTED_FEATURE) {
-                return highSpeedResult;
-            }
-            if (highSpeedResult == SD_OK) {
-                // Set max speed — CLKDIV=1 => AHB/2
-                // Per DWC_mshc: disable clock before changing divider
-                SDIO->CLKENA &= ~SDIO_CLKENA_CLK_EN;
-                SDIO->CMD = SDIO_CMD_UPDATE_CLK | SDIO_CMD_START_CMD;
-                while (SDIO->CMD & SDIO_CMD_START_CMD);
-                SDIO->CLKDIV = 1;
-                SDIO->CLKENA |= SDIO_CLKENA_CLK_EN;
-                SDIO->CMD = SDIO_CMD_UPDATE_CLK | SDIO_CMD_START_CMD;
-                while (SDIO->CMD & SDIO_CMD_START_CMD);
+        if (highSpeedResult == SD_OK) {
+            // Bypass the divider (48 MHz) after the card switches to High Speed mode.
+            if (!sdioSetClockDivider(SDIO_HIGH_SPEED_CLK_DIV)) {
+                return SD_CMD_RSP_TIMEOUT;
             }
         }
+    }
+
+    // Restore the 512-byte block length once after SCR and CMD6 reads.
+    if (errorState == SD_OK) {
+        errorState = SD_TransmitCommand(
+            SD_CMD_SET_BLOCKLEN | SD_CMD_RESPONSE_SHORT | SDIO_CMD_WAIT_PRV_DATA_FINISH | SDIO_CMD_CHECK_REP_CRC,
+            BLOCK_SIZE,
+            1);
     }
 
     return errorState;

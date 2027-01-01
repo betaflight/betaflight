@@ -1,12 +1,21 @@
 # Betaflight ESP32 partition table.
 # Generated into partition-table.bin at build time by the IDF gen_esp32part.py
-# and flashed at 0x8000. The app (Betaflight) lives in the factory partition at
+# and flashed at 0x8000. The app (Betaflight) lives in the first OTA slot at
 # 0x10000; keep that offset in sync with the app flash offset in the .mk files.
 #
+# Dual OTA layout: app0 (ota_0) is the slot the merged image is flashed to, the
+# `ota` CLI command writes the next image into app1 (ota_1) and switches the
+# boot slot through otadata. Two 1 MB slots fit in the 2 MB region the single
+# factory partition used, so the config partition stays at 0x210000 and the 64 KB
+# regions the ESP-IDF bootloader expects (nvs, otadata, phy_init) stay below
+# 0x10000.
+#
 # Name,     Type, SubType,  Offset,    Size,      Flags
-nvs,        data, nvs,      0x9000,    0x6000,
-phy_init,   data, phy,      0xf000,    0x1000,
-factory,    app,  factory,  0x10000,   0x200000,
+nvs,        data, nvs,      0x9000,    0x3000,
+otadata,    data, ota,      0xc000,    0x2000,
+phy_init,   data, phy,      0xe000,    0x1000,
+app0,       app,  ota_0,    0x10000,   0x100000,
+app1,       app,  ota_1,    0x110000,  0x100000,
 # Betaflight config storage, mapped + written directly by ESP32/config_flash.c.
 # Reserved here so nothing else claims it; offset/size must match __config_start.
 config,     data, 0x40,     0x210000,  0x10000,

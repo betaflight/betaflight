@@ -175,7 +175,7 @@ SECTIONS
         "ESP32-S3 static DRAM leaves no room for the minimum stack")
 
     /* Persistent config storage: 64 KB at flash offset 0x210000, immediately after
-     * the 2 MB factory app partition (same offset on the 4/8/16 MB boards). At
+     * the two 1 MB OTA app slots app0/app1 (same offset on the 4/8/16 MB boards). At
      * runtime configFlashInit() (ESP32/config_flash.c) maps it into the byte-
      * accessible DROM window through the flash MMU, so the memory-mapped reads in
      * config_eeprom.c resolve here. It MUST be the DROM window (0x3C000000): byte
