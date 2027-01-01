@@ -350,43 +350,19 @@ int osdConvertTemperatureToSelectedUnit(int tempInDegreesCelcius)
     }
 }
 
-static void osdFormatAltitudeString(char * buff, int32_t altitudeCm, osdElementType_e variantType)
+static int osdFormatAltitudeString(char * buff, int32_t altitudeCm, osdElementType_e variantType)
 {
-    static const struct {
-        uint8_t decimals;
-        bool asl;
-    } variantMap[] = {
-        [OSD_ELEMENT_TYPE_1] = { 1, false },
-        [OSD_ELEMENT_TYPE_2] = { 0, false },
-        [OSD_ELEMENT_TYPE_3] = { 1, true },
-        [OSD_ELEMENT_TYPE_4] = { 0, true },
+    static const uint8_t decimals[] = {
+        [OSD_ELEMENT_TYPE_1] = 1,
+        [OSD_ELEMENT_TYPE_2] = 0,
+        [OSD_ELEMENT_TYPE_3] = 1,
+        [OSD_ELEMENT_TYPE_4] = 0,
     };
 
-    unsigned decimalPlaces = variantMap[variantType].decimals;
+    const unsigned decimalPlaces = decimals[variantType];
     const char unitSymbol = osdGetMetersToSelectedUnitSymbol();
 
-    int32_t alt = altitudeCm;
-
-#ifdef USE_GPS
-    aslAltitudeState_e  aslState = ALTITUDE_ASL_NORMAL;
-    if (variantMap[variantType].asl) {
-        aslState = getAltitudeAsl(&alt);
-    }
-#endif
-    int pos = osdPrintFloat(buff, SYM_ALTITUDE, osdGetMetersToSelectedUnit(alt) / 100.0f, "", decimalPlaces, true, unitSymbol);
-#ifdef USE_GPS
-    if (aslState == ALTITUDE_ASL_ESTIMATED) {
-        buff[pos++] = 'E';
-        buff[pos] = '\0';
-    } else if (aslState == ALTITUDE_ASL_RELATIVE) {
-        buff[pos++] = 'R';
-        buff[pos] = '\0';
-    } else if (aslState == ALTITUDE_ASL_FAULT) {
-        buff[0] = '\0';
-    }
-#else
-    UNUSED(pos);
-#endif
+    return osdPrintFloat(buff, SYM_ALTITUDE, osdGetMetersToSelectedUnit(altitudeCm) / 100.0f, "", decimalPlaces, true, unitSymbol);
 }
 
 #ifdef USE_GPS
@@ -819,7 +795,29 @@ static void osdElementAltitude(osdElementParms_t *element)
     }
 
     if (haveBaro || haveGps) {
-        osdFormatAltitudeString(element->buff, getEstimatedAltitudeCm(), element->type);
+        int32_t altCm = getEstimatedAltitudeCm();
+#ifdef USE_GPS
+        aslAltitudeState_e aslState = ALTITUDE_ASL_NORMAL;
+        if (element->type == OSD_ELEMENT_TYPE_3 || element->type == OSD_ELEMENT_TYPE_4) {
+            aslState = getAltitudeAsl(&altCm);
+            if (aslState == ALTITUDE_ASL_FAULT) {
+                element->buff[0] = '\0';
+                return;
+            }
+        }
+#endif
+        int pos = osdFormatAltitudeString(element->buff, altCm, element->type);
+#ifdef USE_GPS
+        if (aslState == ALTITUDE_ASL_ESTIMATED) {
+            element->buff[pos++] = 'E';
+            element->buff[pos] = '\0';
+        } else if (aslState == ALTITUDE_ASL_RELATIVE) {
+            element->buff[pos++] = 'R';
+            element->buff[pos] = '\0';
+        }
+#else
+        UNUSED(pos);
+#endif
     } else {
         element->buff[0] = SYM_ALTITUDE;
         element->buff[1] = SYM_HYPHEN; // We use this symbol when we don't have a valid measure

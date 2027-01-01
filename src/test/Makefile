@@ -582,6 +582,8 @@ osd_unittest_SRC := \
 
 osd_unittest_DEFINES := \
 		USE_BLACKBOX= \
+		USE_FLIGHT_PLAN= \
+		ENABLE_FLIGHT_PLAN=1 \
 		USE_OSD= \
 		USE_GPS= \
 		USE_RTC_TIME= \
