@@ -69,7 +69,7 @@ static void writeStats(dispatchEntry_t *self)
 {
     UNUSED(self);
 
-    if (!ARMING_FLAG(ARMED) && saveRequired) {
+    if (!ARMING_FLAG(ARMED)) {
         // Don't save if the user made config changes that have not yet been saved.
         // Keep saveRequired set so the next disarm queues the save again.
         if (!isConfigDirty()) {
@@ -114,10 +114,12 @@ void statsOnDisarm(void)
 
 #ifdef USE_BATTERY_CONTINUE
     // Battery continue is a separate opt-in feature. Save the mAh used on
-    // each disarm when the user enabled it, even if persistent stats are
-    // off or the flight was shorter than stats_min_armed_time_s.
+    // each normal disarm when the user enabled it, even if persistent
+    // stats are off or the flight was shorter than stats_min_armed_time_s.
+    // A crash flip disarm does not call this function, so its mAh is saved
+    // at the next normal disarm.
     if (batteryConfig()->isBatteryContinueEnabled) {
-        const uint32_t mahUsed = (uint32_t)getMAhDrawn();
+        const uint32_t mahUsed = MAX(getMAhDrawn(), 0);
         if (statsConfig()->stats_mah_used != mahUsed) {
             statsConfigMutable()->stats_mah_used = mahUsed;
             saveRequired = true;

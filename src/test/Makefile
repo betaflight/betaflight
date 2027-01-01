@@ -756,6 +756,19 @@ settings_value_unittest_SRC := \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/pg/pg.c
 
+stats_unittest_SRC := \
+		$(USER_DIR)/fc/stats.c \
+		$(USER_DIR)/fc/dispatch.c \
+		$(USER_DIR)/pg/stats.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+stats_unittest_DEFINES := \
+		USE_PERSISTENT_STATS= \
+		USE_BATTERY_CONTINUE= \
+		USE_GPS=
+
 sitl_attitude_unittest_SRC := \
 		$(TEST_DIR)/sitl_attitude_unittest_c.c
 
