@@ -676,8 +676,8 @@ void serialPassthrough(serialPort_t *left, serialPort_t *right, serialConsumer *
 
     while (1) {
 #if ENABLE_SITL_REPLAY_CLOCK
-        // Passthrough bypasses the scheduler, but the escape sequence still needs a clock.
-        replayClockStep();
+        // Keep the escape timer running without blocking either port between grants.
+        replayClockStep(false);
 #endif
         if (serialRxBytesWaiting(left)) {
             LED0_ON;

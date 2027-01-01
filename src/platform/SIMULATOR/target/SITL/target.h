@@ -342,7 +342,7 @@ uint64_t micros64_real(void);
 uint64_t millis64_real(void);
 void delayMicroseconds_real(uint32_t us);
 #if ENABLE_SITL_REPLAY_CLOCK
-void replayClockStep(void);
+void replayClockStep(bool waitForGrant);
 #endif
 uint64_t micros64(void);
 uint64_t millis64(void);

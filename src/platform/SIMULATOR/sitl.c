@@ -291,16 +291,26 @@ static bool replayIsMain(void)
     return replayOn && pthread_equal(pthread_self(), replayMainThread);
 }
 
-static void replayAdvance(uint64_t ns)
+static void replayAdvance(uint64_t ns, bool waitForGrant)
 {
+    static bool waitingForGrant;
     const uint64_t targetNs = __atomic_load_n(&replayWallNs, __ATOMIC_RELAXED) + ns;
     while (targetNs > replayGrantNs) {
-        __atomic_store_n(&replayWallNs, replayGrantNs, __ATOMIC_RELEASE);
-        replaySendAck(REPLAY_ACK_TIME, replayGrantNs);
+        if (!waitingForGrant) {
+            __atomic_store_n(&replayWallNs, replayGrantNs, __ATOMIC_RELEASE);
+            replaySendAck(REPLAY_ACK_TIME, replayGrantNs);
+            waitingForGrant = true;
+        }
+
         // Leave room for an extra byte so oversized datagrams cannot look valid.
         uint64_t grant[2];
-        while (udpRecv(&replayCtlLink, grant, sizeof(grant), 1000) != sizeof(grant[0])) {
+        if (udpRecv(&replayCtlLink, grant, sizeof(grant), waitForGrant ? 1000 : 0) != sizeof(grant[0])) {
+            if (!waitForGrant) {
+                return;
+            }
+            continue;
         }
+        waitingForGrant = false;
         if (grant[0] > replayGrantNs) {
             replayGrantNs = grant[0];
         }
@@ -308,10 +318,10 @@ static void replayAdvance(uint64_t ns)
     __atomic_store_n(&replayWallNs, targetNs, __ATOMIC_RELEASE);
 }
 
-void replayClockStep(void)
+void replayClockStep(bool waitForGrant)
 {
     if (replayIsMain()) {
-        replayAdvance(1000);
+        replayAdvance(1000, waitForGrant);
     }
 }
 
@@ -1001,7 +1011,7 @@ uint32_t clockMicrosToCycles(uint32_t micros)
 uint32_t getCycleCounter(void)
 {
 #if ENABLE_SITL_REPLAY_CLOCK
-    replayClockStep();
+    replayClockStep(true);
 #endif
     return (uint32_t) (micros64() & 0xFFFFFFFF);
 }
@@ -1010,7 +1020,7 @@ static void microsleep(uint32_t usec)
 {
 #if ENABLE_SITL_REPLAY_CLOCK
     if (replayIsMain()) {
-        replayAdvance(usec * 1000ULL);
+        replayAdvance(usec * 1000ULL, true);
         return;
     }
 #endif
@@ -1033,7 +1043,7 @@ void delayMicroseconds_real(uint32_t us)
 {
 #if ENABLE_SITL_REPLAY_CLOCK
     if (replayIsMain()) {
-        replayAdvance(us * 1000ULL);
+        replayAdvance(us * 1000ULL, true);
         return;
     }
 #endif
