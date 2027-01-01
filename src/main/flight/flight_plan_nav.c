@@ -2076,7 +2076,8 @@ bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, tim
     if (!requested) {
         fp.rescueSwitchReturning = false;
     } else if (ready && fp.rescueSwitchReturning && fp.stagedCount > 1) {
-        const int32_t returnAltCm = MAX(fp.rescueSwitchReturnAltCm, gpsSol.llh.altCm);
+        // After a long descent, CURRENT can call for a lower climb than the original target.
+        const int32_t returnAltCm = constrain(fp.rescueSwitchReturnAltCm, gpsSol.llh.altCm, fp.staged[0].altitude);
         for (unsigned i = 0; i < fp.stagedCount; i++) {
             fp.staged[i].altitude = returnAltCm;
         }
@@ -2639,8 +2640,10 @@ void flightPlanNavDisengage(void)
 {
     rememberMissionIndex();
 #if ENABLE_RESCUE_PLAN && !defined(USE_WING)
-    fp.rescueSwitchReturning = fp.rescueSwitchHeld && flightPlanNavIsRescuePlanActive() && fp.injectedCount > 1;
-    if (fp.rescueSwitchReturning) {
+    if (!fp.rescueSwitchHeld || !flightPlanNavIsRescuePlanActive()) {
+        fp.rescueSwitchReturning = false;
+    } else if (fp.injectedCount > 1) {
+        fp.rescueSwitchReturning = true;
         fp.rescueSwitchReturnAltCm = fp.injected[0].altitude;
     }
 #endif
@@ -2675,6 +2678,9 @@ void flightPlanNavDisengage(void)
 static void leaveRescuePlan(void)
 {
 #if ENABLE_RESCUE_PLAN
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
     fp.stagedCount = 0;
     if (fp.isRescuePlan) {
         fp.isRescuePlan = false;

@@ -676,6 +676,39 @@ TEST_F(FlightPlanRescueTest, HeldRescueDoesNotAddAnotherClimbAfterGpsLoss)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 22.0f, 0.01f);
 }
 
+TEST_F(FlightPlanRescueTest, HeldRescueKeepsReturnAltitudeAcrossNearHomeLanding)
+{
+    gpsRescueConfigMutable()->altitudeMode = GPS_RESCUE_ALT_MODE_CURRENT;
+    gpsSol.llh.altCm = GPS_home_llh.altCm + 10000;
+    g_stubAltitudeCm = 10000;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    ASSERT_NEAR(g_lastTarget.targetEfM.z, 110.0f, 0.01f);
+
+    const auto retry = [](int eastM, int altitudeM) {
+        stateFlags &= ~GPS_FIX;
+        ASSERT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+        flightPlanNavDisengage();
+        gpsSol.llh.lon = metresToLonUnits(eastM);
+        g_stubEstimate.position.v[ENU_E] = eastM * 100.0f;
+        gpsSol.llh.altCm = GPS_home_llh.altCm + altitudeM * 100;
+        g_stubAltitudeCm = altitudeM * 100;
+        stateFlags |= GPS_FIX;
+        ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+        flightPlanNavEngage();
+    };
+
+    retry(3, 105);
+    triggerReached();
+    ASSERT_EQ(FP_NAV_LANDING, flightPlanNavGetState());
+    retry(30, 104);
+    EXPECT_NEAR(g_lastTarget.targetEfM.z, 110.0f, 0.01f);
+
+    retry(3, 25);
+    retry(30, 20);
+    EXPECT_NEAR(g_lastTarget.targetEfM.z, 30.0f, 0.01f);
+}
+
 TEST_F(FlightPlanRescueTest, FixLossOnSwitchTakeoverKeepsFailsafeReturnAltitude)
 {
     ASSERT_TRUE(flightPlanNavStageRescuePlan());
