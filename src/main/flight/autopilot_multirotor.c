@@ -302,18 +302,18 @@ void altitudeControl(float targetAltitudeCm, float taskIntervalS, float targetAl
     // Altitude Derivative
     const float verticalVelocity = getAltitudeDerivativeControl(); // un-filtered vertical velocity from Kalman filter
     const float velMax = (velLimitCmS > 1.0f) ? velLimitCmS : ALTITUDE_VEL_CMD_MAX_DEFAULT_CM_S;
-    // P is opposed by D, so the climb settles where P + D = 0, i.e. at
-    // errorCm * Kp / Kd. Clamping P to the offset D produces at velMax makes
-    // that settling point velMax exactly - without this the velocity limit has
-    // no authority over the climb and ascend/descend rate settings do nothing.
-    // With D disabled there is nothing for P to settle against, so the clamp
-    // would only strip the proportional response: leave P alone in that case.
+    const float targetVerticalVelocity = constrainf(targetAltitudeVelCmS, -velMax, velMax);
+    // D acts on the velocity error, so it also gives feedforward on the target velocity.
+    // Limit P relative to the target velocity: P + D then settles at velMax or less,
+    // for a climb and for a descent. I and F add to this balance.
+    // If D is zero, nothing opposes P, and the limit would remove P. Do not limit P then.
     float altitudeP = altitudeErrorCm * altitudeKp;
     if (altitudeKd > 0.0f) {
-        const float altitudePLimit = velMax * altitudeKd;
-        altitudeP = constrainf(altitudeP, -altitudePLimit, altitudePLimit);
+        altitudeP = constrainf(altitudeP,
+                               (-velMax - targetVerticalVelocity) * altitudeKd,
+                               (velMax - targetVerticalVelocity) * altitudeKd);
     }
-    const float targetVerticalVelocity = constrainf(targetAltitudeVelCmS, -velMax, velMax);
+    const float velocityError = targetVerticalVelocity - verticalVelocity;
 
     float dBoost = 1.0f;
     const float boostThreshold = 500.0f; // 5m/s
@@ -322,7 +322,7 @@ void altitudeControl(float targetAltitudeCm, float taskIntervalS, float targetAl
         const float ratio = absVerticalVelocity / boostThreshold;
         dBoost = (3.0f * ratio - 2.0f) / ratio; // 1 at 5m/s, 2 at 10m/s...
     }
-    const float altitudeD = -verticalVelocity * altitudeKd * dBoost;
+    const float altitudeD = velocityError * altitudeKd * dBoost;
     const float altitudeF = targetVerticalVelocity * altitudeKf;
 
     const float hoverOffset = (float)autopilotGetEffectiveHoverThrottlePwm() - PWM_RANGE_MIN;

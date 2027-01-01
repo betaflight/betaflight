@@ -213,6 +213,28 @@ TEST_F(AltholdControlUnittest, AltitudeControlSettlesAtVelocityLimit)
     testAltitudeDerivativeCmS = 2.0f * velLimitCmS;
     altitudeControl(5000.0f, 0.01f, velLimitCmS, velLimitCmS);
     EXPECT_LT(getAutopilotThrottle(), hoverThrottle);
+
+    // the same limit applies to a descent
+    testAltitudeDerivativeCmS = -velLimitCmS;
+    altitudeControl(-5000.0f, 0.01f, 0.0f, velLimitCmS);
+    EXPECT_NEAR(hoverThrottle, getAutopilotThrottle(), 1e-4f);
+
+    altitudeControl(-5000.0f, 0.01f, -velLimitCmS, velLimitCmS);
+    EXPECT_NEAR(hoverThrottle, getAutopilotThrottle(), 1e-4f);
+}
+
+// The D term acts on the velocity error, so a commanded climb or descent
+// changes the throttle before an altitude error builds up, also without F.
+TEST_F(AltholdControlUnittest, AltitudeControlDTermFeedsForwardTargetVelocity)
+{
+    const float velLimitCmS = 100.0f;
+    const float hoverThrottle = scaleRangef(1500.0f, 1050.0f, 2000.0f, 0.0f, 1.0f);
+
+    altitudeControl(0.0f, 0.01f, 50.0f, velLimitCmS);
+    EXPECT_GT(getAutopilotThrottle(), hoverThrottle + 1e-3f);
+
+    altitudeControl(0.0f, 0.01f, -50.0f, velLimitCmS);
+    EXPECT_LT(getAutopilotThrottle(), hoverThrottle - 1e-3f);
 }
 
 TEST_F(AltholdControlUnittest, AltitudeControlCompensatesForTilt)
