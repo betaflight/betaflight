@@ -885,8 +885,9 @@ extern struct linker_symbol __fontdata_end;
 #define USE_CMS_GPS_LAP_TIMER_MENU
 #endif
 
-// Enable PINIO by default if any PIN is defined
-#if !defined(USE_PINIO) && (defined(PINIO1_BOX) || defined(PINIO2_BOX) || defined(PINIO3_BOX) || defined(PINIO4_BOX))
+// Enable PINIO by default if any BOX is defined
+#if !defined(USE_PINIO) && (defined(PINIO1_BOX) || defined(PINIO2_BOX) || defined(PINIO3_BOX) || defined(PINIO4_BOX) \
+    || defined(PINIO5_BOX) || defined(PINIO6_BOX) || defined(PINIO7_BOX) || defined(PINIO8_BOX))
 #define USE_PINIO
 #endif
 
