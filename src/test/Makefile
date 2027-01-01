@@ -529,7 +529,8 @@ motor_output_unittest_SRC := \
 		$(USER_DIR)/drivers/dshot.c
 
 motor_output_unittest_DEFINES := \
-		USE_DSHOT=
+		USE_DSHOT= \
+		USE_ESC_SENSOR=
 
 sdcard_sdio_unittest_SRC := \
 		$(USER_DIR)/drivers/sdcard_sdio_baremetal.c

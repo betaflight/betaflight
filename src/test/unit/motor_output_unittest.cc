@@ -24,6 +24,12 @@
 extern "C" {
 #include "drivers/dshot.h"
 #include "build/atomic.h"
+
+#include "pg/motor.h"
+#include "pg/pg.h"
+#include "pg/pg_ids.h"
+
+PG_REGISTER(motorConfig_t, motorConfig, PG_MOTOR_CONFIG, 0);
 }
 
 #include "unittest_macros.h"
@@ -104,4 +110,15 @@ TEST(MotorOutputUnittest, TestFixMotorOutputReordering)
     uint8_t a9_expected[size] = {7, 6, 5, 4, 3, 2, 1, 0};
     validateAndfixMotorOutputReordering(a9_initial, size);
     EXPECT_TRUE( 0 == memcmp(a9_expected, a9_initial, sizeof(a9_expected)));
+}
+
+// The serial ESC sensor uses erpmToRpm() in a build without DShot telemetry.
+TEST(MotorOutputUnittest, TestErpmToRpmWithoutDshotTelemetry)
+{
+    motorConfigMutable()->motorPoleCount = 14;
+
+    initDshotTelemetry(125);
+
+    // 70 * 100 eRPM with 7 pole pairs
+    EXPECT_FLOAT_EQ(1000.0f, erpmToRpm(70));
 }
