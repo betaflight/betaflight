@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <functional>
 #include <vector>
 
 extern "C" {
@@ -91,6 +92,25 @@ extern "C" {
     void setRsnr(int16_t) {}
     void setLinkQualityDirect(uint16_t value) { lastLinkQuality = value; }
 
+    static std::function<void()> interruptDuringChannelCopy;
+    static bool interruptPending;
+    void *interruptibleMemcpy(void *dst, const void *src, size_t size)
+    {
+        const size_t channelsSize = 18 * sizeof(uint16_t);
+        const size_t sizeBeforeInterrupt = 2 * sizeof(uint16_t);
+        if (!interruptDuringChannelCopy || interruptPending || size != channelsSize) {
+            return memcpy(dst, src, size);
+        }
+        memcpy(dst, src, sizeBeforeInterrupt);
+        interruptPending = true;
+        if (atomic_BASEPRI == 0) {
+            interruptDuringChannelCopy();
+            interruptDuringChannelCopy = nullptr;
+        }
+        memcpy((uint8_t *)dst + sizeBeforeInterrupt, (const uint8_t *)src + sizeBeforeInterrupt, size - sizeBeforeInterrupt);
+        return dst;
+    }
+
     static serialPort_t testPort;
     static serialReceiveCallbackPtr rxCallback;
     static void *rxCallbackData;
@@ -154,6 +174,8 @@ protected:
         rxCallback = NULL;
         radioStatusReports = 0;
         lastTxbuf = 0;
+        interruptDuringChannelCopy = nullptr;
+        interruptPending = false;
 
         mavlink_message_t drained;
         while (mavlinkGetNextQueueMessage(&drained, &rxTimeMs)) {
@@ -214,6 +236,31 @@ protected:
         mavlink_msg_manual_control_pack_chan(sysid, GCS_COMP, MAVLINK_COMM_1, &msg, target,
             x, y, z, r, 0, 0, extensions, 0, 0, aux1, 0, aux3, 0, 0, 0);
         feed(&msg);
+    }
+
+    void sendOverrideAll(uint16_t value)
+    {
+        uint16_t ch[18];
+        for (int i = 0; i < 18; i++) {
+            ch[i] = value;
+        }
+        sendOverride(ch);
+    }
+
+    void expectAllChannels(uint16_t value)
+    {
+        for (uint8_t i = 0; i < 18; i++) {
+            EXPECT_EQ(readChannel(i), value) << "channel " << (int)i;
+        }
+    }
+
+    void runMaskedInterrupt()
+    {
+        ASSERT_TRUE(interruptPending);
+        if (interruptDuringChannelCopy) {
+            interruptDuringChannelCopy();
+            interruptDuringChannelCopy = nullptr;
+        }
     }
 
     void advanceUs(uint32_t us)
@@ -896,4 +943,40 @@ TEST_F(MavlinkRxTest, GcsNeutralStopsWhenDisarmedAfterTheGcsFailsafe)
     armingFlags = 0;
     advanceUs(20000);
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, OverrideReceivedWhileChannelsAreReadIsNotMixedOrLost)
+{
+    sendOverrideAll(1200);
+    const timeUs_t firstFrameTimeUs = fakeMicros;
+    interruptDuringChannelCopy = [this]() {
+        advanceUs(4000);
+        sendOverrideAll(1800);
+    };
+
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    expectAllChannels(1200);
+    EXPECT_EQ(rxRuntimeState.lastRcFrameTimeUs, firstFrameTimeUs);
+
+    runMaskedInterrupt();
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    expectAllChannels(1800);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
+TEST_F(MavlinkRxTest, ManualControlReceivedWhileTelemetryWritesOneIsNotMixed)
+{
+    mavlink_message_t msg;
+    mavlink_msg_manual_control_pack_chan(GCS_SYS, GCS_COMP, MAVLINK_COMM_1, &msg, FC_SYS,
+        -1000, -1000, 0, -1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    interruptDuringChannelCopy = [this]() { sendManual(1000, 1000, 1000, 1000); };
+
+    mavlinkRxHandleManualControl(&msg);
+    runMaskedInterrupt();
+
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    EXPECT_EQ(readChannel(ROLL), 2000);
+    EXPECT_EQ(readChannel(PITCH), 2000);
+    EXPECT_EQ(readChannel(YAW), 2000);
+    EXPECT_EQ(readChannel(THROTTLE), 2000);
 }
