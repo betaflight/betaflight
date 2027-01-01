@@ -33,9 +33,6 @@
 #include "sensors/battery.h"
 #include "usb_cdc_hid.h"
 
-// Axes are reported in microseconds, the same 1000..2000 range Betaflight uses for RC channels.
-// Matches LOGICAL_MINIMUM/LOGICAL_MAXIMUM in the HID report descriptor.
-
 // A button is pressed when its channel is clearly above centre. The deadband keeps a
 // centred or jittering switch (e.g. the middle of a 3-position switch) from toggling it.
 #define USB_CDC_HID_BUTTON_THRESHOLD_US 4.0f
@@ -61,6 +58,8 @@ const uint8_t hidChannelMapping[] = {
     AUX12     // Button 8
 };
 
+// Axes are reported in microseconds, the same 1000..2000 range Betaflight uses for RC channels.
+// Matches LOGICAL_MINIMUM/LOGICAL_MAXIMUM in the HID report descriptor.
 static uint16_t hidAxisValue(uint8_t channel)
 {
     float value = constrainf(rcGetChannel(channel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX);

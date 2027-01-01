@@ -214,7 +214,7 @@ __ALIGN_BEGIN static uint8_t USBD_HID_CfgDesc[USB_HID_CONFIG_DESC_SIZ] __ALIGN_E
   0x03,          /*bmAttributes: Interrupt endpoint*/
   HID_IN_PACKET, /*wMaxPacketSize: 4 Byte max */
   0x00,
-  HID_FS_BINTERVAL,          /*bInterval: Polling Interval (10 ms)*/
+  HID_FS_BINTERVAL,          /*bInterval: Polling Interval (1 ms)*/
   /* 34 */
 } ;
 
@@ -259,8 +259,8 @@ __ALIGN_BEGIN static uint8_t HID_MOUSE_ReportDesc[HID_MOUSE_REPORT_DESC_SIZE] __
 0x09, 0x34,                    //     USAGE (Ry)
 0x09, 0x36,                    //     USAGE (Slider)
 0x09, 0x37,                    //     USAGE (Dial)
-0x16, 0xe8, 0x03,                    //     LOGICAL_MINIMUM (1000)
-0x26, 0xd0, 0x07,                    //     LOGICAL_MAXIMUM (2000)
+0x16, 0xe8, 0x03,              //     LOGICAL_MINIMUM (1000)
+0x26, 0xd0, 0x07,              //     LOGICAL_MAXIMUM (2000)
 0x75, 0x10,                    //     REPORT_SIZE (16)
 0x95, 0x08,                    //     REPORT_COUNT (8)
 0x81, 0x02,                    //     INPUT (Data,Var,Abs)

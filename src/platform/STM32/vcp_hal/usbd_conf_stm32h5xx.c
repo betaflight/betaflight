@@ -158,6 +158,9 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
     }
 
     /* Configure PMA (Packet Memory Area) for endpoints */
+    // The buffer descriptor table takes 8 bytes per endpoint. An EP0 OUT buffer at 0x14 is
+    // valid only while EP0..EP2 are in use: a fourth endpoint (the HID IN endpoint of the
+    // CDC+HID composite) needs the layout of usbd_conf_stm32g4xx.c, which starts at 0x20.
     HAL_PCDEx_PMAConfig(&hpcd_USB_DRD_FS, 0x00, PCD_SNG_BUF, 0x14);
     HAL_PCDEx_PMAConfig(&hpcd_USB_DRD_FS, 0x80, PCD_SNG_BUF, 0x54);
     HAL_PCDEx_PMAConfig(&hpcd_USB_DRD_FS, CDC_IN_EP, PCD_SNG_BUF, 0x94);
