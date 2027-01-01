@@ -62,6 +62,8 @@ extern "C" {
     bool wasThrottleRaised(void) { return throttleRaised; }
     static bool takingOff;
     bool flightPlanNavIsTakingOff(void) { return takingOff; }
+    static bool rescueDescent;
+    bool flightPlanNavIsRescueDescentActive(void) { return rescueDescent; }
 
     static uint32_t gcsSysid;
     static bool gcsFresh;
@@ -137,6 +139,7 @@ protected:
         flightModeFlags = 0;
         throttleRaised = false;
         takingOff = false;
+        rescueDescent = false;
         gcsSysid = GCS_SYS;
         gcsFresh = false;
         gcsLastSeenMs = 0;
@@ -571,6 +574,22 @@ TEST_F(MavlinkRxTest, GcsNeutralCarriesAStagedTakeoffIntoTheAutopilot)
     EXPECT_EQ(frame(), RX_FRAME_PENDING);
 }
 
+TEST_F(MavlinkRxTest, GcsNeutralCarriesARescueDescentWithoutAFix)
+{
+    flyOnGcsInPosHold();
+
+    flightModeFlags = ANGLE_MODE | ALT_HOLD_MODE;
+    rescueDescent = true;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+    EXPECT_EQ(readChannel(THROTTLE), PWM_RANGE_MIN);
+    EXPECT_EQ(readChannel(ROLL), MIDRC);
+
+    rescueDescent = false;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_PENDING);
+}
+
 TEST_F(MavlinkRxTest, ManualControlWinsOverGcsNeutral)
 {
     gcsFresh = true;
@@ -882,6 +901,22 @@ TEST_F(MavlinkRxTest, GcsNeutralKeepsGoingWhenTheGcsComesBackDuringItsFailsafe)
 
     advanceUs(20000);
     gcsHeartbeat();
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+}
+
+TEST_F(MavlinkRxTest, GcsNeutralCarriesOnWhenARescueDescentReplacesTheGcsFailsafe)
+{
+    flyOnGcsInPosHold();
+    gcsFresh = false;
+    gcsLossActive = true;
+    advanceUs(20000);
+    EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
+
+    gcsHeartbeat();
+    gcsLossActive = false;
+    flightModeFlags = ANGLE_MODE | ALT_HOLD_MODE;
+    rescueDescent = true;
+    advanceUs(20000);
     EXPECT_EQ(frame(), RX_FRAME_COMPLETE);
 }
 
