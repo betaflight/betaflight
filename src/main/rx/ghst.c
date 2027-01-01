@@ -27,6 +27,7 @@
 
 #ifdef USE_SERIALRX_GHST
 
+#include "build/atomic.h"
 #include "build/build_config.h"
 #include "build/debug.h"
 
@@ -36,6 +37,7 @@
 
 #include "pg/rx.h"
 
+#include "drivers/nvic.h"
 #include "drivers/serial.h"
 #include "drivers/serial_uart.h"
 #include "drivers/system.h"
@@ -75,7 +77,9 @@ STATIC_UNIT_TESTED volatile bool ghstTransmittingTelemetry = false;
 STATIC_UNIT_TESTED ghstFrame_t ghstFrameBuffer[2];
 
 ghstFrame_t *ghstIncomingFrame  = &ghstFrameBuffer[0];  // incoming frame, raw, not CRC checked, destination address not checked
-ghstFrame_t *ghstValidatedFrame = &ghstFrameBuffer[1];  // validated frame, CRC is ok, destination address is ok, ready for decode
+ghstFrame_t *ghstReceivedFrame  = &ghstFrameBuffer[1];  // complete frame, destination address is ok, not CRC checked
+
+static ghstFrame_t ghstValidatedFrame;                  // CRC is ok, ready for decode, never written by the receive ISR
 
 STATIC_UNIT_TESTED uint16_t ghstChannelData[GHST_MAX_NUM_CHANNELS];
 static ghstRfProtocol_e ghstRfProtocol = GHST_RF_PROTOCOL_UNDEFINED;
@@ -148,8 +152,8 @@ STATIC_UNIT_TESTED uint8_t ghstFrameCRC(const ghstFrame_t *const pGhstFrame)
 static void rxSwapFrameBuffers(void)
 {
     ghstFrame_t *const tmp = ghstIncomingFrame;
-    ghstIncomingFrame = ghstValidatedFrame;
-    ghstValidatedFrame = tmp;
+    ghstIncomingFrame = ghstReceivedFrame;
+    ghstReceivedFrame = tmp;
 }
 
 // Receive ISR callback, called back from serial port
@@ -205,20 +209,37 @@ static bool shouldSendTelemetryFrame(void)
 }
 #endif
 
+static bool ghstTakeReceivedFrame(ghstFrame_t *frame, timeUs_t *frameEndAtUs)
+{
+    bool frameAvailable = false;
+
+    // No serial receive interrupt has a higher priority than NVIC_PRIO_SERIALUART1
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART1) {
+        frameAvailable = ghstFrameAvailable;
+        if (frameAvailable) {
+            *frame = *ghstReceivedFrame;
+            *frameEndAtUs = ghstRxFrameEndAtUs;
+            ghstFrameAvailable = false;
+        }
+    }
+
+    return frameAvailable;
+}
+
 STATIC_UNIT_TESTED uint8_t ghstFrameStatus(rxRuntimeState_t *rxRuntimeState)
 {
-    UNUSED(rxRuntimeState);
     static int16_t crcErrorCount = 0;
     uint8_t status = RX_FRAME_PENDING;
 
-    if (ghstFrameAvailable) {
-        ghstFrameAvailable = false;
-
-        const uint8_t crc = ghstFrameCRC(ghstValidatedFrame);
-        const int fullFrameLength = ghstValidatedFrame->frame.len + GHST_FRAME_LENGTH_ADDRESS + GHST_FRAME_LENGTH_FRAMELENGTH;
-        if (crc == ghstValidatedFrame->bytes[fullFrameLength - 1]) {
+    ghstFrame_t frame;
+    timeUs_t frameEndAtUs;
+    if (ghstTakeReceivedFrame(&frame, &frameEndAtUs)) {
+        const uint8_t crc = ghstFrameCRC(&frame);
+        const int fullFrameLength = frame.frame.len + GHST_FRAME_LENGTH_ADDRESS + GHST_FRAME_LENGTH_FRAMELENGTH;
+        if (crc == frame.bytes[fullFrameLength - 1]) {
+            ghstValidatedFrame = frame;
             ghstValidatedFrameAvailable = true;
-            rxRuntimeState->lastRcFrameTimeUs = ghstRxFrameEndAtUs;
+            rxRuntimeState->lastRcFrameTimeUs = frameEndAtUs;
             status = RX_FRAME_COMPLETE | RX_FRAME_PROCESSING_REQUIRED;      // request callback through ghstProcessFrame to do the decoding work
         } else {
             DEBUG_SET(DEBUG_GHST, DEBUG_GHST_CRC_ERRORS, ++crcErrorCount);  //!< CRC Error Count
@@ -254,7 +275,7 @@ static bool ghstProcessFrame(const rxRuntimeState_t *rxRuntimeState)
     if (ghstValidatedFrameAvailable) {
         ghstValidatedFrameAvailable = false;
 
-        const uint8_t ghstFrameType = ghstValidatedFrame->frame.type;
+        const uint8_t ghstFrameType = ghstValidatedFrame.frame.type;
         const bool scalingLegacy = ghstFrameType >= GHST_UL_RC_CHANS_HS4_FIRST && ghstFrameType <= GHST_UL_RC_CHANS_HS4_LAST;
         const bool scaling12bit = ghstFrameType >= GHST_UL_RC_CHANS_HS4_12_FIRST && ghstFrameType <= GHST_UL_RC_CHANS_HS4_12_LAST;
 
@@ -265,7 +286,7 @@ static bool ghstProcessFrame(const rxRuntimeState_t *rxRuntimeState)
             switch (ghstFrameType) {
                 case GHST_UL_RC_CHANS_HS4_RSSI:
                 case GHST_UL_RC_CHANS_HS4_12_RSSI: {
-                    const ghstPayloadPulsesRssi_t* const rssiFrame = (ghstPayloadPulsesRssi_t*)&ghstValidatedFrame->frame.payload;
+                    const ghstPayloadPulsesRssi_t* const rssiFrame = (ghstPayloadPulsesRssi_t*)&ghstValidatedFrame.frame.payload;
 
                     DEBUG_SET(DEBUG_GHST, DEBUG_GHST_RX_RSSI, -rssiFrame->rssi);  //!< Uplink RSSI [unit:dBm]
                     DEBUG_SET(DEBUG_GHST, DEBUG_GHST_RX_LQ, rssiFrame->lq);       //!< Link Quality [unit:%]
@@ -321,7 +342,7 @@ static bool ghstProcessFrame(const rxRuntimeState_t *rxRuntimeState)
 
             // We need to wait for the first RSSI frame to know ghstRfProtocol
             if (ghstRfProtocol != GHST_RF_PROTOCOL_UNDEFINED) {
-                const ghstPayloadPulses_t* const rcChannels = (ghstPayloadPulses_t*)&ghstValidatedFrame->frame.payload;
+                const ghstPayloadPulses_t* const rcChannels = (ghstPayloadPulses_t*)&ghstValidatedFrame.frame.payload;
 
                 // all uplink frames contain CH1..4 data (12 bit)
                 ghstChannelData[0] = rcChannels->ch1to4.ch1;
@@ -357,7 +378,7 @@ static bool ghstProcessFrame(const rxRuntimeState_t *rxRuntimeState)
             case GHST_UL_MSP_WRITE: {
                 static uint8_t mspFrameCounter = 0;
                 DEBUG_SET(DEBUG_GHST_MSP, 0, ++mspFrameCounter);  //!< MSP Requests Received
-                if (handleMspFrame(ghstValidatedFrame->frame.payload, ghstValidatedFrame->frame.len - GHST_FRAME_LENGTH_CRC - GHST_FRAME_LENGTH_TYPE, NULL)) {
+                if (handleMspFrame(ghstValidatedFrame.frame.payload, ghstValidatedFrame.frame.len - GHST_FRAME_LENGTH_CRC - GHST_FRAME_LENGTH_TYPE, NULL)) {
                     ghstScheduleMspResponse();
                 }
                 break;
