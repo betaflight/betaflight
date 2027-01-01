@@ -31,6 +31,9 @@
 #define AUTOPILOT_THROTTLE_MIN_MAX 1400
 #define AUTOPILOT_THROTTLE_MAX_MIN 1400
 #define AUTOPILOT_THROTTLE_MAX_MAX 2000
+// 0 = no fixed hover throttle: the throttle captured on altitude hold entry is used while
+// altitude hold is active, AP_HOVER_THROTTLE_DEFAULT otherwise
+#define AUTOPILOT_HOVER_THROTTLE_MIN 0
 #define AUTOPILOT_HOVER_THROTTLE_MAX 1700
 #define AUTOPILOT_PID_GAIN_MAX 200
 
