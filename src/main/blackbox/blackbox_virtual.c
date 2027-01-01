@@ -20,42 +20,50 @@
  */
 
 #include "platform.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <dirent.h>
-#include <common/maths.h>
+#include <unistd.h>
+
+#include "blackbox.h"
+#include "common/maths.h"
+
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
 
 #define LOGFILE_PREFIX "LOG"
 #define LOGFILE_SUFFIX "BFL"
 #define NAME_BUFFER_LENGTH 13   //file name template: LOG00001.BFL, 13 = 12 symbols + \0
 
 static FILE *blackboxVirtualFile = NULL;
-static int32_t largestLogFileNumber = 0;
+static int32_t logFileNumber = 0;
 
-bool blackboxVirtualOpen(void)
+static unsigned findHighestLogNumber(void)
 {
+    unsigned highest = 0;
+    // The scan is only a hint. MinGW can miss entries when the path is outside the ANSI code page.
     DIR *dir = opendir(".");
     if (!dir) {
-        return false; // Failed to open directory
+        return 0;
     }
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL) {
         if (strlen(entry->d_name) == NAME_BUFFER_LENGTH - 1
             && strncmp(entry->d_name, LOGFILE_PREFIX, strlen(LOGFILE_PREFIX)) == 0
-            && strncmp(entry->d_name + 9, LOGFILE_SUFFIX, strlen(LOGFILE_SUFFIX)) == 0) {
-
-            char logSequenceNumberString[6];
-            memcpy(logSequenceNumberString, entry->d_name + 3, 5);
-            logSequenceNumberString[5] = '\0';
-            largestLogFileNumber = MAX((int32_t)atoi(logSequenceNumberString), largestLogFileNumber);
+            && strspn(entry->d_name + 3, "0123456789") == 5
+            && strcmp(entry->d_name + 8, "." LOGFILE_SUFFIX) == 0) {
+            highest = MAX((unsigned)atoi(entry->d_name + 3), highest);
         }
     }
     closedir(dir);
-    return true;
+    return highest;
 }
 
 void blackboxVirtualPutChar(uint8_t value)
@@ -82,17 +90,38 @@ bool blackboxVirtualFlush(void)
     }
 }
 
-bool blackboxVirtualBeginLog(void)
+bool blackboxVirtualOpen(void)
 {
     if (blackboxVirtualFile != NULL) {
         return false;
     }
-    char filename[NAME_BUFFER_LENGTH];
-    snprintf(filename, NAME_BUFFER_LENGTH, "%s%05u.%s", LOGFILE_PREFIX, (largestLogFileNumber + 1) % 100000, LOGFILE_SUFFIX);
-    blackboxVirtualFile = fopen(filename, "w");
-    if (blackboxVirtualFile != NULL) {
-        largestLogFileNumber++;
+
+    unsigned number = findHighestLogNumber();
+    for (unsigned attempt = 0; attempt < BLACKBOX_LOG_NUMBER_MAX; attempt++) {
+        number = number % BLACKBOX_LOG_NUMBER_MAX + 1;
+        char filename[NAME_BUFFER_LENGTH];
+        snprintf(filename, sizeof(filename), LOGFILE_PREFIX "%05u." LOGFILE_SUFFIX, number);
+        const int fd = open(filename, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0666);
+        if (fd < 0) {
+            if (errno == EEXIST) {
+                continue;
+            }
+            return false;
+        }
+
+        blackboxVirtualFile = fdopen(fd, "wb");
+        if (!blackboxVirtualFile) {
+            close(fd);
+            return false;
+        }
+        logFileNumber = number;
+        return true;
     }
+    return false;
+}
+
+bool blackboxVirtualBeginLog(void)
+{
     return blackboxVirtualFile != NULL;
 }
 
@@ -112,5 +141,5 @@ void blackboxVirtualClose(void)
 
 int32_t blackboxVirtualLogFileNumber(void)
 {
-    return largestLogFileNumber;
+    return logFileNumber;
 }

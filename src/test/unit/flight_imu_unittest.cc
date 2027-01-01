@@ -407,6 +407,34 @@ TEST_P(YawTest, TestMagAlign)
     }
 }
 
+// The heading reference has to hold for each declination that the setting allows.
+TEST(FlightImuTest, TestMagErrOverDeclinationRange)
+{
+    const int16_t savedDeclination = imuConfig()->mag_declination;
+
+    // level, heading true north, so the body frame is the earth frame (NWU)
+    q = QUATERNION_INITIALIZE;
+    imuComputeRotationMatrix();
+
+    for (int declination = -IMU_MAG_DECLINATION_MAX; declination <= IMU_MAG_DECLINATION_MAX; declination += 50) {
+        imuConfigMutable()->mag_declination = declination;
+        imuConfigure(0, 0);
+
+        // magnetic north is clockwise from true north for a positive declination
+        const float declinationRad = DEGREES_TO_RADIANS(declination / 10.0f);
+        mag.magADC = {{ cosf(declinationRad), -sinf(declinationRad), 0.0f }};
+        EXPECT_NEAR(0.0f, imuCalcMagErr(), 1e-3f) << "declination " << declination;
+
+        // a field 10 degrees further clockwise gives a 10 degree error
+        const float offsetRad = declinationRad + DEGREES_TO_RADIANS(10.0f);
+        mag.magADC = {{ cosf(offsetRad), -sinf(offsetRad), 0.0f }};
+        EXPECT_NEAR(sinf(DEGREES_TO_RADIANS(10.0f)), imuCalcMagErr(), 1e-3f) << "declination " << declination;
+    }
+
+    imuConfigMutable()->mag_declination = savedDeclination;
+    imuConfigure(0, 0);
+}
+
 INSTANTIATE_TEST_SUITE_P(
   TestAngles, YawTest,
   ::testing::Values(
@@ -748,6 +776,7 @@ extern "C" {
     mag_t mag;
 
     gpsSolutionData_t gpsSol;
+    gpsLocation_t GPS_home_llh;
 
     bool gpsHasNewData(uint16_t *)
     {
@@ -809,4 +838,9 @@ extern "C" {
     float positionEstimatorGetTrustZ(void) { return 0.0f; }
     static positionEstimate3d_t stubEstimate = {};
     const positionEstimate3d_t *positionEstimatorGetEstimate(void) { return &stubEstimate; }
+    bool positionEstimatorGetGpsAltOffsetCm(float *offsetCm)
+    {
+        *offsetCm = 1000.0f;
+        return true;
+    }
 }

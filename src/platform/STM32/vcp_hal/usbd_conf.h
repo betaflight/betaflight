@@ -69,7 +69,8 @@
 #error Unknown MCU
 #endif
 
-#ifdef STM32G4
+#if defined(STM32G4) || defined(STM32C5)
+// USB DRD FS device (no OTG core): map the OTG EP0 size name used by usbd_cdc_hid.c
 #define USB_OTG_MAX_EP0_SIZE USB_MAX_EP0_SIZE
 #endif
 
@@ -93,8 +94,11 @@
 
 /* Exported macro ------------------------------------------------------------*/
 /* Memory management macros */
-#define USBD_malloc               malloc
-#define USBD_free                 free
+// USB class handles use fixed static slots instead of the heap (usbd_static_alloc.c)
+void *USBD_static_malloc(uint32_t size);
+void USBD_static_free(void *p);
+#define USBD_malloc               USBD_static_malloc
+#define USBD_free                 USBD_static_free
 #define USBD_memset               memset
 #define USBD_memcpy               memcpy
 

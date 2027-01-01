@@ -160,8 +160,8 @@ void positionNavLowerTargetAltitude(float) {}
 void positionNavStartAfresh(void) {}
 void positionNavSetAutoClearOnReach(bool) {}
 void positionNavSetAccelLimits(float, float) {}
-void positionNavSetApproachBrake(float, float) {}
-float positionNavApproachSpeedMps(float cruiseSpeedMps, float, float, float) { return cruiseSpeedMps; }
+void positionNavSetApproachDecel(float, float) {}
+float positionNavApproachSpeedMps(float cruiseSpeedMps, float, float) { return cruiseSpeedMps; }
 void positionNavSetVelocityFeedforward(const vector2_t *) {}
 void positionNavSetAltitudeArrivalRequired(bool) {}
 void positionNavSetSettleTimeout(float) {}
@@ -1374,4 +1374,21 @@ TEST_F(FlightPlanNavWingTest, NearHomeAndOnAMissionsLandWaypointTheGroundIsKnown
     flyTo(0.0f, 600.0f, 0.0f);
     ASSERT_EQ(FP_NAV_LANDING, flightPlanNavGetState());
     EXPECT_TRUE(g_landingSite.groundKnown);
+}
+
+TEST_F(FlightPlanNavWingTest, AnRtlItemFliesTheRescueReturnWithoutLeavingTheMission)
+{
+    stateFlags = GPS_FIX | GPS_FIX_HOME;
+    addWaypoint(0.0f, 400.0f, WAYPOINT_TYPE_FLYOVER);
+    addModifier(WAYPOINT_TYPE_RTL, 0);
+    flightPlanNavEngage();
+    craftAt(5.0f, 401.0f, ALT_M);
+    tick();
+
+    EXPECT_TRUE(flightPlanNavIsMissionReturning());
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_TRUE(flightPlanNavIsInjectedPlanActive());
+    EXPECT_EQ(1, flightPlanNavGetMissionIndex());
+    EXPECT_EQ(FP_NAV_TARGETING, flightPlanNavGetState());
+    EXPECT_NEAR(50.0f, g_nav.targetEfM.v[ENU_U], 0.1f);
 }

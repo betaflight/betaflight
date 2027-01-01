@@ -32,17 +32,21 @@
 extern "C" {
     #include "platform.h"
 
-    #include "common/mavlink.h"
+    #include "telemetry/mavlink_lib.h"
 
     #include "config/config.h"
     #include "fc/runtime_config.h"
     #include "flight/flight_plan_nav.h"
     #include "io/gps.h"
     #include "pg/flight_plan.h"
+    #include "pg/pg_ids.h"
     #include "telemetry/mavlink.h"
     #include "telemetry/mavlink_mission.h"
 
+    PG_REGISTER(mavlinkGcsConfig_t, mavlinkGcsConfig, PG_MAVLINK_GCS_CONFIG, 0);
+
     // --- runtime_config backing globals (STATE / FLIGHT_MODE) ---
+    uint8_t armingFlags;
     uint8_t stateFlags;
     uint16_t flightModeFlags;
     gpsLocation_t GPS_home_llh;
@@ -62,6 +66,11 @@ extern "C" {
     static int      navSetIndexArg;        // arg captured (-1 if not called)
     bool flightPlanNavIsActive(void) { return navActive; }
     uint8_t flightPlanNavGetCurrentIndex(void) { return navCurrentIndex; }
+    uint8_t flightPlanNavGetMissionIndex(void) { return 0; }
+    bool flightPlanNavIsMissionPaused(void) { return false; }
+    bool flightPlanNavIsFlyingMission(void) { return false; }
+    bool mavlinkMissionStartPending(void) { return false; }
+    bool flightPlanNavIsMissionComplete(void) { return false; }
     flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_TARGETING; }
     void flightPlanNavSetReachedListener(flightPlanWaypointReachedFn) {}
     bool flightPlanNavSetCurrentIndex(uint8_t index) {
@@ -69,7 +78,9 @@ extern "C" {
         return navSetResult;
     }
     bool flightPlanNavIsInjectedPlanActive(void) { return false; }
+    bool flightPlanNavIsMissionReturning(void) { return false; }
     uint16_t flightPlanNavOrbitPeriodDs(uint16_t) { return 0; }
+    void flightPlanNavMissionChanged(void) {}
 
     // --- TX capture ---
     static std::vector<mavlink_message_t> *g_sent;
@@ -93,6 +104,7 @@ protected:
         sent.clear();
         saveCount = 0;
         fakeMillis = 1000;
+        armingFlags = 0;
         stateFlags = 0;
         flightModeFlags = 0;
         memset(&GPS_home_llh, 0, sizeof(GPS_home_llh));
@@ -103,6 +115,7 @@ protected:
         navSetIndexArg = -1;
 
         memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+        mavlinkGcsConfigMutable()->fcSysid = FC_SYS;
 
         mavMissionInit();
     }
@@ -212,6 +225,7 @@ TEST_F(MavMissionTest, FenceUploadRejectsOverCapacity)
 // --- MISSION_SET_CURRENT ---
 TEST_F(MavMissionTest, SetCurrentValidEmitsMissionCurrent)
 {
+    flightPlanConfigMutable()->waypointCount = 10;
     navActive = true;
     navCurrentIndex = 3;
     navSetResult = true;
@@ -227,6 +241,7 @@ TEST_F(MavMissionTest, SetCurrentValidEmitsMissionCurrent)
 
 TEST_F(MavMissionTest, SetCurrentInvalidReportsError)
 {
+    flightPlanConfigMutable()->waypointCount = 10;
     navSetResult = false;
 
     mavlink_message_t m;
@@ -234,6 +249,18 @@ TEST_F(MavMissionTest, SetCurrentInvalidReportsError)
     feed(&m);
 
     EXPECT_EQ(navSetIndexArg, 9);
+    EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
+}
+
+TEST_F(MavMissionTest, SetCurrentPastTheMissionReportsError)
+{
+    flightPlanConfigMutable()->waypointCount = 10;
+
+    mavlink_message_t m;
+    mavlink_msg_mission_set_current_pack(GCS_SYS, GCS_COMP, &m, FC_SYS, FC_COMP, 10);
+    feed(&m);
+
+    EXPECT_EQ(navSetIndexArg, -1);
     EXPECT_EQ(lastAckResult(), MAV_MISSION_ERROR);
 }
 

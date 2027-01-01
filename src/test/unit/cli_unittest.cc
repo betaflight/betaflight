@@ -29,6 +29,7 @@ extern "C" {
     #include "io/gps.h"
     #include "cli/cli.h"
     #include "cli/settings.h"
+    #include "cli/settings_value.h"
     #include "common/printf.h"
     #include "common/maths.h"
     #include "common/gps_conversion.h"
@@ -38,6 +39,7 @@ extern "C" {
     #include "config/config.h"
     #include "fc/rc_adjustments.h"
     #include "fc/runtime_config.h"
+    #include "flight/flight_plan_nav.h"
     #include "flight/mixer.h"
     #include "flight/pid.h"
     #include "flight/servos.h"
@@ -50,6 +52,7 @@ extern "C" {
     #include "msp/msp_box.h"
     #include "osd/osd.h"
     #include "pg/pg.h"
+    #include "pg/flight_plan.h"
     #include "pg/gps_rescue.h"
     #include "pg/pg_ids.h"
     #include "pg/beeper.h"
@@ -58,6 +61,7 @@ extern "C" {
     #include "pg/rx.h"
     #include "rx/rx.h"
     #include "scheduler/scheduler.h"
+    #include "sensors/acceleration.h"
     #include "sensors/battery.h"
     #include "sensors/gyro.h"
 
@@ -66,12 +70,21 @@ extern "C" {
     int cliGetSettingIndex(char *name, uint8_t length);
     void *cliGetValuePointer(const clivalue_t *value);
 
+    typedef struct unitTest32_s {
+        uint32_t u32;
+        int32_t i32;
+    } unitTest32_t;
+
     const clivalue_t valueTable[] = {
         { .name = "array_unit_test",   .type = VAR_INT8  | MODE_ARRAY  | MASTER_VALUE, .config = { .array = { .length = 3}},                     .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "str_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, 0 }},                      .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
         { .name = "wos_unit_test",     .type = VAR_UINT8 | MODE_STRING | MASTER_VALUE, .config = { .string = { 0, 16, STRING_FLAGS_WRITEONCE }}, .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
+        { .name = "u32_unit_test",     .type = VAR_UINT32 | MODE_DIRECT | MASTER_VALUE, .config = { .u32Max = UINT32_MAX },                     .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, u32) },
+        { .name = "i32_unit_test",     .type = VAR_INT32  | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = 1000000 },                        .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(unitTest32_t, i32) },
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
+    // settingNameHash("absent_unit_test"), as src/utils/gen-settings-absent.py writes it
+    const uint16_t absentSettingHashes[] = { 0x59c2, 0 };
     const lookupTableEntry_t lookupTables[] = {};
     static const char *stubIdentifierName(int) { return "NONE"; }
     static bool stubIdentifierValue(const char *, int *value) { *value = SERIAL_PORT_NONE; return true; }
@@ -108,6 +121,7 @@ extern "C" {
     PG_REGISTER(gpsRescueConfig_t, gpsRescueConfig, PG_GPS_RESCUE, 0);
 
     PG_REGISTER_WITH_RESET_FN(int8_t, unitTestData, PG_RESERVED_FOR_TESTING_1, 0);
+    PG_REGISTER(unitTest32_t, unitTest32Data, PG_RESERVED_FOR_TESTING_2, 0);
 }
 
 #include "unittest_macros.h"
@@ -236,6 +250,21 @@ int32_t schedLoopStartCycles;
 int32_t taskGuardCycles;
 
 uint32_t micros(void) {return 0;}
+
+// flight plan executor, as far as the 'waypoint' command reaches it
+static bool navFlyingMission;
+static int navMissionChangedCalls;
+bool flightPlanNavIsFlyingMission(void) { return navFlyingMission; }
+static bool groundStartPending;
+bool mavlinkMissionStartPending(void) { return groundStartPending; }
+void flightPlanNavMissionChanged(void) { navMissionChangedCalls++; }
+bool flightPlanNavIsActive(void) { return false; }
+flightPlanNavState_e flightPlanNavGetState(void) { return FP_NAV_IDLE; }
+uint8_t flightPlanNavGetCurrentIndex(void) { return 0; }
+flightPlanAbortReason_e flightPlanNavGetAbortReason(void) { return FP_ABORT_NONE; }
+float flightPlanNavGetDistanceToWaypointM(void) { return -1.0f; }
+int32_t flightPlanNavGetBearingToWaypointDeciDeg(void) { return -1; }
+uint16_t flightPlanNavGetEtaSeconds(void) { return 0; }
 
 // serial_feature_map is referenced by printSerial(); the CLI unit tests do not
 // exercise it, so stubs are sufficient.
@@ -424,7 +453,24 @@ const char * const shortGitRevision = "MASTER";
 //uint32_t serialRxBytesWaiting(const serialPort_t *) {return 0;}
 //uint8_t serialRead(serialPort_t *){return 0;}
 
-void bufWriterAppend(bufWriter_t *, uint8_t ch){ printf("%c", ch); }
+// Keep the CLI output, so that tests can examine the messages.
+static char cliOutput[256];
+static unsigned cliOutputLen = 0;
+
+static void cliOutputReset(void)
+{
+    cliOutputLen = 0;
+    cliOutput[0] = '\0';
+}
+
+void bufWriterAppend(bufWriter_t *, uint8_t ch)
+{
+    printf("%c", ch);
+    if (cliOutputLen < sizeof(cliOutput) - 1) {
+        cliOutput[cliOutputLen++] = ch;
+        cliOutput[cliOutputLen] = '\0';
+    }
+}
 //void serialWriteBufShim(void *, const uint8_t *, int) {}
 void bufWriterInit(bufWriter_t *, uint8_t *, int, bufWrite_t, void *) { }
 //void setArmingDisabled(armingDisableFlags_e) {}
@@ -613,6 +659,192 @@ TEST(CLIUnittest, TestCliExecuteCommandRefusesWhenArmed)
     armingFlags &= ~ARMED;
     EXPECT_FALSE(cliMode);
 }
+
+// The CLI and the MAVLink mission protocol share the stored mission: an edit through either
+// restarts the mission, and neither may change it under the executor while it is flown.
+TEST(CLIUnittest, TestCliWaypointEditsNotifyNavigation)
+{
+    char buf[64];
+    memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+    navFlyingMission = false;
+    navMissionChangedCalls = 0;
+
+    cliExecuteCommand("waypoint insert 0 1.0 2.0 1000 500 FLYOVER 0 NONE", buf, sizeof(buf));
+    EXPECT_EQ(1, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(1, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint insert 1 1.5 2.5 1000 0 FLYBY 0 NONE", buf, sizeof(buf));
+    EXPECT_EQ(2, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(2, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint update 1 1.5 2.5 1200 300 FLYBY 0 NONE", buf, sizeof(buf));
+    EXPECT_EQ(1200, flightPlanConfig()->waypoints[1].altitude);
+    EXPECT_EQ(3, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint remove 0", buf, sizeof(buf));
+    EXPECT_EQ(1, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(4, navMissionChangedCalls);
+
+    // Reading the mission is not a change
+    cliExecuteCommand("waypoint list", buf, sizeof(buf));
+    EXPECT_EQ(4, navMissionChangedCalls);
+
+    cliExecuteCommand("waypoint clear", buf, sizeof(buf));
+    EXPECT_EQ(0, flightPlanConfig()->waypointCount);
+    EXPECT_EQ(5, navMissionChangedCalls);
+
+    // A rejected edit changes nothing
+    cliExecuteCommand("waypoint remove 0", buf, sizeof(buf));
+    EXPECT_EQ(5, navMissionChangedCalls);
+    EXPECT_FALSE(cliMode);
+}
+
+TEST(CLIUnittest, TestCliWaypointRefusesEditsWhileTheMissionIsFlown)
+{
+    char buf[64];
+    memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+    cliExecuteCommand("waypoint insert 0 1.0 2.0 1000 500 FLYOVER 0 NONE", buf, sizeof(buf));
+    cliExecuteCommand("waypoint insert 1 1.5 2.5 1000 0 FLYBY 0 NONE", buf, sizeof(buf));
+    const flightPlanConfig_t before = *flightPlanConfig();
+
+    navMissionChangedCalls = 0;
+
+    static const char * const edits[] = {
+        "waypoint clear",
+        "waypoint remove 0",
+        "waypoint insert 0 3.0 4.0 1000 0 FLYOVER 0 NONE",
+        "waypoint update 0 3.0 4.0 1000 0 FLYOVER 0 NONE",
+    };
+    // Either on its own refuses: the mission flies, or its ground start waits for a position
+    for (bool *reason : { &groundStartPending, &navFlyingMission }) {
+        navFlyingMission = false;
+        groundStartPending = false;
+        *reason = true;
+        for (const char *edit : edits) {
+            cliOutputReset();
+            cliExecuteCommand(edit, buf, sizeof(buf));
+            EXPECT_NE(nullptr, strstr(cliOutput, "MISSION IS BEING FLOWN")) << edit;
+        }
+    }
+    EXPECT_EQ(0, memcmp(&before, flightPlanConfig(), sizeof(before)));
+    EXPECT_EQ(0, navMissionChangedCalls);
+
+    // Reading it is still allowed
+    cliOutputReset();
+    cliExecuteCommand("waypoint list", buf, sizeof(buf));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "MISSION IS BEING FLOWN"));
+
+    navFlyingMission = false;
+    memset(flightPlanConfigMutable(), 0, sizeof(flightPlanConfig_t));
+    EXPECT_FALSE(cliMode);
+}
+
+// atoi("-1") gives -1. A check of only the upper limit let 'aux -1' write before the start
+// of the array. A negative index must give the index range error.
+TEST(CLIUnittest, TestCliAuxRejectsNegativeIndex)
+{
+    static_assert(MAX_MODE_ACTIVATION_CONDITION_COUNT == 20, "update the aux index tests");
+    char buf[64];
+
+    // Without the other arguments, the command clears the entry with memset()
+    cliOutputReset();
+    cliExecuteCommand("aux -1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("aux -1 0 1 1700 2100 0 0", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("aux 20 0 1 1700 2100 0 0", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    // The last index is valid
+    cliOutputReset();
+    cliExecuteCommand("aux 19 0 1 1700 2100 0 0", buf, sizeof(buf));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+    EXPECT_EQ(1, modeActivationConditions(19)->auxChannelIndex);
+
+    memset(modeActivationConditionsMutable(19), 0, sizeof(modeActivationCondition_t));
+    EXPECT_FALSE(cliMode);
+}
+
+// Same problem as 'aux': 'adjrange -1' wrote before the start of the array.
+TEST(CLIUnittest, TestCliAdjrangeRejectsNegativeIndex)
+{
+    static_assert(MAX_ADJUSTMENT_RANGE_COUNT == 30, "update the adjrange index tests");
+    char buf[64];
+
+    // Without the other arguments, the command clears the entry with memset()
+    cliOutputReset();
+    cliExecuteCommand("adjrange -1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("adjrange -1 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    cliOutputReset();
+    cliExecuteCommand("adjrange 30 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+
+    // The last index is valid
+    cliOutputReset();
+    cliExecuteCommand("adjrange 29 0 1 1700 2100 1 2", buf, sizeof(buf));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "INDEX NOT BETWEEN"));
+    EXPECT_EQ(1, adjustmentRanges(29)->auxChannelIndex);
+    EXPECT_EQ(2, adjustmentRanges(29)->auxSwitchChannelIndex);
+
+    memset(adjustmentRangesMutable(29), 0, sizeof(adjustmentRange_t));
+    EXPECT_FALSE(cliMode);
+}
+
+// mmix stored any value fastA2F produced, including infinity and 1e30, which
+// would feed the mixer and made printing the mix undefined behaviour (ftoa
+// converts value * 1000 to int32_t). Weights must be finite and within +/-10,
+// and a rejected command must leave the motor's mix unchanged.
+TEST(CLIUnittest, TestCliMmixRejectsOutOfRangeWeights)
+{
+    char buf[64];
+    cliExecuteCommand("mmix 0 1.0 -1.0 1.0 -1.0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle);
+
+    const char *const bad[] = {
+        "mmix 0 1e30 0 0 0",
+        "mmix 0 0 -10.5 0 0",
+        "mmix 0 0 0 0 55555555555555555555555555555555555555555555555555.0",
+    };
+    for (const char *cmd : bad) {
+        cliOutputReset();
+        cliExecuteCommand(cmd, buf, sizeof(buf));
+        EXPECT_NE(nullptr, strstr(cliOutput, "WEIGHT NOT BETWEEN")) << cmd;
+        EXPECT_FLOAT_EQ(1.0f, customMotorMixer(0)->throttle) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->roll) << cmd;
+        EXPECT_FLOAT_EQ(-1.0f, customMotorMixer(0)->yaw) << cmd;
+    }
+
+    cliExecuteCommand("mmix 0 10 -10 0.5 0", buf, sizeof(buf));
+    EXPECT_FLOAT_EQ(10.0f, customMotorMixer(0)->throttle);
+    EXPECT_FLOAT_EQ(-10.0f, customMotorMixer(0)->roll);
+}
+// processCharacter() strips a comment by terminating the line in place, so the
+// comment text stays in the buffer after the NUL. checkCommand() stepped one past
+// that NUL for a command with no arguments and handed the comment to the command
+// as its arguments: 'rxfail #0 h' set channel 0 to hold, 'defaults #nosave' read
+// "nosave". A comment must never act as an argument.
+TEST(CLIUnittest, TestCliCommentIsNotParsedAsArguments)
+{
+    char buf[64];
+    rxFailsafeChannelConfigsMutable(0)->mode = RX_FAILSAFE_MODE_AUTO;
+
+    cliExecuteCommand("rxfail #0 h", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+
+    // The comment's text reached the mode parser, where strchr() matched the
+    // terminator and indexed past the mode table.
+    cliExecuteCommand("rxfail #0    ", buf, sizeof(buf));
+    EXPECT_EQ(RX_FAILSAFE_MODE_AUTO, rxFailsafeChannelConfigs(0)->mode);
+}
 #endif
 
 // Verifies cliSetSettingByName sets an array value and round-trips via get.
@@ -683,6 +915,68 @@ TEST(CLIUnittest, TestSetSettingByNameEmptyValue)
 {
     bool result = cliSetSettingByName("array_unit_test = ");
     EXPECT_FALSE(result);
+}
+
+static uint32_t getUnitTestU32(void)
+{
+    const uint16_t index = cliGetSettingIndex((char *)"u32_unit_test", 13);
+    return *(uint32_t *)cliGetValuePointer(&valueTable[index]);
+}
+
+static int32_t getUnitTestI32(void)
+{
+    const uint16_t index = cliGetSettingIndex((char *)"i32_unit_test", 13);
+    return *(int32_t *)cliGetValuePointer(&valueTable[index]);
+}
+
+// Verifies cliSetSettingByName accepts the full uint32 range and rejects
+// values that do not fit, without wrapping or saturating.
+TEST(CLIUnittest, TestSetSettingByNameUint32)
+{
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = 4294967295"));
+    EXPECT_EQ(4294967295u, getUnitTestU32());
+
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = 0"));
+    EXPECT_EQ(0u, getUnitTestU32());
+
+    EXPECT_TRUE(cliSetSettingByName("u32_unit_test = +7"));
+    EXPECT_EQ(7u, getUnitTestU32());
+
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 99999999999999999999"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = -1"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 12a"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 0x10"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = 1 2"));
+    EXPECT_FALSE(cliSetSettingByName("u32_unit_test = +"));
+    EXPECT_EQ(7u, getUnitTestU32());
+}
+
+// Verifies cliSetSettingByName enforces +/-d32Max for int32 settings and
+// rejects values that overflow 32 bits.
+TEST(CLIUnittest, TestSetSettingByNameInt32)
+{
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = 1000000"));
+    EXPECT_EQ(1000000, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = -1000000"));
+    EXPECT_EQ(-1000000, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = +5"));
+    EXPECT_EQ(5, getUnitTestI32());
+
+    EXPECT_TRUE(cliSetSettingByName("i32_unit_test = -0"));
+    EXPECT_EQ(0, getUnitTestI32());
+
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 1000001"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -1000001"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -4294967296"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 99999999999999999999"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = -"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = --5"));
+    EXPECT_FALSE(cliSetSettingByName("i32_unit_test = 5-"));
+    EXPECT_EQ(0, getUnitTestI32());
 }
 
 // Verifies cliSetSettingByName handles extra whitespace around '='.
@@ -781,4 +1075,34 @@ TEST(CLIUnittest, TestCliHelpNullDescription)
 
     // If we reach here without a crash/SIGSEGV the null guard is working.
     SUCCEED();
+}
+
+// The firmware and src/utils/gen-settings-absent.py must calculate the same hash,
+// else absentSettingHashes[] does not find the names. The values come from the script.
+TEST(CLIUnittest, TestSettingNameHashMatchesGenerator)
+{
+    EXPECT_EQ(0x527e, settingNameHash("osd_use_quick_menu", strlen("osd_use_quick_menu")));
+    EXPECT_EQ(0x527e, settingNameHash("OSD_USE_QUICK_MENU", strlen("OSD_USE_QUICK_MENU")));
+    EXPECT_EQ(0x59c2, settingNameHash("absent_unit_test = 1", strlen("absent_unit_test")));
+}
+
+// A setting that this build leaves out gives a note, not an error
+TEST(CLIUnittest, TestCliSetAbsentSettingIsSkipped)
+{
+    char buf[64];
+
+    cliOutputReset();
+    cliExecuteCommand("set absent_unit_test = 1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "# SKIPPED IN set: NOT IN THIS BUILD: absent_unit_test = 1"));
+    EXPECT_EQ(nullptr, strstr(cliOutput, "###ERROR"));
+}
+
+// A name that is not a setting of any build is still an error
+TEST(CLIUnittest, TestCliSetUnknownSettingIsError)
+{
+    char buf[64];
+
+    cliOutputReset();
+    cliExecuteCommand("set unknown_unit_test = 1", buf, sizeof(buf));
+    EXPECT_NE(nullptr, strstr(cliOutput, "###ERROR IN set: INVALID NAME: unknown_unit_test = 1###"));
 }

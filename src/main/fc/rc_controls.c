@@ -71,6 +71,7 @@
 
 // true if arming is done via the sticks (as opposed to a switch)
 static bool isUsingSticksToArm = true;
+static bool armSwitchHasBeenOn = false;
 static bool disarmUserRequested = false; // has the user requested a disarm, using either sticks or switches, whether armed or disarmed
 
 float rcCommand[4];           // interval [0;1] for THROTTLE and [-1;1] for ROLL/PITCH/YAW
@@ -105,6 +106,17 @@ PG_RESET_TEMPLATE(flight3DConfig_t, flight3DConfig,
 bool isUsingSticksForArming(void)
 {
     return isUsingSticksToArm;
+}
+
+// A switch that stayed off since the last disarm does not disarm a remote arm
+bool hasArmSwitchBeenOn(void)
+{
+    return armSwitchHasBeenOn;
+}
+
+void resetArmSwitchLatch(void)
+{
+    armSwitchHasBeenOn = false;
 }
 
 bool wasLastDisarmUserRequested(void)
@@ -183,6 +195,7 @@ void processRcStickPositions(void)
     // perform actions
     if (!isUsingSticksToArm) {
         if (IS_RC_MODE_ACTIVE(BOXARM)) {
+            armSwitchHasBeenOn = true;
             rcDisarmTicks = 0;
             // Arming via ARM BOX
             tryArm();
@@ -191,8 +204,12 @@ void processRcStickPositions(void)
             // Disarming via ARM BOX
               disarmUserRequested = true;
             resetArmingDisabled();
+            if (!ARMING_FLAG(ARMED)) {
+                armSwitchHasBeenOn = false;
+                rcDisarmTicks = 0;
+            }
             const bool boxFailsafeSwitchIsOn = IS_RC_MODE_ACTIVE(BOXFAILSAFE);
-            if (ARMING_FLAG(ARMED) && (failsafeIsReceivingRxData() || boxFailsafeSwitchIsOn)) {
+            if (ARMING_FLAG(ARMED) && armSwitchHasBeenOn && (failsafeIsReceivingRxData() || boxFailsafeSwitchIsOn)) {
                 // in a true signal loss situation, allow disarm only once we regain validated RxData (failsafeIsReceivingRxData = true),
                 // to avoid potentially false disarm signals soon after link recover
                 // Note that BOXFAILSAFE will also drive failsafeIsReceivingRxData false (immediately at start or end)
@@ -252,12 +269,16 @@ void processRcStickPositions(void)
     }
     doNotRepeat = true;
 
-    #ifdef USE_USB_CDC_HID
-    // If this target is used as a joystick, we should leave here.
-    if (cdcDeviceIsMayBeActive() || IS_RC_MODE_ACTIVE(BOXSTICKCOMMANDDISABLE)) {
+    if (IS_RC_MODE_ACTIVE(BOXSTICKCOMMANDDISABLE)) {
         return;
     }
-    #endif
+
+#ifdef USE_USB_CDC_HID
+    // If this target is used as a joystick, we should leave here.
+    if (cdcDeviceIsMayBeActive()) {
+        return;
+    }
+#endif
 
     // actions during not armed
 
@@ -287,19 +308,21 @@ void processRcStickPositions(void)
     }
 
     // Change PID profile
-    switch (rcSticks) {
-    case THR_LO + YAW_LO + PIT_CE + ROL_LO:
-        // ROLL left -> PID profile 1
-        changePidProfile(0);
-        return;
-    case THR_LO + YAW_LO + PIT_HI + ROL_CE:
-        // PITCH up -> PID profile 2
-        changePidProfile(1);
-        return;
-    case THR_LO + YAW_LO + PIT_CE + ROL_HI:
-        // ROLL right -> PID profile 3
-        changePidProfile(2);
-        return;
+    if (systemConfig()->enableStickProfileSwitch) {
+        switch (rcSticks) {
+        case THR_LO + YAW_LO + PIT_CE + ROL_LO:
+            // ROLL left -> PID profile 1
+            changePidProfile(0);
+            return;
+        case THR_LO + YAW_LO + PIT_HI + ROL_CE:
+            // PITCH up -> PID profile 2
+            changePidProfile(1);
+            return;
+        case THR_LO + YAW_LO + PIT_CE + ROL_HI:
+            // ROLL right -> PID profile 3
+            changePidProfile(2);
+            return;
+        }
     }
 
     if (rcSticks == THR_LO + YAW_LO + PIT_LO + ROL_HI) {
@@ -365,7 +388,7 @@ void processRcStickPositions(void)
 
             return;
         }
-    } else {
+    } else if (systemConfig()->enableStickProfileSwitch) {
         // in ACRO mode, so use sticks to change RATE profile
         switch (rcSticks) {
         case THR_HI + YAW_CE + PIT_HI + ROL_CE:

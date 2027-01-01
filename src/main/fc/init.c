@@ -59,6 +59,9 @@
 #include "drivers/dshot.h"
 #include "drivers/exti.h"
 #include "drivers/flash/flash.h"
+#if ENABLE_HX711
+#include "drivers/hx711.h"
+#endif
 #include "drivers/inverter.h"
 #include "drivers/io.h"
 #include "drivers/light_led.h"
@@ -194,6 +197,7 @@
 void targetPreInit(void);
 #endif
 
+
 uint8_t systemState = SYSTEM_STATE_INITIALISING;
 
 static enum {
@@ -216,6 +220,8 @@ void busSwitchInit(void)
     IOLo(busSwitchResetPin);
 }
 #endif
+
+
 
 static void configureSPIBusses(void)
 {
@@ -301,6 +307,7 @@ void initPhase1(void)
 
     // initialize IO (needed for all IO operations)
     IOInitGlobal();
+
 
 #if defined(USE_TARGET_CONFIG)
     // Call once before the config is loaded for any target specific configuration required to support loading the config
@@ -526,6 +533,9 @@ void initPhase2(void)
 #endif
 #if ENABLE_OVERCLOCK_240_MHZ
             240,
+#endif
+#if ENABLE_OVERCLOCK_336_MHZ
+            336,
 #endif
         };
         const uint8_t idx = systemConfig()->cpu_overclock;
@@ -1075,6 +1085,10 @@ void initPhase3(void)
 #endif
 
     debugInit();
+
+#if ENABLE_HX711
+    hx711Init();
+#endif
 
 #if ENABLE_UNUSED_PINS_INIT
     unusedPinsInit();

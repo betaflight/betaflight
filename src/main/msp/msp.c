@@ -60,6 +60,9 @@
 #include "drivers/dshot.h"
 #include "drivers/dshot_command.h"
 #include "drivers/flash/flash.h"
+#if ENABLE_HX711
+#include "drivers/hx711.h"
+#endif
 #include "drivers/io.h"
 #include "drivers/motor.h"
 #include "drivers/osd.h"
@@ -73,6 +76,7 @@
 #include "drivers/vtx_common.h"
 #include "drivers/vtx_table.h"
 #include "drivers/rangefinder/rangefinder_lidarmt.h"
+#include "drivers/rangefinder/rangefinder_pb04.h"
 
 #include "fc/board_info.h"
 #include "fc/controlrate_profile.h"
@@ -169,6 +173,7 @@
 #include "msp.h"
 
 static const char * const flightControllerIdentifier = FC_FIRMWARE_IDENTIFIER; // 4 UPPER CASE alpha numeric characters that identify the flight controller.
+#define MSP2_SENSOR_GPS_PAYLOAD_SIZE 52 // full packed MSP2_SENSOR_GPS payload
 
 enum {
     MSP_REBOOT_FIRMWARE = 0,
@@ -237,7 +242,7 @@ RAM_CODE mspDescriptor_t mspDescriptorAlloc(void)
 
 static uint32_t mspArmingDisableFlags = 0;
 
-#if !ENABLE_SIMULATOR
+#if ENABLE_MSP_ARMING_DISABLE
 RAM_CODE static void mspArmingDisableByDescriptor(mspDescriptor_t desc)
 {
     mspArmingDisableFlags |= (1 << desc);
@@ -846,6 +851,18 @@ RAM_CODE static bool mspCommonProcessOutCommand(mspDescriptor_t srcDesc, int16_t
         sbufWriteBuildInfoFlags(dst);
         break;
 
+#if ENABLE_HX711
+    case MSP2_SENSOR_HX711: {
+        hx711Sample_t sample;
+        hx711GetSample(&sample);
+        sbufWriteU8(dst, sample.flags);
+        sbufWriteU32(dst, sample.raw);
+        sbufWriteU32(dst, sample.sequence);
+        sbufWriteU32(dst, sample.ageMs);
+        sbufWriteU32(dst, sample.timeUs);
+        break;
+    }
+#endif
     case MSP_ANALOG:
         sbufWriteU8(dst, (uint8_t)constrain(getLegacyBatteryVoltage(), 0, 255));
         sbufWriteU16(dst, (uint16_t)constrain(getMAhDrawn(), 0, 0xFFFF)); // milliamp hours drawn from battery
@@ -2364,10 +2381,11 @@ case MSP_NAME:
         sbufWriteU16(dst, (uint16_t)currentPidProfile->tpa_speed_pitch_offset);
         sbufWriteU8(dst, currentPidProfile->yaw_type);
         sbufWriteU16(dst, (uint16_t)currentPidProfile->angle_pitch_offset);
-        sbufWriteU8(dst, (uint8_t)currentPidProfile->speed_curve_vref);
-        sbufWriteU8(dst, (uint8_t)currentPidProfile->speed_curve_power);
-        sbufWriteU16(dst, (uint16_t)currentPidProfile->speed_curve_min);
-        sbufWriteU16(dst, (uint16_t)currentPidProfile->speed_curve_max);
+        sbufWriteU8(dst, currentPidProfile->speed_curve_vref);
+        sbufWriteU8(dst, currentPidProfile->speed_curve_power);
+        sbufWriteU16(dst, currentPidProfile->speed_curve_min);
+        sbufWriteU16(dst, currentPidProfile->speed_curve_max);
+        sbufWriteU8(dst, currentPidProfile->tpa_max_pitot_speed);
         break;
     }
 
@@ -2531,25 +2549,28 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
             serializeBoxReply(dst, page, &serializeBoxPermanentIdFn);
         }
         break;
-    case MSP_REBOOT:
+    case MSP_REBOOT: {
         if (!mspRebootIsAllowed()) {
             return MSP_RESULT_ERROR;
         }
 
-        if (sbufBytesRemaining(src)) {
-            rebootMode = sbufReadU8(src);
-
-            if (rebootMode >= MSP_REBOOT_COUNT
+        const uint8_t requestedRebootMode = sbufBytesRemaining(src) ? sbufReadU8(src) : MSP_REBOOT_FIRMWARE;
+        if (requestedRebootMode >= MSP_REBOOT_COUNT
 #if !defined(USE_USB_MSC)
-                || rebootMode == MSP_REBOOT_MSC || rebootMode == MSP_REBOOT_MSC_UTC
+            || requestedRebootMode == MSP_REBOOT_MSC || requestedRebootMode == MSP_REBOOT_MSC_UTC
 #endif
-                ) {
-                return MSP_RESULT_ERROR;
-            }
-        } else {
-            rebootMode = MSP_REBOOT_FIRMWARE;
+#if !defined(USE_FLASH_BOOT_LOADER)
+            || requestedRebootMode == MSP_REBOOT_BOOTLOADER_FLASH
+#endif
+#if !PLATFORM_SUPPORTS_SOFTWARE_BOOTLOADER
+            || requestedRebootMode == MSP_REBOOT_BOOTLOADER_ROM || requestedRebootMode == MSP_REBOOT_BOOTLOADER_FLASH
+#endif
+            ) {
+            return MSP_RESULT_ERROR;
         }
 
+        // An invalid request must not overwrite an already scheduled reboot.
+        rebootMode = requestedRebootMode;
         sbufWriteU8(dst, rebootMode);
 
 #if defined(USE_USB_MSC)
@@ -2574,6 +2595,7 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
         }
 
         break;
+    }
     case MSP_MULTIPLE_MSP:
         {
             uint8_t maxMSPs = 0;
@@ -3322,10 +3344,10 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         autopilotConfigMutable()->maxAngle = sbufReadU16Constrained(src, AUTOPILOT_MAX_ANGLE_MIN, AUTOPILOT_MAX_ANGLE_MAX);
         gpsRescueConfigMutable()->returnAltitudeM = sbufReadU16Constrained(src, GPS_RESCUE_RETURN_ALT_MIN_M, GPS_RESCUE_RETURN_ALT_MAX_M);
         gpsRescueConfigMutable()->descentDistanceM = sbufReadU16Constrained(src, GPS_RESCUE_DESCENT_DIST_MIN_M, GPS_RESCUE_DESCENT_DIST_MAX_M); // 0 makes RESCUE_DESCENT unreachable
-        gpsRescueConfigMutable()->groundSpeedCmS = sbufReadU16Constrained(src, 0, GPS_RESCUE_GROUND_SPEED_MAX);
+        gpsRescueConfigMutable()->groundSpeedCmS = sbufReadU16Constrained(src, 200, GPS_RESCUE_GROUND_SPEED_MAX);
         autopilotConfigMutable()->throttleMin = sbufReadU16Constrained(src, AUTOPILOT_THROTTLE_MIN_MIN, AUTOPILOT_THROTTLE_MIN_MAX);
         autopilotConfigMutable()->throttleMax = sbufReadU16Constrained(src, AUTOPILOT_THROTTLE_MAX_MIN, AUTOPILOT_THROTTLE_MAX_MAX);
-        autopilotConfigMutable()->hoverThrottle = sbufReadU16Constrained(src, 0, AUTOPILOT_HOVER_THROTTLE_MAX);
+        autopilotConfigMutable()->hoverThrottle = sbufReadU16Constrained(src, 2, AUTOPILOT_HOVER_THROTTLE_MAX);
         gpsRescueConfigMutable()->sanityChecks = sbufReadLookupIndex(src, TABLE_GPS_RESCUE_SANITY_CHECK);
         gpsRescueConfigMutable()->minSats = sbufReadU8Constrained(src, GPS_RESCUE_MIN_SATS_MIN, GPS_RESCUE_MIN_SATS_MAX);
         if (sbufBytesRemaining(src) >= 6) {
@@ -4159,7 +4181,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                 disableRunawayTakeoff = sbufReadU8(src);
             }
             if (command) {
-#if !ENABLE_SIMULATOR // In simulator mode we can safely arm with MSP link.
+#if ENABLE_MSP_ARMING_DISABLE
                 mspArmingDisableByDescriptor(srcDesc);
                 setArmingDisabled(ARMING_DISABLED_MSP);
                 if (ARMING_FLAG(ARMED)) {
@@ -4188,18 +4210,12 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 #endif
 
-#if defined(USE_RANGEFINDER_MT)
-    case MSP2_SENSOR_RANGEFINDER_LIDARMT:
-        mtRangefinderReceiveNewData(sbufPtr(src));
-        break;
-
-    case MSP2_SENSOR_OPTICALFLOW_MT:
-        mtOpticalflowReceiveNewData(sbufPtr(src));
-        break;
-#endif
 
 #ifdef USE_GPS
     case MSP2_SENSOR_GPS:
+        if (sbufBytesRemaining(src) < MSP2_SENSOR_GPS_PAYLOAD_SIZE) {
+            return MSP_RESULT_ERROR;
+        }
         (void)sbufReadU8(src);              // instance
         (void)sbufReadU16(src);             // gps_week
         gpsSol.time = sbufReadU32(src);     // ms_tow
@@ -4212,10 +4228,13 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         gpsSol.llh.lon = sbufReadU32(src);
         gpsSol.llh.lat = sbufReadU32(src);
         gpsSol.llh.altCm = sbufReadU32(src); // alt
-        int32_t ned_vel_north = (int32_t)sbufReadU32(src);  // ned_vel_north
-        int32_t ned_vel_east = (int32_t)sbufReadU32(src);   // ned_vel_east
-        gpsSol.groundSpeed = (uint16_t)sqrtf((ned_vel_north * ned_vel_north) + (ned_vel_east * ned_vel_east));
-        (void)sbufReadU32(src);             // ned_vel_down
+        int32_t ned_vel_north = constrain((int32_t)sbufReadU32(src), INT16_MIN, INT16_MAX); // ned_vel_north, cm/s
+        int32_t ned_vel_east = constrain((int32_t)sbufReadU32(src), INT16_MIN, INT16_MAX);   // ned_vel_east, cm/s
+        gpsSol.velned.velN = ned_vel_north;
+        gpsSol.velned.velE = ned_vel_east;
+        gpsSol.groundSpeed = (uint16_t)sqrtf(((float)ned_vel_north * ned_vel_north) + ((float)ned_vel_east * ned_vel_east));
+        gpsSol.velned.velD = constrain((int32_t)sbufReadU32(src), INT16_MIN, INT16_MAX); // ned_vel_down, cm/s
+        gpsSol.speed3d = (uint16_t)sqrtf(((float)gpsSol.groundSpeed * gpsSol.groundSpeed) + ((float)gpsSol.velned.velD * gpsSol.velned.velD)); // cm/s
         gpsSol.groundCourse = ((uint16_t)sbufReadU16(src) % 36000) / 10; // incoming value expected to be in centidegrees, output value in decidegrees
         (void)sbufReadU16(src);             // true_yaw
         (void)sbufReadU16(src);             // year
@@ -4493,8 +4512,8 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             // Use seconds and milliseconds to make senders
             // easier to implement. Generating a 64 bit value
             // might not be trivial in some platforms.
-            int32_t secs = (int32_t)sbufReadU32(src);
-            uint16_t millis = sbufReadU16(src);
+            const uint32_t secs = sbufReadU32(src); // unsigned on the wire, so good until 2106
+            const uint16_t millis = sbufReadU16(src);
             rtcTime_t t = rtcTimeMake(secs, millis);
             rtcSet(&t);
         }
@@ -4725,11 +4744,15 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         currentPidProfile->yaw_type = sbufReadU8(src);
 #endif
         currentPidProfile->angle_pitch_offset = sbufReadS16Constrained(src, -ANGLE_PITCH_OFFSET_MAX, ANGLE_PITCH_OFFSET_MAX);
-       if (sbufBytesRemaining(src) >= 6) {
+        const bool hasSpeedCurve = sbufBytesRemaining(src) >= 6;
+        if (hasSpeedCurve) {
             currentPidProfile->speed_curve_vref = sbufReadU8Constrained(src, 1, 85);
             currentPidProfile->speed_curve_power = sbufReadU8Constrained(src, 5, 30);
             currentPidProfile->speed_curve_min = sbufReadU16Constrained(src, 5, 99);
             currentPidProfile->speed_curve_max = sbufReadU16Constrained(src, 100, 1000);
+        }
+        if (hasSpeedCurve && sbufBytesRemaining(src) >= 1) {
+            currentPidProfile->tpa_max_pitot_speed = sbufReadU8Constrained(src, 1, 85);
         }
         pidInitConfig(currentPidProfile);
         break;
@@ -5070,6 +5093,10 @@ RAM_CODE mspResult_e mspFcProcessCommand(mspDescriptor_t srcDesc, mspPacket_t *c
     const int16_t cmdMSP = cmd->cmd;
     // initialize reply by default
     reply->cmd = cmd->cmd;
+
+#ifdef USE_MSP_DISPLAYPORT
+    displayPortMspPolled(srcDesc, cmdMSP);
+#endif
 
     if (mspCommonProcessOutCommand(srcDesc, cmdMSP, dst, mspPostProcessFn)) {
         ret = MSP_RESULT_ACK;

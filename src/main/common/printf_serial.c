@@ -49,7 +49,8 @@ int tfp_printf(const char *fmt, ...)
     va_start(va, fmt);
     int written = tfp_format(stdout_putp, stdout_putf, fmt, va);
     va_end(va);
-    while (!isSerialTransmitBufferEmpty(printfSerialPort));
+    while (!isSerialTransmitBufferEmpty(printfSerialPort)) {
+    }
     return written;
 }
 

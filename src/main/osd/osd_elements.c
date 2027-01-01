@@ -269,12 +269,10 @@ bool osdIsBlink(osd_items_e item)
 
 // Current element and render status
 static osdElementParms_t activeElement;
-#ifdef UNIT_TEST
 void osdSetActiveElementTypeForTest(osdElementType_e type)
 {
     activeElement.type = type;
 }
-#endif
 static bool displayPendingForeground;
 static bool displayPendingBackground;
 static char elementBuff[OSD_ELEMENT_BUFFER_LENGTH];
@@ -364,16 +362,31 @@ static void osdFormatAltitudeString(char * buff, int32_t altitudeCm, osdElementT
         [OSD_ELEMENT_TYPE_4] = { 0, true },
     };
 
-    int32_t alt = altitudeCm;
-#ifdef USE_GPS
-    if (variantMap[variantType].asl) {
-        alt = getAltitudeAsl();
-    }
-#endif
     unsigned decimalPlaces = variantMap[variantType].decimals;
     const char unitSymbol = osdGetMetersToSelectedUnitSymbol();
 
-    osdPrintFloat(buff, SYM_ALTITUDE, osdGetMetersToSelectedUnit(alt) / 100.0f, "", decimalPlaces, true, unitSymbol);
+    int32_t alt = altitudeCm;
+
+#ifdef USE_GPS
+    aslAltitudeState_e  aslState = ALTITUDE_ASL_NORMAL;
+    if (variantMap[variantType].asl) {
+        aslState = getAltitudeAsl(&alt);
+    }
+#endif
+    int pos = osdPrintFloat(buff, SYM_ALTITUDE, osdGetMetersToSelectedUnit(alt) / 100.0f, "", decimalPlaces, true, unitSymbol);
+#ifdef USE_GPS
+    if (aslState == ALTITUDE_ASL_ESTIMATED) {
+        buff[pos++] = 'E';
+        buff[pos] = '\0';
+    } else if (aslState == ALTITUDE_ASL_RELATIVE) {
+        buff[pos++] = 'R';
+        buff[pos] = '\0';
+    } else if (aslState == ALTITUDE_ASL_FAULT) {
+        buff[0] = '\0';
+    }
+#else
+    UNUSED(pos);
+#endif
 }
 
 #ifdef USE_GPS
@@ -915,6 +928,54 @@ static void osdElementAverageCellVoltage(osdElementParms_t *element)
     osdPrintFloat(element->buff, osdGetBatterySymbol(cellV), cellV / 100.0f, "", 2, false, SYM_VOLT);
 }
 
+static void osdGenerateCompassBarWithDegrees(const int offset, char *bar)
+{
+    // Fill with tick characters matching the standard pattern
+    for (int i = 0; i < 9; i++) {
+        bar[i] = ((offset + i) % 4 == 2) ? SYM_HEADING_DIVIDED_LINE : SYM_HEADING_LINE;
+    }
+
+    // Overlay degree labels centered at each cardinal position in the window
+    for (int i = 0; i < 9; i++) {
+        const int barPos = (offset + i) % 24;
+        if (barPos % 4 != 0) {
+            continue;
+        }
+
+        // cardinalAngle: barPos 0/16=270°, 4/20=0°, 8=90°, 12=180°
+        const int cardinalAngle = (barPos / 4 * 90 + 270) % 360;
+        const char *label;
+        int labelLen;
+        switch (cardinalAngle) {
+            case 0:   label = "0";   labelLen = 1; break;
+            case 90:  label = "90";  labelLen = 2; break;
+            case 180: label = "180"; labelLen = 3; break;
+            default:  label = "270"; labelLen = 3; break;
+        }
+
+        // Center the label around position i, shifting inward at the edges to keep it complete
+        const int startPos = constrain(i - (labelLen / 2), 0, 9 - labelLen);
+        for (int j = 0; j < labelLen; j++) {
+            const int pos = startPos + j;
+            if (pos >= 0 && pos < 9) {
+                bar[pos] = label[j];
+            }
+        }
+    }
+}
+
+static void osdElementDecimalCompassBar(osdElementParms_t *element)
+{
+    const int heading = DECIDEGREES_TO_DEGREES(attitude.values.yaw);
+    const int offset = osdGetHeadingIntoDiscreteDirections(heading, 16);
+
+    // Degree style: display 0/90/180/270 instead of N/E/S/W
+    char bar[9];
+    osdGenerateCompassBarWithDegrees(offset, bar);
+    memcpy(element->buff, bar, 9);
+    element->buff[9] = 0;
+}
+
 static void osdElementCompassBar(osdElementParms_t *element)
 {
     memcpy(element->buff, compassBar + osdGetHeadingIntoDiscreteDirections(DECIDEGREES_TO_DEGREES(attitude.values.yaw), 16), 9);
@@ -1352,7 +1413,7 @@ static void osdElementEfficiency(osdElementParms_t *element)
 {
     int efficiency = 0;
     if (sensors(SENSOR_GPS) && ARMING_FLAG(ARMED) && STATE(GPS_FIX) && gpsSol.groundSpeed >= EFFICIENCY_MINIMUM_SPEED_CM_S) {
-        const float speed = (float)osdGetSpeedToSelectedUnit(gpsSol.groundSpeed);
+        const float speed = osdConfig()->units == UNIT_IMPERIAL ? CM_S_TO_MPH(gpsSol.groundSpeed) : CM_S_TO_KM_H(gpsSol.groundSpeed);
         const float mAmperage = (float)getAmperage() * 10.f; // Current in mA
         efficiency = lrintf(pt1FilterApply(&batteryEfficiencyFilt, (mAmperage / speed)));
     }
@@ -1552,7 +1613,8 @@ static void osdElementLinkQuality(osdElementParms_t *element)
     } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_GHST) { // 0-100
         osdLinkQuality = rxGetLinkQuality();
         tfp_sprintf(element->buff, "%c%2d", SYM_LINK_QUALITY, osdLinkQuality);
-    } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_MAVLINK) {
+    } else if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_MAVLINK ||
+               linkQualitySource == LQ_SOURCE_RX_PROTOCOL_UDP) { // 0-100
         osdLinkQuality = rxGetLinkQuality();
         tfp_sprintf(element->buff, "%c%2d", SYM_LINK_QUALITY, osdLinkQuality);
     } else { // 0-9
@@ -1750,7 +1812,7 @@ static void osdElementMotorDiagnostics(osdElementParms_t *element)
     const bool motorsRunning = areMotorsRunning();
     for (; i < getMotorCount(); i++) {
         if (motorsRunning) {
-            element->buff[i] =  0x88 - scaleRange(motor[i], getMotorOutputLow(), getMotorOutputHigh(), 0, 8);
+            element->buff[i] =  SYM_AH_BAR9_8 - scaleRange(motor[i], getMotorOutputLow(), getMotorOutputHigh(), 0, 8);
 #if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
             if (getEscRpm(i) < MOTOR_STOPPED_THRESHOLD_RPM) {
                 // Motor is not spinning properly. Mark as Stopped
@@ -1758,7 +1820,7 @@ static void osdElementMotorDiagnostics(osdElementParms_t *element)
             }
 #endif
         } else {
-            element->buff[i] =  0x88;
+            element->buff[i] = SYM_AH_BAR9_8;
         }
     }
     element->buff[i] = '\0';
@@ -2156,6 +2218,7 @@ static const uint8_t osdElementDisplayOrder[] = {
     OSD_NUMERICAL_VARIO,
 #endif
     OSD_COMPASS_BAR,
+    OSD_DECIMAL_COMPASS_BAR,
     OSD_ANTI_GRAVITY,
 #ifdef USE_BLACKBOX
     OSD_LOG_STATUS,
@@ -2302,6 +2365,7 @@ const osdElementDrawFn osdElementDrawFunction[OSD_ITEM_COUNT] = {
     [OSD_NUMERICAL_VARIO]         = osdElementNumericalVario,
 #endif
     [OSD_COMPASS_BAR]             = osdElementCompassBar,
+    [OSD_DECIMAL_COMPASS_BAR]     = osdElementDecimalCompassBar,
 #if defined(USE_DSHOT_TELEMETRY) || defined(USE_ESC_SENSOR)
     [OSD_ESC_TMP]                 = osdElementEscTemperature,
     [OSD_ESC_RPM]                 = osdElementEscRpm,

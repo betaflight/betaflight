@@ -510,12 +510,20 @@ static void mspProcessPendingRequest(mspPort_t * mspPort)
 
     switch(mspPort->pendingRequest) {
     case MSP_PENDING_BOOTLOADER_ROM:
+#if PLATFORM_SUPPORTS_SOFTWARE_BOOTLOADER
         systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
+#else
+        mspPort->pendingRequest = MSP_PENDING_NONE;
+#endif
         break;
 
 #if defined(USE_FLASH_BOOT_LOADER)
     case MSP_PENDING_BOOTLOADER_FLASH:
+#if PLATFORM_SUPPORTS_SOFTWARE_BOOTLOADER
         systemResetToBootloader(BOOTLOADER_REQUEST_FLASH);
+#else
+        mspPort->pendingRequest = MSP_PENDING_NONE;
+#endif
         break;
 #endif
 
@@ -620,7 +628,7 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
             } else if ((evaluateNonMspData == MSP_EVALUATE_NON_MSP_DATA)
                        && !mspPortIsPeripheral(mspPort->port->identifier)) {
                 // evaluate the non-MSP data
-                if (c == serialConfig()->reboot_character) {
+                if (PLATFORM_SUPPORTS_SOFTWARE_BOOTLOADER && c == serialConfig()->reboot_character) {
                     mspPort->pendingRequest = MSP_PENDING_BOOTLOADER_ROM;
 #ifdef USE_CLI
                 } else if (c == '#') {
@@ -735,12 +743,13 @@ int mspSerialPush(serialPortIdentifier_e port, uint8_t cmd, uint8_t *data, int d
     return ret; // return the number of bytes written
 }
 
-uint32_t mspSerialTxBytesFree(void)
+// Room in the transmit buffer of an MSP port, or the least of all of them for SERIAL_PORT_ALL
+uint32_t mspSerialTxBytesFree(serialPortIdentifier_e port)
 {
     uint32_t ret = UINT32_MAX;
 
     for (mspPort_t *mspPort = mspPorts; mspPort < ARRAYEND(mspPorts); mspPort++) {
-        if (!mspPort->port) {
+        if (!mspPort->port || (port != SERIAL_PORT_ALL && mspPort->port->identifier != port)) {
             continue;
         }
 

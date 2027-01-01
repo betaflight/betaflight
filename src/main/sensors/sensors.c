@@ -70,7 +70,8 @@ const char * const lookupTableGyroHardware[GYRO_HARDWARE_COUNT] = {
     [GYRO_ICM42686P] = "ICM42686P",
     [GYRO_ICM56686] = "ICM56686",
     [GYRO_BMI423] = "BMI423",
-    [GYRO_VIRTUAL] = "VIRTUAL"
+    [GYRO_VIRTUAL] = "VIRTUAL",
+    [GYRO_ADIS1657X] = "ADIS1657X"
 };
 
 // sync with accelerationSensor_e
@@ -103,7 +104,8 @@ const char * const lookupTableAccHardware[ACC_HARDWARE_COUNT] = {
     [ACC_ICM42686P] = "ICM42686P",
     [ACC_ICM56686] = "ICM56686",
     [ACC_BMI423] = "BMI423",
-    [ACC_VIRTUAL] = "VIRTUAL"
+    [ACC_VIRTUAL] = "VIRTUAL",
+    [ACC_ADIS1657X] = "ADIS1657X"
 };
 
 // sync with baroSensor_e
@@ -139,9 +141,8 @@ const char * const lookupTableMagHardware[MAG_HARDWARE_COUNT] = {
     [MAG_IST8310] = "IST8310",
     [MAG_MMC560X] = "MMC560X",
     [MAG_QMC5883P] = "QMC5883P",
-#if ENABLE_DRONECAN
+    // always listed: the Configurator takes a name's position in the list as its value
     [MAG_DRONECAN] = "DRONECAN",
-#endif
     [MAG_BMM350] = "BMM350",
     [MAG_AK9916] = "AK9916",
 };
@@ -163,14 +164,16 @@ const char * const lookupTableRangefinderHardware[RANGEFINDER_HARDWARE_COUNT] = 
     [RANGEFINDER_NOOPLOOP_F] = "NOOPLOOP_F",
     [RANGEFINDER_NOOPLOOP_FP] = "NOOPLOOP_FP",
     [RANGEFINDER_NOOPLOOP_F2MINI] = "NOOPLOOP_F2MINI",
-    [RANGEFINDER_UPT1] = "UPT1"
+    [RANGEFINDER_UPT1] = "UPT1",
+    [RANGEFINDER_PB04] = "PB04"
 };
 
 // sync with opticalflowType_e
 const char * const lookupTableOpticalflowHardware[OPTICALFLOW_HARDWARE_COUNT] = {
     [OPTICALFLOW_NONE] = "NONE",
     [OPTICALFLOW_MT] = "MT",
-    [OPTICALFLOW_UPT1] = "UPT1"
+    [OPTICALFLOW_UPT1] = "UPT1",
+    [OPTICALFLOW_PB04] = "PB04"
 };
 
 // sync with pitotSensor_e
@@ -178,8 +181,10 @@ const char * const lookupTablePitotHardware[PITOT_HARDWARE_COUNT] = {
     [PITOT_DEFAULT] = "AUTO",
     [PITOT_NONE] = "NONE",
     [PITOT_MS4525] = "MS4525",
-#if ENABLE_DRONECAN
+    // always listed: the Configurator takes a name's position in the list as its value
     [PITOT_DRONECAN] = "DRONECAN",
+#if ENABLE_VIRTUAL_PITOT
+    [PITOT_VIRTUAL] = "VIRTUAL",
 #endif
 };
 

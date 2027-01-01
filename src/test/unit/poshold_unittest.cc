@@ -44,6 +44,7 @@ extern "C" {
 
     #include "rx/rx.h"
     #include "scheduler/scheduler.h"
+    #include "sensors/acceleration.h"
     #include "sensors/gyro.h"
 
     #include "pg/autopilot.h"

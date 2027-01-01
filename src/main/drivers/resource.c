@@ -124,6 +124,9 @@ static const char * const ownerNames[] = {
     [OWNER_CAN_TX] = "CAN_TX",
     [OWNER_CAN_RX] = "CAN_RX",
     [OWNER_CAN_SILENT] = "CAN_SILENT",
+    [OWNER_VTX_POWER_EX] = "VTX_POWER_EX",
+    [OWNER_HX711_SCK] = "HX711_SCK",
+    [OWNER_HX711_DOUT] = "HX711_DOUT",
     // Keep in sync with resourceOwner_e.
 };
 

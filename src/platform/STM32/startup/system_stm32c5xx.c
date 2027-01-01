@@ -72,6 +72,8 @@
 #include "stm32c5xx.h"
 #include <math.h>
 
+void systemProcessResetReason(void); // drivers/system.h
+
 /**
   * @}
   */
@@ -154,6 +156,11 @@ void SystemInit(void)
 
   /* Configure the Vector Table location -------------------------------------*/
   SCB_SetVTOR((uint32_t)(&__VECTOR_TABLE[0]));
+
+  // Act on a reset reason left in the persistent objects (e.g. jump to the
+  // ROM bootloader after a CLI `bl` / MSP DFU request), as G4/H5/H7 do from
+  // SystemInit. persistentObjectInit() has already run in Reset_Handler.
+  systemProcessResetReason();
 }
 
 /**

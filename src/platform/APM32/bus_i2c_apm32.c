@@ -102,13 +102,7 @@ bool i2cWrite(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t data)
         return false;
     }
 
-    HAL_StatusTypeDef status;
-
-    if (reg_ == 0xFF) {
-        status = DAL_I2C_Master_Transmit(pHandle ,addr_ << 1, &data, 1, I2C_TIMEOUT_SYS_TICKS);
-    } else {
-        status = DAL_I2C_Mem_Write(pHandle ,addr_ << 1, reg_, I2C_MEMADD_SIZE_8BIT, &data, 1, I2C_TIMEOUT_SYS_TICKS);
-    }
+    HAL_StatusTypeDef status = DAL_I2C_Mem_Write(pHandle, addr_ << 1, reg_, I2C_MEMADD_SIZE_8BIT, &data, 1, I2C_TIMEOUT_SYS_TICKS);
 
     if (status != DAL_OK) {
         return i2cHandleHardwareFailure(device);
