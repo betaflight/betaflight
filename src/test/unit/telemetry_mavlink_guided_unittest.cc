@@ -817,6 +817,9 @@ TEST_F(MavlinkGuidedTest, TakeoffWaitsUntilTheCraftCanFlyItself)
     positionControl = true;
     autopilotConfigMutable()->hoverThrottle = 0;
     EXPECT_EQ(command(MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, NAN, NAN, targetM), MAV_RESULT_DENIED);
+    // a value below the lowest fixed hover throttle is not a hover throttle either
+    autopilotConfigMutable()->hoverThrottle = AUTOPILOT_HOVER_THROTTLE_FIXED_MIN - 1;
+    EXPECT_EQ(command(MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, NAN, NAN, targetM), MAV_RESULT_DENIED);
     autopilotConfigMutable()->hoverThrottle = 1275;
     guidedAccepted = false;
     EXPECT_EQ(command(MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, NAN, NAN, targetM), MAV_RESULT_TEMPORARILY_REJECTED);
