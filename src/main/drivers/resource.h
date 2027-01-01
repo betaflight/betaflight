@@ -121,6 +121,8 @@ typedef enum {
     OWNER_CAN_RX,
     OWNER_CAN_SILENT,
     OWNER_VTX_POWER_EX,
+    OWNER_HX711_SCK,
+    OWNER_HX711_DOUT,
     OWNER_TOTAL_COUNT
 } resourceOwner_e;
 
