@@ -68,9 +68,11 @@ void pinioBoxUpdate(timeUs_t currentTimeUs)
 
 void pinioBoxTaskControl(void)
 {
+    // The mode conditions can change at any time. Do not check them here, because an output
+    // that is on when the task stops stays on.
     bool enableTask = false;
     for (int i = 0; i < PINIO_COUNT; i++) {
-        if (pinioBoxRuntimeConfig.boxId[i] != BOXID_NONE && isModeActivationConditionPresent(pinioBoxRuntimeConfig.boxId[i])) {
+        if (pinioBoxRuntimeConfig.boxId[i] != BOXID_NONE) {
             enableTask = true;
             break;
         }

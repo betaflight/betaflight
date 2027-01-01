@@ -1088,6 +1088,30 @@ rcdevice_unittest_SRC := \
 		$(USER_DIR)/io/rcdevice_cam.c \
 		$(USER_DIR)/pg/pg.c \
 
+piniobox_unittest_SRC := \
+		$(USER_DIR)/drivers/pinio.c \
+		$(USER_DIR)/io/piniobox.c
+
+piniobox_unittest_DEFINES := \
+		USE_PINIO= \
+		USE_PINIOBOX=
+
+pg_pinio_unittest_SRC := \
+		$(USER_DIR)/pg/pinio.c \
+		$(USER_DIR)/pg/piniobox.c
+
+# PB5 is the tag that DEFIO_TAG_MAKE() gives for port B, pin 5
+pg_pinio_unittest_DEFINES := \
+		USE_PINIO= \
+		USE_PINIOBOX= \
+		PINIO_COUNT=6 \
+		DEFIO_TAG__PB5=0x25 \
+		PINIO5_PIN=PB5 \
+		PINIO6_CONFIG=129 \
+		PINIO2_BOX=40 \
+		PINIO5_BOX=0 \
+		PINIO6_BOX=39
+
 pid_unittest_SRC :=  \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/filter.c \

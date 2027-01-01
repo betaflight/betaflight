@@ -1271,7 +1271,6 @@ bool testAltHoldActive = false;
 bool isAltHoldActive(void) { return testAltHoldActive; }
 float testVerticalVelocityCmS = 0.0f;
 float getAltitudeDerivativeControl(void) { return testVerticalVelocityCmS; }
-void pinioBoxTaskControl(void) {}
 
 bool usbCableIsInserted(void)
 {

@@ -36,8 +36,6 @@
 
 #include "fc/rc_controls.h"
 
-#include "io/piniobox.h"
-
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
 #include "pg/rx.h"
@@ -280,7 +278,4 @@ void analyzeModeActivationConditions(void)
             activeMacArray[activeMacCount++] = i;
         }
     }
-#if defined(USE_PINIOBOX) && !ENABLE_SIMULATOR_MULTITHREAD
-    pinioBoxTaskControl();
-#endif
 }

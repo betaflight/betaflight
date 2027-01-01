@@ -178,6 +178,4 @@ extern "C" {
     void pt1FilterInit(pt1Filter_t *, float) {}
     void pt1FilterUpdateCutoff(pt1Filter_t *, float) {}
     float pt1FilterApply(pt1Filter_t *, float input) { return input; }
-
-    void pinioBoxTaskControl(void) {}
 }

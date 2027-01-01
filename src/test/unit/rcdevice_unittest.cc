@@ -972,6 +972,5 @@ extern "C" {
     bool cmsInMenu;
     uint32_t resumeRefreshAt = 0;
     int getArmingDisableFlags(void) {return 0;}
-    void pinioBoxTaskControl(void) {}
     attitudeEulerAngles_t attitude = { { 0, 0, 0 } };
 }
