@@ -69,6 +69,10 @@ extern "C" {
 
 static void initOutput(uint8_t boxPermanentId, uint8_t config)
 {
+    // Do not keep the state of the test before
+    user1Active = false;
+    memset(pinLevel, 0, sizeof(pinLevel));
+
     pinioConfig_t pinioConfig = {};
     pinioBoxConfig_t pinioBoxConfig;
     memset(&pinioBoxConfig, PERMANENT_ID_NONE, sizeof(pinioBoxConfig));
@@ -90,6 +94,7 @@ static void runTask(void)
 
 TEST(PinioBoxTest, TaskIsOffWithoutBox)
 {
+    taskEnabled = true;
     initOutput(PERMANENT_ID_NONE, PINIO_CONFIG_MODE_OUT_PP);
     EXPECT_FALSE(taskEnabled);
 }
@@ -97,6 +102,7 @@ TEST(PinioBoxTest, TaskIsOffWithoutBox)
 // There is no mode condition in these tests: the output must follow the mode state without one
 TEST(PinioBoxTest, OutputFollowsMode)
 {
+    taskEnabled = false;
     initOutput(user1Box.permanentId, PINIO_CONFIG_MODE_OUT_PP);
     EXPECT_TRUE(taskEnabled);
 
