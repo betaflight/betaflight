@@ -619,6 +619,8 @@ TEST_F(FlightPlanRescueTest, HeldRescueRestagesAfterFixLossInsteadOfStartingStor
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
 
     stateFlags &= ~GPS_FIX;
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(g_emergencyDescentActive);
     flightPlanNavDisengage();
     EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
@@ -652,6 +654,7 @@ TEST_F(FlightPlanRescueTest, HeldRescueDoesNotAddAnotherClimbAfterGpsLoss)
         g_stubMaxAltitudeCm = altitudeCm;
         g_stubAltitudeCm = altitudeCm;
         stateFlags &= ~GPS_FIX;
+        EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
         flightPlanNavDisengage();
         EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
         stateFlags |= GPS_FIX;
@@ -671,6 +674,45 @@ TEST_F(FlightPlanRescueTest, HeldRescueDoesNotAddAnotherClimbAfterGpsLoss)
     ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavEngage();
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 22.0f, 0.01f);
+}
+
+TEST_F(FlightPlanRescueTest, FixLossOnSwitchTakeoverKeepsFailsafeReturnAltitude)
+{
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(false, true, g_stubMicros));
+    flightPlanNavEngage();
+    ASSERT_NEAR(g_lastTarget.targetEfM.z, 10.0f, 0.01f);
+
+    gpsSol.llh.altCm = GPS_home_llh.altCm + 1000;
+    g_stubMaxAltitudeCm = 1000;
+    g_stubAltitudeCm = 1000;
+    stateFlags &= ~GPS_FIX;
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavDisengage();
+
+    stateFlags |= GPS_FIX;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    EXPECT_NEAR(g_lastTarget.targetEfM.z, 10.0f, 0.01f);
+}
+
+TEST_F(FlightPlanRescueTest, FixLossDuringLandingStartsDescentBeforeDisengagement)
+{
+    gpsSol.llh.lon = metresToLonUnits(3);
+    g_stubEstimate.position.v[ENU_E] = 300.0f;
+    ASSERT_TRUE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    flightPlanNavEngage();
+    triggerReached();
+    ASSERT_EQ(FP_NAV_LANDING, flightPlanNavGetState());
+
+    stateFlags &= ~GPS_FIX;
+    EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
+    EXPECT_TRUE(g_emergencyDescentActive);
+    flightPlanNavDisengage();
+    EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
+
+    flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
+    EXPECT_FALSE(g_emergencyDescentActive);
 }
 
 TEST_F(FlightPlanRescueTest, FixLossWhileWaitingForEngagementStartsDescent)
@@ -744,8 +786,10 @@ TEST_F(FlightPlanRescueTest, StalledRescueWaitsForSwitchRelease)
     flightPlanNavUpdate(g_stubMicros);
     ASSERT_EQ(FP_ABORT_STALLED, flightPlanNavGetAbortReason());
 
+    stateFlags &= ~GPS_FIX;
     EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     flightPlanNavDisengage();
+    stateFlags |= GPS_FIX;
     EXPECT_FALSE(flightPlanNavUpdateRescueSwitch(true, false, g_stubMicros));
     EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
     flightPlanNavUpdateRescueSwitch(false, false, g_stubMicros);
