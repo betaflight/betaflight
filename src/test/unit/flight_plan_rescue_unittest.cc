@@ -664,6 +664,29 @@ TEST_F(FlightPlanRescueTest, GuidedPlanReplacesAFlyingRescueOnceItHasAHeading)
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
 }
 
+TEST_F(FlightPlanRescueTest, GeofenceLeavesARescueThatReplacedAGuidedPlanAlone)
+{
+    autopilotConfigMutable()->maxDistanceFromHomeM = 100;
+    autopilotConfigMutable()->geofenceAction = AP_GEOFENCE_LAND;
+    waypoint_t hold = {};
+    hold.latitude = 10000;
+    hold.altitude = 12000;
+    hold.type = WAYPOINT_TYPE_HOLD;
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    flightPlanNavEngage();
+    GPS_distanceToHome = 90;
+    g_stubMicros += 10'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_TRUE(flightPlanNavIsGuided());
+
+    ASSERT_TRUE(flightPlanNavStageRescuePlan());
+    GPS_distanceToHome = 150;
+    g_stubMicros += 10'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive());
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+}
+
 TEST_F(FlightPlanRescueTest, MissionStartReplacesAFlyingRescue)
 {
     addWaypoint(10000, 0, 12000, WAYPOINT_TYPE_FLYOVER);

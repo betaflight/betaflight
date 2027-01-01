@@ -341,6 +341,9 @@ TEST_F(MavlinkGuidedTest, HeartbeatReportsGuidedTakeoffAndLand)
     hb = heartbeat();
     EXPECT_EQ(hb.custom_mode, (uint32_t)MODE_LAND);
     EXPECT_TRUE(hb.base_mode & MAV_MODE_FLAG_GUIDED_ENABLED);
+
+    navGuided = false;      // a wing's geofence landing
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_LAND);
 }
 
 TEST_F(MavlinkGuidedTest, PauseReportsHoldUntilAnotherGuidedCommand)
