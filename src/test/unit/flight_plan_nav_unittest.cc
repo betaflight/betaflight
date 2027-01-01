@@ -1332,6 +1332,30 @@ TEST_F(FlightPlanNavTest, DisarmAndNewMissionRestartAtFirstWaypoint)
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
 }
 
+TEST_F(FlightPlanNavTest, MissionThatEndsWithModifiersCompletesAtItsLastFlownWaypoint)
+{
+    for (const waypointType_e modifier : { WAYPOINT_TYPE_DELAY, WAYPOINT_TYPE_ALT_CHANGE, WAYPOINT_TYPE_YAW_RATE }) {
+        SCOPED_TRACE(modifier);
+        flightPlanNavDisengage();
+        flightPlanConfigMutable()->waypointCount = 0;
+        flightPlanNavMissionChanged();
+        addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 15000, modifier);
+        addWaypoint(0, 0, 15000, modifier);
+
+        flightPlanNavEngage();
+        arriveAtWaypoint();
+        arriveAtWaypoint();
+        ASSERT_TRUE(flightPlanNavIsMissionComplete());
+        EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+
+        ASSERT_TRUE(flightPlanNavSetCurrentIndex(flightPlanNavGetCurrentIndex()));
+        EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+        EXPECT_FALSE(flightPlanNavIsMissionComplete());
+    }
+}
+
 TEST_F(FlightPlanNavTest, DisarmMidMissionRestartsAtFirstWaypointBeforeTheModeDrops)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
@@ -1686,6 +1710,36 @@ TEST_F(FlightPlanNavTest, StartMissionWhileIdleChoosesFirstLeg)
     EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
 }
 
+TEST_F(FlightPlanNavTest, ContinueMissionStartsWhereTheMissionWasLeft)
+{
+    addWaypoint(1000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(2000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(1));
+    EXPECT_TRUE(flightPlanNavContinueMission());
+    EXPECT_TRUE(flightPlanNavIsFlyingMission());
+    flightPlanNavEngage();
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 1);
+}
+
+TEST_F(FlightPlanNavTest, ContinueMissionNeedsAMission)
+{
+    EXPECT_FALSE(flightPlanNavContinueMission());
+    EXPECT_FALSE(flightPlanNavIsFlyingMission());
+}
+
+TEST_F(FlightPlanNavTest, TheMissionRevisionChangesWithTheMissionAndItsCurrentItem)
+{
+    addWaypoint(1000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(2000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    const uint8_t first = flightPlanNavGetMissionRevision();
+    EXPECT_EQ(flightPlanNavGetMissionRevision(), first);
+    flightPlanNavMissionChanged();      // the current item stays 0
+    const uint8_t second = flightPlanNavGetMissionRevision();
+    EXPECT_NE(second, first);
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(1));
+    EXPECT_NE(flightPlanNavGetMissionRevision(), second);
+}
+
 TEST_F(FlightPlanNavTest, SetCurrentWhileGuidedMovesWhereTheMissionResumes)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
@@ -1864,6 +1918,79 @@ TEST_F(FlightPlanNavTest, YawRateCapClearsOnDisengageAndEngage)
 
     flightPlanNavDisengage();
     EXPECT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);
+}
+
+class FlightPlanNavYawRateJumpTest : public FlightPlanNavTest {
+protected:
+    // Two rates before the last waypoint, so that a jump must select the correct one.
+    void addYawRatePlan(void)
+    {
+        addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE, 45);
+        addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE, 90);
+        addWaypoint(50, 60, 15000, WAYPOINT_TYPE_FLYOVER);
+        addWaypoint(70, 80, 15000, WAYPOINT_TYPE_FLYOVER);
+    }
+};
+
+TEST_F(FlightPlanNavYawRateJumpTest, SetCurrentIndexInFlightUsesTheYawRateBeforeTheIndex)
+{
+    addYawRatePlan();
+    flightPlanNavEngage();
+    ASSERT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(5));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 5);
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 90.0f);
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(2));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(0));
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);
+}
+
+TEST_F(FlightPlanNavYawRateJumpTest, SetCurrentIndexAfterCompletionUsesTheYawRateBeforeTheIndex)
+{
+    addWaypoint(0, 0, 0, WAYPOINT_TYPE_YAW_RATE, 45);
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+    flightPlanNavEngage();
+    arriveAtWaypoint();
+    arriveAtWaypoint();
+    ASSERT_TRUE(flightPlanNavIsMissionComplete());
+
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(2));
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+}
+
+TEST_F(FlightPlanNavYawRateJumpTest, SetCurrentIndexWhileIdleOrGuidedUsesTheYawRateBeforeTheIndex)
+{
+    addYawRatePlan();
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(2));
+    flightPlanNavEngage();
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+
+    const waypoint_t hold = makeWaypoint(0, 0, 12000, WAYPOINT_TYPE_HOLD, 0, UINT16_MAX);
+    ASSERT_TRUE(flightPlanNavSetGuidedPlan(&hold, 1, 0.0f));
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(4));
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 0.0f);    // the guided plan has no limit
+    ASSERT_TRUE(flightPlanNavResumeMission());
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 90.0f);
+}
+
+TEST_F(FlightPlanNavYawRateJumpTest, StartMissionUsesTheYawRateBeforeTheIndex)
+{
+    addYawRatePlan();
+    ASSERT_TRUE(flightPlanNavStartMission(2));
+    flightPlanNavEngage();
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 45.0f);
+
+    ASSERT_TRUE(flightPlanNavStartMission(4));
+    EXPECT_FLOAT_EQ(g_yawRateLimitDps, 90.0f);
 }
 
 // --- Injected runtime plans ---
@@ -2190,6 +2317,30 @@ TEST_F(FlightPlanNavSafetyTest, EstimatorInvalidAbortsMission)
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
     EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_ESTIMATOR);
     EXPECT_GE(g_clearTargetCalls, 1);
+}
+
+// The aborted leg starts again, with the altitude its ALT_CHANGE gave it.
+TEST_F(FlightPlanNavSafetyTest, ContinueMissionFliesTheAbortedLegAgain)
+{
+    addWaypoint(1000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    addWaypoint(0, 0, 18000, WAYPOINT_TYPE_ALT_CHANGE);
+    addWaypoint(200000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+    ASSERT_TRUE(flightPlanNavSetCurrentIndex(1));
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    const float legAltitude = g_lastTarget.targetEfM.z;
+    g_stubValidXY = false;
+    flightPlanNavUpdate(g_stubMicros + 10'000);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+
+    g_stubValidXY = true;
+    EXPECT_TRUE(flightPlanNavContinueMission());
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+    EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_NONE);
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 2);
+    EXPECT_FLOAT_EQ(g_lastTarget.targetEfM.z, legAltitude);
 }
 
 TEST_F(FlightPlanNavSafetyTest, NoProgressForStallWindowAborts)
