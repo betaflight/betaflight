@@ -440,6 +440,10 @@ void rcdeviceReceive(timeUs_t currentTimeUs)
 
             if (respCtx->result == RCDEVICE_RESP_SUCCESS) {
                 rcdeviceRespCtxQueueShift(&waitingResponseQueue);
+            } else {
+                // a bad response is discarded whole: start again at the next header byte
+                // rather than appending whatever follows to a full buffer
+                respCtx->recvRespLen = 0;
             }
         }
     }
