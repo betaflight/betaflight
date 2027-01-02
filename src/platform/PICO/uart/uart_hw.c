@@ -24,13 +24,17 @@
 
 #ifdef USE_UART
 
+#include "build/atomic.h"
+
 #include "drivers/io.h"
+#include "drivers/nvic.h"
 #include "drivers/serial.h"
 #include "drivers/serial_uart.h"
 #include "drivers/serial_impl.h"
 #include "drivers/serial_uart_impl.h"
 #include "hardware/irq.h"
 
+#include "platform/multicore.h"
 #include "serial_uart_pico.h"
 
 const uartHardware_t uartHardware[UARTDEV_COUNT] = {
@@ -222,12 +226,16 @@ static void uartIrqHandler_hw(uartPort_t *s)
 
 static void on_uart0(void)
 {
-    uartIrqHandler_hw(&uartDevice[UARTDEV_0].port);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        uartIrqHandler_hw(&uartDevice[UARTDEV_0].port);
+    }
 }
 
 static void on_uart1(void)
 {
-    uartIrqHandler_hw(&uartDevice[UARTDEV_1].port);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        uartIrqHandler_hw(&uartDevice[UARTDEV_1].port);
+    }
 }
 
 bool serialUART_hw(uartPort_t *s, uint32_t baudRate, portMode_e mode, portOptions_e options,
@@ -279,7 +287,7 @@ bool serialUART_hw(uartPort_t *s, uint32_t baudRate, portMode_e mode, portOption
 
     bprintf("serialUART_hw: set exclusive handler and enable for irqn %d", hardware->irqn);
     irq_set_exclusive_handler(hardware->irqn, hardware->irqn == UART0_IRQ ? on_uart0 : on_uart1);
-    irq_set_enabled(hardware->irqn, true);
+    multicoreEnablePeripheralIrq(hardware->irqn);
 
     s->port.rxBuffer = hardware->rxBuffer;
     s->port.txBuffer = hardware->txBuffer;
@@ -334,15 +342,15 @@ void uartEnableTxInterrupt_hw(uartPort_t *uartPort)
     uart_inst_t *uartInstance = UART_INST(uartPort->USARTx);
     uart_hw_t *uartHw = uart_get_hw(uartInstance);
 
-    // Temporarily disable TX interrupt mask to avoid irq handler calling sendBufferToUART at the same time.
-    hw_clear_bits(&(uartHw->imsc), UART_UARTIMSC_TXIM_BITS);
+    // Masking the TX interrupt would not wait for a handler already running on the other core
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        // Fill the TX FIFO. Any remainder is sent on interrupts generated when the FIFO fullness drops below a threshold level.
+        sendBufferToUART(uartPort);
 
-    // Fill the TX FIFO. Any remainder is sent on interrupts generated when the FIFO fullness drops below a threshold level.
-    sendBufferToUART(uartPort);
-
-    // Enable "tx emptying" interrupts.
-    hw_set_bits(&(uartHw->imsc), UART_UARTIMSC_TXIM_BITS);
-    hw_write_masked(&(uartHw->ifls), 0, UART_UARTIFLS_TXIFLSEL_BITS); // threshold = 1/8 full as per uart_set_irqs_enabled in pico sdk.
+        // Enable "tx emptying" interrupts.
+        hw_set_bits(&(uartHw->imsc), UART_UARTIMSC_TXIM_BITS);
+        hw_write_masked(&(uartHw->ifls), 0, UART_UARTIFLS_TXIFLSEL_BITS); // threshold = 1/8 full as per uart_set_irqs_enabled in pico sdk.
+    }
 }
 
 #endif

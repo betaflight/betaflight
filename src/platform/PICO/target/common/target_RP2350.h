@@ -27,6 +27,10 @@
 //#define USE_MULTICORE
 //#define ENABLE_MULTICORE_INIT
 
+#if defined(USE_MULTICORE) && !defined(ENABLE_ATOMIC_CORE_LOCK)
+#define ENABLE_ATOMIC_CORE_LOCK 1
+#endif
+
 #define USE_UART0
 #define USE_UART1
 #define USE_PIOUART0

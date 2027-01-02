@@ -961,6 +961,10 @@ extern struct linker_symbol __fontdata_end;
 #error "HX711 needs GPIO and is not supported on hosted builds"
 #endif
 
+#if !defined(ENABLE_ATOMIC_CORE_LOCK)
+#define ENABLE_ATOMIC_CORE_LOCK 0
+#endif
+
 #if !defined(ENABLE_OVERCLOCK_336_MHZ)
 #define ENABLE_OVERCLOCK_336_MHZ 0
 #endif

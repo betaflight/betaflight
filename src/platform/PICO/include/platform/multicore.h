@@ -37,3 +37,6 @@ void multicoreStart(void);
 void multicoreStop(void);
 void multicoreExecute(core1_func_t *func);
 void multicoreExecuteBlocking(core1_func_t *func);
+
+// Enable a peripheral interrupt on the core that services them, whichever core is calling
+void multicoreEnablePeripheralIrq(uint irqn);
