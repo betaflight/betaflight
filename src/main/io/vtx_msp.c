@@ -87,7 +87,9 @@ static serialPortIdentifier_e mspVtxPort(void)
     const serialPortIdentifier_e port = vtxSettingsConfig()->vtx_uart;
 
 #if defined(USE_OSD) && defined(USE_MSP_DISPLAYPORT)
-    if (port == SERIAL_PORT_NONE && osdConfig()->displayPortDevice == OSD_DISPLAYPORT_DEVICE_MSP) {
+    if (port == SERIAL_PORT_NONE &&
+        (osdConfig()->displayPortDevice == OSD_DISPLAYPORT_DEVICE_MSP ||
+         osdConfig()->displayPortDevice == OSD_DISPLAYPORT_DEVICE_AUTO)) {
         return osdConfig()->osd_uart;
     }
 #endif
