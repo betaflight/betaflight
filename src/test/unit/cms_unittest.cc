@@ -48,6 +48,7 @@ extern "C" {
     const void *cmsMenuBack(displayPort_t *pDisplay);
     uint16_t cmsHandleKey(displayPort_t *pDisplay, uint8_t key);
     extern CMS_Menu *currentMenu;    // Points to top entry of the current page
+    int64_t cmsStepValue(int64_t value, int64_t min, int64_t max, int64_t step, cms_key_e key);
 }
 
 #include "unittest_macros.h"
@@ -170,4 +171,37 @@ void unsetArmingDisabled(armingDisableFlags_e flag) { UNUSED(flag); }
 bool IS_RC_MODE_ACTIVE(boxId_e) { return false; }
 void setRebootRequired(void) {}
 bool getRebootRequired(void) { return false; }
+}
+
+TEST(CMSUnittest, TestCmsStepValueInRange)
+{
+    EXPECT_EQ(105, cmsStepValue(100, 0, 200, 5, CMS_KEY_RIGHT));
+    EXPECT_EQ(95, cmsStepValue(100, 0, 200, 5, CMS_KEY_LEFT));
+}
+
+TEST(CMSUnittest, TestCmsStepValueClampsToLimits)
+{
+    // A step past a limit stops at the limit
+    EXPECT_EQ(200, cmsStepValue(198, 0, 200, 5, CMS_KEY_RIGHT));
+    EXPECT_EQ(0, cmsStepValue(3, 0, 200, 5, CMS_KEY_LEFT));
+    EXPECT_EQ(INT8_MIN, cmsStepValue(-125, INT8_MIN, INT8_MAX, 5, CMS_KEY_LEFT));
+    EXPECT_EQ(INT32_MIN, cmsStepValue(INT32_MIN + 1, INT32_MIN, INT32_MAX, 10, CMS_KEY_LEFT));
+    EXPECT_EQ(UINT32_MAX, cmsStepValue(UINT32_MAX - 1, 0, UINT32_MAX, 10, CMS_KEY_RIGHT));
+    EXPECT_EQ(0, cmsStepValue(0, 0, UINT32_MAX, 1, CMS_KEY_LEFT));
+    // A value from the CLI outside the CMS range moves to the CMS limit
+    EXPECT_EQ(300, cmsStepValue(350, 0, 300, 1, CMS_KEY_RIGHT));
+}
+
+TEST(CMSUnittest, TestCmsStepValueStepZeroIsReadOnly)
+{
+    EXPECT_EQ(4800, cmsStepValue(4800, 0, 0, 0, CMS_KEY_RIGHT));
+    EXPECT_EQ(4800, cmsStepValue(4800, 0, 0, 0, CMS_KEY_LEFT));
+}
+
+TEST(CMSUnittest, TestCmsStepValueStoresInFieldType)
+{
+    // The simplified tuning case: 3 - 5 must not wrap to 254 in a uint8_t
+    uint8_t value = 3;
+    value = cmsStepValue(value, 0, 200, 5, CMS_KEY_LEFT);
+    EXPECT_EQ(0, value);
 }

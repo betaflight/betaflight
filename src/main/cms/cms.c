@@ -1041,6 +1041,19 @@ const void *cmsMenuExit(displayPort_t *pDisplay, const void *ptr)
     return NULL;
 }
 
+// Step a CMS value for one LEFT or RIGHT key press and keep the result in [min, max].
+// A step of 0 marks a read-only display row, so the value does not change.
+STATIC_UNIT_TESTED int64_t cmsStepValue(int64_t value, int64_t min, int64_t max, int64_t step, cms_key_e key)
+{
+    if (step == 0) {
+        return value;
+    }
+    if (key == CMS_KEY_RIGHT) {
+        return MIN(value + step, max);
+    }
+    return MAX(value - step, min);
+}
+
 // Stick/key detection and key codes
 
 #define CMS_STICK_DEFLECTION 0.5f
@@ -1201,15 +1214,7 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
             if (p->data) {
                 OSD_UINT8_t *ptr = p->data;
                 const uint16_t previousValue = *ptr->val;
-                if (key == CMS_KEY_RIGHT) {
-                    if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
-                    }
-                } else {
-                    if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
-                    }
-                }
+                *ptr->val = cmsStepValue(*ptr->val, ptr->min, ptr->max, ptr->step, key);
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
                 if ((p->flags & REBOOT_REQUIRED) && (*ptr->val != previousValue)) {
                     setRebootRequired();
@@ -1248,15 +1253,7 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
             if (p->data) {
                 OSD_INT8_t *ptr = p->data;
                 const int8_t previousValue = *ptr->val;
-                if (key == CMS_KEY_RIGHT) {
-                    if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
-                    }
-                } else {
-                    if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
-                    }
-                }
+                *ptr->val = cmsStepValue(*ptr->val, ptr->min, ptr->max, ptr->step, key);
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
                 if ((p->flags & REBOOT_REQUIRED) && (*ptr->val != previousValue)) {
                     setRebootRequired();
@@ -1271,15 +1268,7 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
             if (p->data) {
                 OSD_UINT16_t *ptr = p->data;
                 const uint16_t previousValue = *ptr->val;
-                if (key == CMS_KEY_RIGHT) {
-                    if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
-                    }
-                } else {
-                    if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
-                    }
-                }
+                *ptr->val = cmsStepValue(*ptr->val, ptr->min, ptr->max, ptr->step, key);
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
                 if ((p->flags & REBOOT_REQUIRED) && (*ptr->val != previousValue)) {
                     setRebootRequired();
@@ -1294,15 +1283,7 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
             if (p->data) {
                 OSD_INT16_t *ptr = p->data;
                 const int16_t previousValue = *ptr->val;
-                if (key == CMS_KEY_RIGHT) {
-                    if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
-                    }
-                } else {
-                    if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
-                    }
-                }
+                *ptr->val = cmsStepValue(*ptr->val, ptr->min, ptr->max, ptr->step, key);
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
                 if ((p->flags & REBOOT_REQUIRED) && (*ptr->val != previousValue)) {
                     setRebootRequired();
@@ -1317,15 +1298,7 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
             if (p->data) {
                 OSD_UINT32_t *ptr = p->data;
                 const uint32_t previousValue = *ptr->val;
-                if (key == CMS_KEY_RIGHT) {
-                    if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
-                    }
-                } else {
-                    if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
-                    }
-                }
+                *ptr->val = cmsStepValue(*ptr->val, ptr->min, ptr->max, ptr->step, key);
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
                 if ((p->flags & REBOOT_REQUIRED) && (*ptr->val != previousValue)) {
                     setRebootRequired();
@@ -1340,15 +1313,7 @@ STATIC_UNIT_TESTED uint16_t cmsHandleKey(displayPort_t *pDisplay, cms_key_e key)
             if (p->data) {
                 OSD_INT32_t *ptr = p->data;
                 const int32_t previousValue = *ptr->val;
-                if (key == CMS_KEY_RIGHT) {
-                    if (*ptr->val < ptr->max) {
-                        *ptr->val += ptr->step;
-                    }
-                } else {
-                    if (*ptr->val > ptr->min) {
-                        *ptr->val -= ptr->step;
-                    }
-                }
+                *ptr->val = cmsStepValue(*ptr->val, ptr->min, ptr->max, ptr->step, key);
                 SET_PRINTVALUE(runtimeEntryFlags[currentCtx.cursorRow]);
                 if ((p->flags & REBOOT_REQUIRED) && (*ptr->val != previousValue)) {
                     setRebootRequired();
