@@ -46,6 +46,7 @@
 
 #include "flight/pid.h"
 #include "flight/pid_init.h"
+#include "flight/psas_trimming.h"
 #include "config/simplified_tuning.h"
 
 #include "io/beeper.h"
@@ -242,6 +243,10 @@ static const adjustmentConfig_t defaultAdjustmentConfigs[ADJUSTMENT_FUNCTION_COU
         .adjustmentFunction = ADJUSTMENT_BATTERY_PROFILE,
         .mode = ADJUSTMENT_MODE_SELECT,
         .data = { .switchPositions = BATTERY_PROFILE_COUNT }
+    }, {
+        .adjustmentFunction = ADJUSTMENT_PSAS_TRIMMING,
+        .mode = ADJUSTMENT_MODE_SELECT,
+        .data = { .switchPositions = 3 }
     }
 };
 
@@ -280,6 +285,7 @@ static const char * const adjustmentLabels[] = {
     "LED DIMMER",
     "SLIDER MASTER MULTIPLIER",
     "BATTERY PROFILE",
+    "PSAS TRIMMING",
 };
 
 static int adjustmentRangeNameIndex = 0;
@@ -586,6 +592,7 @@ static uint8_t applySelectAdjustment(adjustmentFunction_e adjustmentFunction, ui
     case ADJUSTMENT_RATE_PROFILE:
         if (getCurrentControlRateProfileIndex() != position) {
             changeControlRateProfile(position);
+            updateMaxRcRate();
             blackboxLogInflightAdjustmentEvent(ADJUSTMENT_RATE_PROFILE, position);
 
             beeps = position + 1;
@@ -625,7 +632,7 @@ static uint8_t applySelectAdjustment(adjustmentFunction_e adjustmentFunction, ui
             int scaleFactor = constrain((adjustmentScale > 0) ? adjustmentScale : 125, 0, 250); // Use adjustmentScale (default to 125 = 1.25x if not set)
             int delta = (position - centerPosition) * scaleFactor / 100; // Scale by dividing by 100
             int newValue = constrain(baseMultiplier + delta, 20, 200);
-            
+
             // Apply PID update immediately if changed
             if (newValue != currentPidProfile->simplified_master_multiplier) {
                 currentPidProfile->simplified_master_multiplier = newValue;
@@ -668,6 +675,14 @@ static uint8_t applySelectAdjustment(adjustmentFunction_e adjustmentFunction, ui
         }
 #endif
         break;
+    case ADJUSTMENT_PSAS_TRIMMING:
+#if ENABLE_PSAS
+    if (getPsasTrimmingRequestedState() != position) {
+        setPsasTrimmingState(position);
+        blackboxLogInflightAdjustmentEvent(ADJUSTMENT_PSAS_TRIMMING, position);
+    }
+#endif
+    break;
 
     default:
         break;
@@ -789,6 +804,7 @@ static void processStepwiseAdjustments(controlRateConfig_t *controlRateConfig, c
             setConfigDirty();
 
             pidInitConfig(currentPidProfile);
+            updateMaxRcRate();
 
             adjustmentState->ready = false;
 
@@ -848,6 +864,7 @@ static void processContinuosAdjustments(controlRateConfig_t *controlRateConfig)
                         setConfigDirtyIfNotPermanent(&adjustmentRange->range);
 
                         pidInitConfig(currentPidProfile);
+                        updateMaxRcRate();
                     }
                 }
 #if defined(USE_OSD) && defined(USE_OSD_ADJUSTMENTS)

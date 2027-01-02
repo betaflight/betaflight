@@ -24,6 +24,8 @@
 #include "drivers/io_types.h"
 #include "drivers/servo_impl.h"
 
+#define SERVO_MIXER_INPUT_RANGE 500
+
 // These must be consecutive, see 'reversedSources'
 enum {
     INPUT_STABILIZED_ROLL = 0,

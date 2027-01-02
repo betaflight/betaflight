@@ -632,8 +632,114 @@ bool shouldUpdateSmoothing(void)
     return false;
 }
 
+#if ENABLE_PSAS
+static float unlimitedSetpoint[XYZ_AXIS_COUNT];
+
+float getStickDeflectionWithCurves(int axis)
+{
+    return unlimitedSetpoint[axis] / MAX(getMaxRcRate(axis), 1.0f);
+}
+
+STATIC_UNIT_TESTED float computeUnlimitedSetpoint(int axis, float angleRate)
+{
+    // PSAS mixes the pilot yaw stick, also while the autopilot sets the yaw rate.
+    // rcDeflection is zeroed under autopilot, so use rcCommand directly for yaw.
+    if (axis == FD_YAW && yawFromAutopilot) {
+        const float rcCommandf = rcCommand[axis];
+        return applyRates(axis, rcCommandf, fabsf(rcCommandf));
+    }
+    return angleRate;
+}
+
+STATIC_UNIT_TESTED __attribute__((unused)) void setYawFromAutopilotForTest(bool value)
+{
+    yawFromAutopilot = value;
+}
+
+STATIC_UNIT_TESTED __attribute__((unused)) void setApplyRatesForTest(float (*fn)(const int axis, float rcCommandf, float rcCommandfAbs))
+{
+    applyRates = fn;
+}
+
+static void refreshUnlimitedSetpoint(void)
+{
+    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
+        // No new RC data: derive angleRate from the current deflection.
+        // For yaw under autopilot rcDeflection is zero, so fall back to
+        // rcCommand via computeUnlimitedSetpoint().
+        const float rcCommandf = rcDeflection[axis];
+        const float angleRate = applyRates(axis, rcCommandf, fabsf(rcCommandf));
+        unlimitedSetpoint[axis] = computeUnlimitedSetpoint(axis, angleRate);
+    }
+}
+#endif
+
+// Signature of the rate-curve settings used to compute maxRcRate.
+// Generic edits (MSP2_CLI_SETTING, CLI `set`) change the active rate profile
+// without calling initRcProcessing() or the AUX adjustment paths, so the
+// cached maxRcRate can go stale. Comparing this signature on each new RC
+// frame lets us refresh the normalization before PSAS consumes it.
+typedef struct {
+    uint8_t ratesType;
+    uint8_t quickRatesRcExpo;
+    uint8_t rcRates[XYZ_AXIS_COUNT];
+    uint8_t rates[XYZ_AXIS_COUNT];
+    uint8_t rcExpo[XYZ_AXIS_COUNT];
+} rateCurveSignature_t;
+
+static rateCurveSignature_t lastRateCurveSignature;
+static bool rateCurveSignatureValid = false;
+
+static void captureRateCurveSignature(rateCurveSignature_t *sig)
+{
+    const controlRateConfig_t *p = currentControlRateProfile;
+    sig->ratesType = (uint8_t)p->rates_type;
+    sig->quickRatesRcExpo = p->quickRatesRcExpo;
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        sig->rcRates[axis] = p->rcRates[axis];
+        sig->rates[axis] = p->rates[axis];
+        sig->rcExpo[axis] = p->rcExpo[axis];
+    }
+}
+
+static bool rateCurveChanged(void)
+{
+    rateCurveSignature_t sig;
+    captureRateCurveSignature(&sig);
+    if (rateCurveSignatureValid && memcmp(&sig, &lastRateCurveSignature, sizeof(sig)) == 0) {
+        return false;
+    }
+    return true;
+}
+
+static void selectApplyRates(void)
+{
+    switch (currentControlRateProfile->rates_type) {
+    case RATES_TYPE_BETAFLIGHT:
+    default:
+        applyRates = applyBetaflightRates;
+        break;
+    case RATES_TYPE_RACEFLIGHT:
+        applyRates = applyRaceFlightRates;
+        break;
+    case RATES_TYPE_KISS:
+        applyRates = applyKissRates;
+        break;
+    case RATES_TYPE_ACTUAL:
+        applyRates = applyActualRates;
+        break;
+    case RATES_TYPE_QUICK:
+        applyRates = applyQuickRates;
+        break;
+    }
+}
+
 FAST_CODE void processRcCommand(void)
 {
+    if (rateCurveChanged()) {
+        selectApplyRates();
+        updateMaxRcRate();
+    }
     bool updateSmoothing = false;
     if (isRxDataNew) {
         updateSmoothing = shouldUpdateSmoothing() || areSmoothingCutoffsPending;
@@ -677,6 +783,10 @@ FAST_CODE void processRcCommand(void)
 
                 angleRate = applyRates(axis, rcCommandf, rcCommandfAbs);
             }
+
+#if ENABLE_PSAS
+            unlimitedSetpoint[axis] = computeUnlimitedSetpoint(axis, angleRate);
+#endif
 
             rawSetpoint[axis] = constrainf(angleRate, -1.0f * currentControlRateProfile->rate_limit[axis], 1.0f * currentControlRateProfile->rate_limit[axis]);
             DEBUG_SET(DEBUG_ANGLERATE, axis, angleRate);  //!< [index:0..2] Setpoint Rate ({roll|pitch|yaw}) [unit:dps]
@@ -824,6 +934,18 @@ static float quadraticBezier(float x, float p0x, float p1x, float p2x, float p0y
     return (1.0f - t) * (1.0f - t) * p0y + 2.0f * (1.0f - t) * t * p1y + t * t * p2y;
 }
 
+void updateMaxRcRate(void)
+{
+    for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
+        maxRcRate[i] = applyRates(i, 1.0f, 1.0f);
+    }
+#if ENABLE_PSAS
+    refreshUnlimitedSetpoint();
+#endif
+    captureRateCurveSignature(&lastRateCurveSignature);
+    rateCurveSignatureValid = true;
+}
+
 void initRcProcessing(void)
 {
     float thrMid   = currentControlRateProfile->thrMid8   / 100.0f;  // normalized x coordinate for hover point
@@ -866,24 +988,7 @@ void initRcProcessing(void)
         lookupThrottleRC[i] = y;
     }
 
-    switch (currentControlRateProfile->rates_type) {
-    case RATES_TYPE_BETAFLIGHT:
-    default:
-        applyRates = applyBetaflightRates;
-        break;
-    case RATES_TYPE_RACEFLIGHT:
-        applyRates = applyRaceFlightRates;
-        break;
-    case RATES_TYPE_KISS:
-        applyRates = applyKissRates;
-        break;
-    case RATES_TYPE_ACTUAL:
-        applyRates = applyActualRates;
-        break;
-    case RATES_TYPE_QUICK:
-        applyRates = applyQuickRates;
-        break;
-    }
+    selectApplyRates();
 
 #ifdef USE_RC_SMOOTHING_FILTER
     rcSmoothingData.debugAxis = rxConfig()->rc_smoothing_debug_axis;
@@ -907,7 +1012,6 @@ void initRcProcessing(void)
 #endif // USE_FEEDFORWARD
 
     for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
-        maxRcRate[i] = applyRates(i, 1.0f, 1.0f);
 #ifdef USE_FEEDFORWARD
         feedforwardSmoothed[i] = 0.0f;
         feedforwardRaw[i] = 0.0f;
@@ -916,6 +1020,8 @@ void initRcProcessing(void)
         }
 #endif // USE_FEEDFORWARD
     }
+
+    updateMaxRcRate();
 
 #ifdef USE_YAW_SPIN_RECOVERY
     const int maxYawRate = (int)maxRcRate[FD_YAW];

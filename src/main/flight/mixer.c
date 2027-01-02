@@ -66,6 +66,10 @@
 #include "sensors/gyro.h"
 #include "sensors/sensors.h"
 
+#if ENABLE_PSAS
+#include "psas.h"
+#endif
+
 #include "mixer.h"
 
 #define DYN_LPF_THROTTLE_STEPS             100
@@ -717,10 +721,6 @@ FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
 #endif
 
     // Calculate and Limit the PID sum
-    const float scaledAxisPidRoll =
-        constrainf(pidData[FD_ROLL].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
-    const float scaledAxisPidPitch =
-        constrainf(pidData[FD_PITCH].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
 
     uint16_t yawPidSumLimit = currentPidProfile->pidSumLimitYaw;
 
@@ -731,8 +731,29 @@ FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
     }
 #endif // USE_YAW_SPIN_RECOVERY
 
-    float scaledAxisPidYaw =
-        constrainf(pidData[FD_YAW].Sum, -yawPidSumLimit, yawPidSumLimit) / PID_MIXER_SCALING;
+    float scaledAxisPidRoll = 0.0f,
+          scaledAxisPidPitch = 0.0f,
+          scaledAxisPidYaw = 0.0f;
+#if ENABLE_PSAS
+    if (isPsasOutputActive()) {
+        // PSAS output is [-100 ... +100]; scale to the PID mixer range
+        scaledAxisPidRoll = psasData.roll.Sum / 100.0f * 0.5f;
+        scaledAxisPidPitch = psasData.pitch.Sum / 100.0f * 0.5f;
+        scaledAxisPidYaw = psasData.yaw.Sum / 100.0f * 0.5f;
+    } else {
+        scaledAxisPidRoll =
+            constrainf(pidData[FD_ROLL].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
+        scaledAxisPidPitch =
+            constrainf(pidData[FD_PITCH].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
+        scaledAxisPidYaw = constrainf(pidData[FD_YAW].Sum, -yawPidSumLimit, yawPidSumLimit) / PID_MIXER_SCALING;
+    }
+#else
+    scaledAxisPidRoll =
+        constrainf(pidData[FD_ROLL].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
+    scaledAxisPidPitch =
+        constrainf(pidData[FD_PITCH].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
+    scaledAxisPidYaw = constrainf(pidData[FD_YAW].Sum, -yawPidSumLimit, yawPidSumLimit) / PID_MIXER_SCALING;
+#endif
 
     if (!mixerConfig()->yaw_motors_reversed) {
         scaledAxisPidYaw = -scaledAxisPidYaw;
