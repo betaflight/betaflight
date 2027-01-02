@@ -324,6 +324,28 @@ TEST_F(W25nQuadSpiFlashfsTest, ConsecutiveLogsSurviveWhenDeviceAlwaysReady)
 
 TEST_F(W25nQuadSpiFlashfsTest, ConsecutiveLogsSurviveWhenProgramExecuteKeepsDeviceBusy)
 {
+    // End the first log partway through the ring buffer.
+    writeLog(1, PAGE_SIZE + 80, 40);
+    const uint32_t start = flashfsGetOffset();
+
+    // Let the chip finish programming between frames, but not during a frame.
+    busyPollsAfterProgram = FLASHFS_WRITE_BUFFER_SIZE;
+    const uint32_t length = PAGE_SIZE + FLASHFS_WRITE_BUFFER_SIZE;
+    for (uint32_t i = 0; i < length; i++) {
+        if (i == PAGE_SIZE + 32) {
+            // The last 96-byte frame starts 32 bytes into the next page.
+            busyPolls = 0;
+        }
+        flashfsWriteByte(logByte(2, i));
+    }
+    busyPolls = 0;
+    busyPollsAfterProgram = 0;
+    while (!flashfsFlushAsync(true)) {
+    }
+    flashfsClose();
+
+    EXPECT_EQ(0u, countMismatches(2, start, length));
+
     busyPollsAfterProgram = 5;
     writeAndVerifyConsecutiveLogs(37);
 }
