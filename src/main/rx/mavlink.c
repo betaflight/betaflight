@@ -23,6 +23,8 @@
 #include "platform.h"
 #ifdef USE_SERIALRX_MAVLINK
 
+#include "build/atomic.h"
+
 #include "common/utils.h"
 #include "common/maths.h"
 
@@ -198,11 +200,14 @@ void mavlinkRxHandleManualControl(const mavlink_message_t *msg)
         }
     }
 
-    memcpy(manualInput.channels, channels, sizeof(channels));
-    manualInput.frameTimeUs = micros();
-    manualInput.frameTimeMs = millis();
-    manualInput.frameCount++;
-    manualInput.newFrame = true;
+    // The RX ISR and the telemetry task both write manualInput
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART1) {
+        memcpy(manualInput.channels, channels, sizeof(channels));
+        manualInput.frameTimeUs = micros();
+        manualInput.frameTimeMs = millis();
+        manualInput.frameCount++;
+        manualInput.newFrame = true;
+    }
 #else
     UNUSED(msg);
 #endif
@@ -283,17 +288,23 @@ static mavlinkRcSource_e mavlinkSelectRcSource(timeUs_t currentTimeUs)
 
 static uint8_t mavlinkDeliverRcInput(mavlinkRcInput_t *input, rxRuntimeState_t *rxRuntimeState)
 {
-    if (!input->newFrame) {
-        return RX_FRAME_PENDING;
-    }
-    input->newFrame = false;
+    uint8_t result = RX_FRAME_PENDING;
+
+    // No serial receive interrupt has a higher priority than NVIC_PRIO_SERIALUART1
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART1) {
+        if (input->newFrame) {
+            input->newFrame = false;
 #if ENABLE_REMOTE_ARM && defined(USE_TELEMETRY_MAVLINK)
-    stickSourceSeen = true;
-    stickSourceLastMs = input->frameTimeMs;
+            stickSourceSeen = true;
+            stickSourceLastMs = input->frameTimeMs;
 #endif
-    memcpy(mavlinkChannelData, input->channels, sizeof(mavlinkChannelData));
-    rxRuntimeState->lastRcFrameTimeUs = input->frameTimeUs;
-    return RX_FRAME_COMPLETE;
+            memcpy(mavlinkChannelData, input->channels, sizeof(mavlinkChannelData));
+            rxRuntimeState->lastRcFrameTimeUs = input->frameTimeUs;
+            result = RX_FRAME_COMPLETE;
+        }
+    }
+
+    return result;
 }
 
 static uint8_t mavlinkDeliverGcsNeutral(rxRuntimeState_t *rxRuntimeState, timeUs_t currentTimeUs)

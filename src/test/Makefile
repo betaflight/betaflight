@@ -658,7 +658,10 @@ rx_ibus_unittest_SRC := \
 		$(USER_DIR)/rx/ibus.c
 
 
+rx_mavlink_unittest_C_FLAGS := -D_FORTIFY_SOURCE=0 -Dmemcpy=interruptibleMemcpy
+
 rx_mavlink_unittest_SRC := \
+		$(TEST_DIR)/atomic_stubs.c \
 		$(USER_DIR)/rx/mavlink.c \
 		$(USER_DIR)/telemetry/mavlink_helpers.c \
 		$(USER_DIR)/common/maths.c
