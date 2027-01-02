@@ -266,6 +266,10 @@
 #define PARAM_NAME_AP_MAX_DISTANCE_FROM_HOME "ap_max_distance_from_home"
 #define PARAM_NAME_AP_GEOFENCE_ACTION "ap_geofence_action"
 
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+#define PARAM_NAME_OSD_ALIGNMENTS "osd_alignments"
+#endif
+
 // Flight-plan OSD minimap
 #define PARAM_NAME_OSD_NAV_MAP_MODE "osd_nav_map_mode"
 #define PARAM_NAME_OSD_NAV_MAP_CENTRE "osd_nav_map_centre"

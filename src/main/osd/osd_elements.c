@@ -57,6 +57,8 @@
     -------------------------
     If the new element utilizes the accelerometer, add it to the osdElementsNeedAccelerometer() function.
 
+    If a numeric readout can gain and lose digits, add a case to padReadout().
+
     Finally add a CLI parameter for the new element in cli/settings.c.
     CLI parameters should be added before line #endif // end of #ifdef USE_OSD
 */
@@ -252,6 +254,7 @@ static const char compassBar[] = {
 static unsigned activeOsdElementCount = 0;
 static uint8_t activeOsdElementArray[OSD_ITEM_COUNT];
 static bool backgroundLayerSupported = false;
+static uint8_t cameraFrameRow;
 
 // Blink control
 #define OSD_BLINK_FREQUENCY_HZ 2
@@ -277,13 +280,16 @@ static bool displayPendingForeground;
 static bool displayPendingBackground;
 static char elementBuff[OSD_ELEMENT_BUFFER_LENGTH];
 
-// Return whether element is a SYS element and needs special handling
-#define IS_SYS_OSD_ELEMENT(item) (item >= OSD_SYS_GOGGLE_VOLTAGE) && (item <= OSD_SYS_FAN_SPEED)
-
 enum {UP, DOWN};
 
-static int osdDisplayWrite(osdElementParms_t *element, uint8_t x, uint8_t y, uint8_t attr, const char *s)
+static int osdDisplayWrite(osdElementParms_t *element, int x, int y, uint8_t attr, const char *s)
 {
+    // Clip graphic parts before converting their signed coordinates to uint8_t.
+    if ((x < 0 || x >= element->osdDisplayPort->cols || y < 0 || y >= element->osdDisplayPort->rows)
+        && osdElementIsGraphic(element->item)) {
+        return 0;
+    }
+
     if (IS_BLINK(element->item)) {
         attr |= DISPLAYPORT_BLINK;
     }
@@ -291,7 +297,7 @@ static int osdDisplayWrite(osdElementParms_t *element, uint8_t x, uint8_t y, uin
     return displayWrite(element->osdDisplayPort, x, y, attr, s);
 }
 
-static int osdDisplayWriteChar(osdElementParms_t *element, uint8_t x, uint8_t y, uint8_t attr, char c)
+static int osdDisplayWriteChar(osdElementParms_t *element, int x, int y, uint8_t attr, char c)
 {
     char buf[2];
 
@@ -1003,43 +1009,31 @@ static void osdElementCoreTemperature(osdElementParms_t *element)
 
 static void osdBackgroundCameraFrame(osdElementParms_t *element)
 {
-    static enum {TOP, MIDDLE, BOTTOM} renderPhase = TOP;
+    const uint8_t row = cameraFrameRow;
     const uint8_t xpos = element->elemPosX;
     const uint8_t ypos = element->elemPosY;
     const uint8_t width = constrain(osdConfig()->camera_frame_width, OSD_CAMERA_FRAME_MIN_WIDTH, OSD_CAMERA_FRAME_MAX_WIDTH);
     const uint8_t height = constrain(osdConfig()->camera_frame_height, OSD_CAMERA_FRAME_MIN_HEIGHT, OSD_CAMERA_FRAME_MAX_HEIGHT);
 
-    if (renderPhase != BOTTOM) {
-        // Rendering not yet complete
-        element->rendered = false;
-    }
-
-    if (renderPhase == MIDDLE) {
-        static uint8_t i = 1;
-
-        osdDisplayWriteChar(element, xpos, ypos + i, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
-        osdDisplayWriteChar(element, xpos + width - 1, ypos + i, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
-
-        element->drawElement = false;  // element already drawn
-
-        if (++i == height) {
-            i = 1;
-            renderPhase = BOTTOM;
-        }
+    if (row > 0 && row < height - 1) {
+        osdDisplayWriteChar(element, xpos, ypos + row, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
+        osdDisplayWriteChar(element, xpos + width - 1, ypos + row, DISPLAYPORT_SEVERITY_NORMAL, SYM_STICK_OVERLAY_VERTICAL);
+        element->drawElement = false;
     } else {
+        // The horizontal strips include both corners.
+        element->elemOffsetY = row;
         element->buff[0] = SYM_STICK_OVERLAY_CENTER;
         for (uint8_t i = 1; i < (width - 1); i++) {
             element->buff[i] = SYM_STICK_OVERLAY_HORIZONTAL;
         }
         element->buff[width - 1] = SYM_STICK_OVERLAY_CENTER;
         element->buff[width] = 0;  // string terminator
+    }
 
-        if (renderPhase == TOP) {
-            renderPhase = MIDDLE;
-        } else {
-            element->elemOffsetY = height - 1;
-            renderPhase = TOP;
-        }
+    if (++cameraFrameRow >= height) {
+        cameraFrameRow = 0;
+    } else {
+        element->rendered = false;
     }
 }
 
@@ -2486,6 +2480,8 @@ static void osdAddActiveElement(osd_items_e element)
 void osdAddActiveElements(void)
 {
     activeOsdElementCount = 0;
+    // A layout change can interrupt the frame between two rows.
+    cameraFrameRow = 0;
 
 #ifdef USE_ACC
     if (sensors(SENSOR_ACC)) {
@@ -2528,8 +2524,10 @@ void osdAddActiveElements(void)
 #if defined(USE_DSHOT_TELEMETRY) || defined(USE_ESC_SENSOR)
     if (featureIsEnabled(FEATURE_ESC_SENSOR) || isDshotTelemetryConfigured()) {
         osdAddActiveElement(OSD_ESC_TMP);
-        osdAddActiveElement(OSD_ESC_RPM);
-        osdAddActiveElement(OSD_ESC_RPM_FREQ);
+        if (getMotorCount() > 0) {
+            osdAddActiveElement(OSD_ESC_RPM);
+            osdAddActiveElement(OSD_ESC_RPM_FREQ);
+        }
     }
 #endif
 
@@ -2550,82 +2548,274 @@ void osdAddActiveElements(void)
 #endif
 }
 
-static bool osdDrawSingleElement(displayPort_t *osdDisplayPort, uint8_t item)
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+// The display clears between frames. Keep only the widths, not a copy of the last readings.
+static struct {
+    uint8_t altitude, altitudeSuffix, vario, roll, gForce, throttle, aux, lidar;
+    uint8_t voltage, cellVoltage, current, power, batteryPercent, mah, wattHours;
+    uint8_t rssiDbm, rfMode, linkQuality, txPower;
+    uint8_t gpsSpeed, satellites, pdop, latitude, longitude, homeDistance, flightDistance;
+    uint8_t feedforward[XYZ_AXIS_COUNT], adjustment;
+    uint8_t debug[DEBUG16_VALUE_COUNT];
+#if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
+    uint8_t rpm[MAX_SUPPORTED_MOTORS], frequency[MAX_SUPPORTED_MOTORS];
+#endif
+#if defined(USE_GPS) && ENABLE_FLIGHT_PLAN
+    uint8_t wpLatitude, wpLongitude, wpAltitude, wpDistance, wpEta;
+#endif
+#ifdef USE_PITOT
+    uint8_t airspeed;
+#endif
+#ifdef USE_GPS_LAP_TIMER
+    uint8_t lapTime[3];
+#endif
+} peakWidth;
+
+void osdResetValueWidths(void)
 {
-    // By default mark the element as rendered in case it's in the off blink state
-    activeElement.rendered = true;
-
-    if (!osdElementDrawFunction[item]) {
-        // Element has no drawing function
-        return true;
-    }
-
-    uint8_t elemPosX = OSD_X(osdElementConfig()->item_pos[item]);
-    uint8_t elemPosY = OSD_Y(osdElementConfig()->item_pos[item]);
-
-    if (displayExtended(osdDisplayPort, elemPosX, elemPosY, item, false /* not background */)) {
-        // Element has been handled by a specialised handler (e.g. artificial horizon by FBOSD framebuffer driver).
-        return true;
-    }
-
-    if (!osdDisplayPort->useDeviceBlink && BLINK(item)) {
-        return true;
-    }
-
-    activeElement.item = item;
-    activeElement.elemPosX = elemPosX;
-    activeElement.elemPosY = elemPosY;
-    activeElement.elemOffsetX = 0;
-    activeElement.elemOffsetY = 0;
-    activeElement.type = OSD_TYPE(osdElementConfig()->item_pos[item]);
-    activeElement.buff = elementBuff;
-    activeElement.osdDisplayPort = osdDisplayPort;
-    activeElement.drawElement = true;
-    activeElement.attr = DISPLAYPORT_SEVERITY_NORMAL;
-
-    // Call the element drawing function
-    if (IS_SYS_OSD_ELEMENT(item)) {
-        displaySys(osdDisplayPort, elemPosX, elemPosY, (displayPortSystemElement_e)(item - OSD_SYS_GOGGLE_VOLTAGE + DISPLAYPORT_SYS_GOGGLE_VOLTAGE));
-    } else {
-        osdElementDrawFunction[item](&activeElement);
-        if (activeElement.drawElement) {
-            displayPendingForeground = true;
-        }
-    }
-
-    return activeElement.rendered;
+    memset(&peakWidth, 0, sizeof(peakWidth));
 }
 
-static bool osdDrawSingleElementBackground(displayPort_t *osdDisplayPort, uint8_t item)
+// Keep the sign with the number. Insert spaces after its icon, not before the whole readout.
+static int padField(char *value, int width, uint8_t *peak, int room)
 {
-    if (!osdElementBackgroundFunction[item]) {
-        // Element has no background drawing function
+    if (width >= *peak) {
+        *peak = width;
+        return 0;
+    }
+
+    const int padding = MIN(*peak - width, room);
+    if (padding <= 0) {
+        return 0;
+    }
+    memmove(value + padding, value, strlen(value) + 1);
+    memset(value, ' ', padding);
+    return padding;
+}
+
+static int padReadout(const osdElementParms_t *element, int width, int room)
+{
+    char *text = element->buff;
+    if (!width || text[width - 1] == SYM_HYPHEN) {
+        return 0; // No reading. Do not learn the width of a missing sensor indication.
+    }
+
+    int prefix = 1;
+    uint8_t *peak;
+    switch (element->item) {
+    case OSD_RSSI_DBM_VALUE: {
+        // The antenna suffix is not part of the signed dBm field.
+        const char *antenna = strchr(text, ':');
+        return padField(text + 1, (antenna ? antenna - text : width) - 1, &peakWidth.rssiDbm, room);
+    }
+    case OSD_LINK_QUALITY: {
+        char *separator = strchr(text, ':');
+        if (separator) {
+            const int modeWidth = separator - (text + 1);
+            const int added = padField(separator + 1, width - modeWidth - 2, &peakWidth.linkQuality, room);
+            return added + padField(text + 1, modeWidth, &peakWidth.rfMode, room - added);
+        }
+        if (width == 2) {
+            return 0; // Receivers reporting only a single digit (0-9).
+        }
+        peak = &peakWidth.linkQuality;
+        break;
+    }
+    case OSD_ALTITUDE: {
+        // The state letter of an ASL altitude (E or R) is a field of its own.
+        const int suffixWidth = (text[width - 1] == 'E' || text[width - 1] == 'R') ? 1 : 0;
+        const int added = padField(text + 1, width - suffixWidth - 1, &peakWidth.altitude, room);
+        return added + padField(text + added + width - suffixWidth, suffixWidth, &peakWidth.altitudeSuffix, room - added);
+    }
+    case OSD_NUMERICAL_VARIO: peak = &peakWidth.vario; break;
+    // Pitch has a sign cell and two digits up to 90 degrees. Only roll can need a third digit.
+    case OSD_ROLL_ANGLE: peak = &peakWidth.roll; break;
+    case OSD_G_FORCE: peak = &peakWidth.gForce; prefix = 0; break;
+    case OSD_THROTTLE_POS: peak = &peakWidth.throttle; break;
+    case OSD_AUX_VALUE: peak = &peakWidth.aux; break;
+    case OSD_LIDAR_DIST: peak = &peakWidth.lidar; prefix = 3; break;
+    case OSD_MAIN_BATT_VOLTAGE: peak = &peakWidth.voltage; break;
+    case OSD_AVG_CELL_VOLTAGE: peak = &peakWidth.cellVoltage; break;
+    case OSD_CURRENT_DRAW: peak = &peakWidth.current; prefix = 0; break;
+    case OSD_POWER: peak = &peakWidth.power; prefix = 0; break;
+    case OSD_MAH_DRAWN: peak = &peakWidth.mah; prefix = 0; break;
+    case OSD_WATT_HOURS_DRAWN: peak = &peakWidth.wattHours; prefix = 0; break;
+    case OSD_MAIN_BATT_USAGE:
+        if (element->type < OSD_ELEMENT_TYPE_3) {
+            return 0; // Battery bar, not a percentage.
+        }
+        peak = &peakWidth.batteryPercent;
+        break;
+    case OSD_TX_UPLINK_POWER: peak = &peakWidth.txPower; break;
+    case OSD_GPS_SPEED:
+        if (text[1] == SYM_HYPHEN) {
+            return 0;
+        }
+        peak = &peakWidth.gpsSpeed;
+        break;
+    case OSD_GPS_SATS: {
+        if (text[2] == 'N') {
+            return 0;
+        }
+        char *separator = strchr(text + 4, ' ');
+        if (separator) {
+            const int countWidth = separator - (text + 2);
+            const int added = padField(separator + 1, width - countWidth - 3, &peakWidth.pdop, room);
+            return added + padField(text + 2, countWidth, &peakWidth.satellites, room - added);
+        }
+        peak = &peakWidth.satellites;
+        prefix = 2;
+        break;
+    }
+    case OSD_GPS_LAT:
+    case OSD_GPS_LON:
+#ifdef USE_GPS_PLUS_CODES
+        if (element->type == OSD_ELEMENT_TYPE_4) {
+            return 0; // Plus Codes are fixed-width text, not signed coordinates.
+        }
+#endif
+        peak = element->item == OSD_GPS_LAT ? &peakWidth.latitude : &peakWidth.longitude;
+#if OSD_FB_ENABLE_SMALLFONT
+        prefix = 3;
+#endif
+        break;
+    case OSD_HOME_DIST: peak = &peakWidth.homeDistance; break;
+    case OSD_FLIGHT_DIST: peak = &peakWidth.flightDistance; break;
+#if defined(USE_ESC_SENSOR) || defined(USE_DSHOT_TELEMETRY)
+    case OSD_ESC_RPM:
+    case OSD_ESC_RPM_FREQ:
+        peak = &(element->item == OSD_ESC_RPM ? peakWidth.rpm : peakWidth.frequency)[element->elemOffsetY];
+        prefix = 0;
+        break;
+#endif
+#if defined(USE_GPS) && ENABLE_FLIGHT_PLAN
+    case OSD_WP_CURRENT_LAT: peak = &peakWidth.wpLatitude; break;
+    case OSD_WP_CURRENT_LON: peak = &peakWidth.wpLongitude; break;
+    case OSD_WP_CURRENT_ALT: peak = &peakWidth.wpAltitude; break;
+    case OSD_WP_DISTANCE: peak = &peakWidth.wpDistance; prefix = 0; break;
+    case OSD_WP_ETA: peak = &peakWidth.wpEta; prefix = 0; break;
+#endif
+#ifdef USE_PITOT
+    case OSD_AIRSPEED:
+        if (width == 4 && text[2] == SYM_HYPHEN) {
+            return 0;
+        }
+        peak = &peakWidth.airspeed;
+        prefix = 2;
+        break;
+#endif
+#ifdef USE_GPS_LAP_TIMER
+    case OSD_GPS_LAP_TIME_CURRENT:
+    case OSD_GPS_LAP_TIME_PREVIOUS:
+    case OSD_GPS_LAP_TIME_BEST3:
+        peak = &peakWidth.lapTime[element->item - OSD_GPS_LAP_TIME_CURRENT];
+        break;
+#endif
+    case OSD_ROLL_PIDS:
+    case OSD_PITCH_PIDS:
+    case OSD_YAW_PIDS:
+    case OSD_ADJUSTMENT_RANGE:
+        // The last %3d field can expand to four digits for feedforward gains.
+        prefix = width - (isdigit((unsigned char)text[width - 4]) ? 4 : 3);
+        peak = element->item == OSD_ADJUSTMENT_RANGE
+            ? &peakWidth.adjustment : &peakWidth.feedforward[element->item - OSD_ROLL_PIDS];
+        break;
+    case OSD_DEBUG:
+    case OSD_DEBUG2: {
+        // Four %5d fields. A negative five-digit value occupies a sixth cell.
+        const unsigned first = element->item == OSD_DEBUG ? 0 : 4;
+        int added = 0;
+        char *field = text + 4;
+        for (unsigned i = 0; i < 4; i++) {
+            const int length = isdigit((unsigned char)field[5]) ? 6 : 5;
+            const int padding = padField(field, length, &peakWidth.debug[first + i], room - added);
+            added += padding;
+            field += length + padding + 1;
+        }
+        return added;
+    }
+    default:
+        return 0;
+    }
+
+    return padField(text + prefix, width - prefix, peak, room);
+}
+#endif // ENABLE_OSD_ELEMENT_ALIGNMENT
+
+static void osdDisplayElement(osdElementParms_t *element)
+{
+    int x = element->elemPosX + element->elemOffsetX;
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    const int cols = element->osdDisplayPort->cols;
+    const int limit = element->osdDisplayPort->maxStringLength;
+    const int available = element->alignment == OSD_ALIGN_LEFT ? cols - x : cols;
+    const int capacity = MIN(OSD_ELEMENT_BUFFER_LENGTH - 1, limit ? MIN(available, limit) : available);
+    int width = strlen(element->buff);
+    width += padReadout(element, width, capacity - width);
+    if (element->alignment != OSD_ALIGN_LEFT) {
+        width = MIN(width, capacity);
+        element->buff[width] = '\0';
+        if (width > 0) {
+            // X is the anchor cell. For even widths, use the right of the two middle cells.
+            const int offset = (element->alignment == OSD_ALIGN_CENTER) ? width / 2 : width - 1;
+            x = constrain(x - offset, 0, cols - width);
+        }
+    }
+#endif
+    osdDisplayWrite(element, x, element->elemPosY + element->elemOffsetY, element->attr, element->buff);
+    element->buff[0] = '\0';
+}
+
+static bool osdDrawSingleElement(displayPort_t *osdDisplayPort, uint8_t item, bool isBackground)
+{
+    const osdElementDrawFn draw = (isBackground) ? osdElementBackgroundFunction[item] : osdElementDrawFunction[item];
+    if (!draw) {
         return true;
     }
 
-    uint8_t elemPosX = OSD_X(osdElementConfig()->item_pos[item]);
-    uint8_t elemPosY = OSD_Y(osdElementConfig()->item_pos[item]);
+    const uint16_t position = osdElementConfig()->item_pos[item];
+    const uint8_t elemPosX = OSD_X(position);
+    const uint8_t elemPosY = OSD_Y(position);
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    // Native instruments use the raw position. Only the text renderer knows the width of the readout.
+    activeElement.alignment = osdGetElementAlignment(osdConfig(), item);
+    const bool useNative = activeElement.alignment == OSD_ALIGN_LEFT;
+#else
+    const bool useNative = true;
+#endif
+    if (useNative && displayExtended(osdDisplayPort, elemPosX, elemPosY, item, isBackground)) {
+        return true;
+    }
+
+    if (!isBackground && !osdDisplayPort->useDeviceBlink && BLINK(item)) {
+        return true;
+    }
 
     activeElement.item = item;
     activeElement.elemPosX = elemPosX;
     activeElement.elemPosY = elemPosY;
     activeElement.elemOffsetX = 0;
     activeElement.elemOffsetY = 0;
-    activeElement.type = OSD_TYPE(osdElementConfig()->item_pos[item]);
+    activeElement.type = OSD_TYPE(position);
     activeElement.buff = elementBuff;
     activeElement.osdDisplayPort = osdDisplayPort;
     activeElement.drawElement = true;
     activeElement.rendered = true;
     activeElement.attr = DISPLAYPORT_SEVERITY_NORMAL;
 
-    // Call the element background drawing function
-    if (displayExtended(osdDisplayPort, elemPosX, elemPosY, item, true /* is background */)) {
-        // Element has been handled by a specialised handler (e.g. sidebars by FBOSD framebuffer driver).
-        activeElement.rendered = true;
+    if (osdElementIsSys(item)) {
+        displaySys(osdDisplayPort, elemPosX, elemPosY, (displayPortSystemElement_e)(item - OSD_SYS_GOGGLE_VOLTAGE + DISPLAYPORT_SYS_GOGGLE_VOLTAGE));
     } else {
-        osdElementBackgroundFunction[item](&activeElement);
+        draw(&activeElement);
         if (activeElement.drawElement) {
-            displayPendingBackground = true;
+            if (isBackground && backgroundLayerSupported) {
+                // The next background draw reuses the buffer before the foreground pass starts.
+                osdDisplayElement(&activeElement);
+            } else if (isBackground) {
+                displayPendingBackground = true;
+            } else {
+                displayPendingForeground = true;
+            }
         }
     }
 
@@ -2658,13 +2848,7 @@ bool osdDisplayActiveElement(void)
 
     // If there's a previously drawn background string to be displayed, do that
     if (displayPendingBackground) {
-        osdDisplayWrite(&activeElement,
-                        activeElement.elemPosX + activeElement.elemOffsetX,
-                        activeElement.elemPosY + activeElement.elemOffsetY,
-                        activeElement.attr, activeElement.buff);
-
-        activeElement.buff[0] = '\0';
-
+        osdDisplayElement(&activeElement);
         displayPendingBackground = false;
 
         return displayPendingForeground;
@@ -2672,13 +2856,7 @@ bool osdDisplayActiveElement(void)
 
     // If there's a previously drawn foreground string to be displayed, do that
     if (displayPendingForeground) {
-        osdDisplayWrite(&activeElement,
-                        activeElement.elemPosX + activeElement.elemOffsetX,
-                        activeElement.elemPosY + activeElement.elemOffsetY,
-                        activeElement.attr, activeElement.buff);
-
-        activeElement.buff[0] = '\0';
-
+        osdDisplayElement(&activeElement);
         displayPendingForeground = false;
     }
 
@@ -2700,14 +2878,14 @@ bool osdDrawNextActiveElement(displayPort_t *osdDisplayPort)
     if (!backgroundLayerSupported && osdElementBackgroundFunction[item] && !backgroundRendered) {
         // If the background layer isn't supported then we
         // have to draw the element's static layer as well.
-        backgroundRendered = osdDrawSingleElementBackground(osdDisplayPort, item);
+        backgroundRendered = osdDrawSingleElement(osdDisplayPort, item, true);
 
         // After the background always come back to check for foreground
         return true;
     }
 
     // Only advance to the next element if rendering is complete
-    if (osdDrawSingleElement(osdDisplayPort, item)) {
+    if (osdDrawSingleElement(osdDisplayPort, item, false)) {
         // If rendering is complete then advance to the next element
 
         // Prepare to render the background of the next element
@@ -2821,7 +2999,7 @@ void osdDrawActiveElementsBackground(displayPort_t *osdDisplayPort)
             displayLayerSelect(osdDisplayPort, DISPLAYPORT_LAYER_BACKGROUND);
             displayClearScreen(osdDisplayPort, DISPLAY_CLEAR_WAIT);
             for (unsigned i = 0; i < activeOsdElementCount; i++) {
-                while (!osdDrawSingleElementBackground(osdDisplayPort, activeOsdElementArray[i]));
+                while (!osdDrawSingleElement(osdDisplayPort, activeOsdElementArray[i], true));
             }
             displayLayerSelect(osdDisplayPort, DISPLAYPORT_LAYER_FOREGROUND);
         } else {
@@ -2834,6 +3012,9 @@ void osdDrawActiveElementsBackground(displayPort_t *osdDisplayPort)
 void osdElementsInit(bool backgroundLayerFlag)
 {
     backgroundLayerSupported = backgroundLayerFlag;
+#if ENABLE_OSD_ELEMENT_ALIGNMENT
+    osdResetValueWidths();
+#endif
     activeOsdElementCount = 0;
     pt1FilterInit(&batteryEfficiencyFilt, pt1FilterGain(EFFICIENCY_CUTOFF_HZ, 1.0f / osdConfig()->framerate_hz));
 }
