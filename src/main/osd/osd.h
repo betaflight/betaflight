@@ -245,6 +245,14 @@ typedef enum {
 
     OSD_DECIMAL_COMPASS_BAR,
 
+#if ENABLE_RADAR
+    // After OSD_DECIMAL_COMPASS_BAR on purpose: item_pos is saved by index, so an element added
+    // before it would load the saved compass bar position after an upgrade. The app lists these
+    // elements in this enum order, with the radar elements after DECIMAL_COMPASS_BAR.
+    OSD_RADAR_PEER,             // cycling peer readout from a FormationFlight/INAV-Radar module
+    OSD_RADAR_HUD,              // peers drawn where they are in the camera view (INAV HUD radar)
+#endif
+
     OSD_ITEM_COUNT // MUST BE LAST
 } osd_items_e;
 
