@@ -34,6 +34,24 @@ or in an MSYS2 UCRT64 shell (`pacman -S make git python openssl mingw-w64-ucrt-x
 
 Run `obj/betaflight_<version>_SITL.exe --ip 127.0.0.1` (static, no DLLs needed).
 
+### Optional motor RPM
+
+Build with `make TARGET=SITL OPTIONS=ENABLE_SITL_RPM=1`. Run in a separate directory.
+The extra filter settings can cause SITL to reset an older `eeprom.bin`.
+Select DShot, set `dshot_bidir = ON` and set `motor_poles` to match the simulated motors.
+
+Append four or eight 32-bit floats to the 192-byte FDM packet (208 or 224 bytes total).
+Use eight slots for more than four motors and pad unused slots with NaN.
+Each value is the time in microseconds for one electrical revolution, in motor order.
+For example, a 14-pole motor at 6,000 RPM
+makes 700 electrical revolutions per second. Send `1000000 / 700` (about 1,429 microseconds).
+SITL encodes the periods for the bidirectional DShot decoder.
+
+Send zero for a stopped motor and NaN for a missing reading. Each motor needs a valid
+reading before arming. Telemetry only activates when the packet covers all configured motors.
+Existing senders can keep their current packets. MSP motor settings report the configured value
+even when no simulator is connected.
+
 ### settings
 to avoid simulation speed slow down, suggest to set some settings belows:
 

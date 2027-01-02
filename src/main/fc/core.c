@@ -1185,47 +1185,19 @@ void processRxModes(timeUs_t currentTimeUs)
     // activates, rxfail substitution already drives the aux channels, so the
     // switch is only pilot intent while channel data is real — otherwise hold
     // the current mode and let the policy decide at stage-2 entry.
-    // A BOXGPSRESCUE switch flies the rescue as an autopilot mission: stage the
-    // rescue plan once on activation (it replaces any mission already flying),
-    // then request the autopilot to fly it. Only requests once the plan actually
-    // stages (needs home + GPS fix), so a switch without a fix can't engage a
-    // stale mission.
-    // A held BOXGPSRESCUE switch that cannot stage a plan (no home/fix), or whose
-    // plan aborts, degrades to an altitude-only descent rather than doing nothing
-    // or hovering indefinitely - legacy emergency-descent parity. Failsafe owns
-    // its own degrade path (failsafe.c), so this is switch-only.
-    bool rescueSwitchRequest = false;
+    const bool failsafeAutopilot = failsafePhase() == FAILSAFE_AUTOPILOT;
+    bool rescueSwitch = false;
+    bool planReady = true;
 #if defined(USE_GPS_RESCUE) && ENABLE_RESCUE_PLAN
-    bool rescueDescentRequest = false;
-    static bool rescueSwitchStaged = false;
-    static bool rescueSwitchDescending = false;
-    if (ARMING_FLAG(ARMED) && IS_RC_MODE_ACTIVE(BOXGPSRESCUE) && !failsafeIsActive()) {
-        if (!rescueSwitchStaged) {
-            rescueSwitchStaged = flightPlanNavStageRescuePlan();
-        }
-        // Latch the descent once the staged plan aborts: re-engaging would only
-        // re-fly into the same abort. A staging failure (no fix) is not latched -
-        // if a fix returns, staging succeeds next cycle and the real plan flies.
-        if (rescueSwitchStaged && flightPlanNavGetState() == FP_NAV_ABORTED) {
-            rescueSwitchDescending = true;
-        }
-        if (rescueSwitchDescending || !rescueSwitchStaged) {
-            rescueDescentRequest = true;
-        } else {
-            rescueSwitchRequest = true;
-        }
-    } else {
-        rescueSwitchStaged = false;
-        rescueSwitchDescending = false;
-    }
-    flightPlanNavRescueDescent(rescueDescentRequest, currentTimeUs);
+    rescueSwitch = ARMING_FLAG(ARMED) && IS_RC_MODE_ACTIVE(BOXGPSRESCUE) && !failsafeIsActive();
+    planReady = flightPlanNavUpdateRescueSwitch(rescueSwitch, failsafeAutopilot, currentTimeUs);
 #endif
 
     bool autopilotRequested;
     if (failsafeIsActive()) {
-        autopilotRequested = (failsafePhase() == FAILSAFE_AUTOPILOT);
+        autopilotRequested = failsafeAutopilot && planReady;
     } else if (rxAreFlightChannelsValid()) {
-        autopilotRequested = (IS_RC_MODE_ACTIVE(BOXAUTOPILOT) && !launchWingHoldWaits()) || rescueSwitchRequest;
+        autopilotRequested = rescueSwitch ? planReady : IS_RC_MODE_ACTIVE(BOXAUTOPILOT) && !launchWingHoldWaits();
     } else {
         autopilotRequested = FLIGHT_MODE(AUTOPILOT_MODE);
     }
@@ -1554,9 +1526,9 @@ static FAST_CODE void subTaskMotorUpdate(timeUs_t currentTimeUs)
 
 #ifdef USE_DSHOT_TELEMETRY_STATS
     if (debugMode == DEBUG_DSHOT_RPM_ERRORS && useDshotTelemetry) {
-        const uint8_t motorCount = MIN(getMotorCount(), 4);
+        const uint8_t motorCount = MIN(getMotorCount(), DEBUG16_VALUE_COUNT);
         for (uint8_t i = 0; i < motorCount; i++) {
-            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, getDshotTelemetryMotorInvalidPercent(i));  //!< [index:0..3] Motor {1|2|3|4} Invalid [unit:%]
+            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, getDshotTelemetryMotorInvalidPercent(i));  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Invalid [unit:0.01%]
         }
     }
 #endif
