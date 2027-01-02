@@ -34,3 +34,16 @@ typedef enum {
 bool mavlinkFrameIsGlobal(uint8_t frame);
 bool mavlinkFrameIsRelativeAlt(uint8_t frame);
 mavlinkFrameAltResult_e mavlinkFrameAltToAmslCm(uint8_t frame, float altM, int32_t *altCmAmsl);
+
+// MAV_CMD_DO_CHANGE_SPEED, decoded the same way for the command and for a mission item.
+typedef enum {
+    MAVLINK_SPEED_SET = 0,          // *speedCmS holds the new horizontal speed
+    MAVLINK_SPEED_NO_CHANGE,        // speed -1: keep the speed in effect
+    MAVLINK_SPEED_DEFAULT,          // speed -2: return to the default speed
+    MAVLINK_SPEED_INVALID_TYPE,     // param1 is not an airspeed or a ground speed
+    MAVLINK_SPEED_INVALID_SPEED,    // param2 is not a speed above 0, -1 or -2
+    MAVLINK_SPEED_INVALID_THROTTLE, // param3 asks for a throttle change
+} mavlinkChangeSpeedResult_e;
+
+uint16_t mavlinkSpeedToCmS(float speedMps);
+mavlinkChangeSpeedResult_e mavlinkDecodeChangeSpeed(float speedType, float speedMps, float throttle, uint16_t *speedCmS);

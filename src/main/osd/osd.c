@@ -1261,6 +1261,12 @@ static timeDelta_t osdShowArmed(void)
 static bool osdStatsVisible = false;
 static bool osdStatsEnabled = false;
 
+STATIC_UNIT_TESTED uint16_t osdGetAuxValue(uint8_t channel, uint16_t scale)
+{
+    const uint8_t auxChannel = channel + NON_AUX_CHANNEL_COUNT - 1;
+    return scaleRangef(constrainf(rcGetChannel(auxChannel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX, 0, scale);
+}
+
 STATIC_UNIT_TESTED bool osdProcessStats1(timeUs_t currentTimeUs)
 {
     static timeUs_t lastTimeUs = 0;
@@ -1325,10 +1331,8 @@ STATIC_UNIT_TESTED bool osdProcessStats1(timeUs_t currentTimeUs)
     }
 
     if (VISIBLE(osdElementConfig()->item_pos[OSD_AUX_VALUE])) {
-        const uint8_t auxChannel = osdConfig()->aux_channel + NON_AUX_CHANNEL_COUNT - 1;
         if (currentTimeUs > osdAuxRefreshTimeUs) {
-            // aux channel start after main channels
-            osdAuxValue = scaleRangef(constrainf(rcGetChannel(auxChannel), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX), NORMALISED_RANGE_MIN, NORMALISED_RANGE_MAX, 0, osdConfig()->aux_scale);
+            osdAuxValue = osdGetAuxValue(osdConfig()->aux_channel, osdConfig()->aux_scale);
             osdAuxRefreshTimeUs = currentTimeUs + REFRESH_1S;
         }
     }
@@ -1402,6 +1406,16 @@ osdState_e osdState = OSD_STATE_INIT;
 
 #define OSD_UPDATE_INTERVAL_US (1000000 / osdConfig()->framerate_hz)
 
+// An MSP display sends over a serial port whose buffer drains at the baud rate, and what is written while it is full
+// is dropped without a trace: a clear that is lost keeps the old screen, a write that is lost is a missing element.
+// So the OSD waits for room before it clears or writes, and the frame rate follows what the link can carry.
+// Only MSP: other drivers wait on their transfer in the CHECK and TRANSFER states alone, and a busy SPI bus must not
+// stall the drawing of elements.
+static bool osdSerialDisplayBusy(void)
+{
+    return osdDisplayPort->deviceType == DISPLAYPORT_DEVICE_TYPE_MSP && displayIsTransferInProgress(osdDisplayPort);
+}
+
 // Called periodically by the scheduler
 bool osdUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTimeUs)
 {
@@ -1428,6 +1442,10 @@ bool osdUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTimeUs)
     // Early check for displayPort blocking OSD action, avoids repeated calls to main task function (osdUpdate)
     // and avoids scheduler issues with spikes in task duration.
     if ((osdState == OSD_STATE_CHECK || osdState == OSD_STATE_TRANSFER) && displayIsTransferInProgress(osdDisplayPort)) {
+        return false;
+    }
+    if ((osdState == OSD_STATE_UPDATE_CANVAS || osdState == OSD_STATE_DRAW_ELEMENT || osdState == OSD_STATE_DISPLAY_ELEMENT)
+        && osdSerialDisplayBusy()) {
         return false;
     }
 

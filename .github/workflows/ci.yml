@@ -84,8 +84,8 @@ jobs:
       - name: Run checks and unit tests
         run: make test
 
-      - name: Build SITL with the OSD
-        run: make EXTRA_FLAGS=-Werror OPTIONS=ENABLE_SITL_OSD=1 SITL
+      - name: Build SITL with OSD and motor RPM
+        run: make EXTRA_FLAGS=-Werror OPTIONS="ENABLE_SITL_OSD=1 ENABLE_SITL_RPM=1" SITL
 
   result:
     name: Complete

@@ -24,6 +24,7 @@ PG_SRC = \
             pg/gps_rescue_multirotor.c \
             pg/gps_rescue_wing.c \
             pg/gyrodev.c \
+            pg/hx711.c \
             pg/launch_wing.c \
             pg/max7456.c \
             pg/mco.c \
@@ -108,6 +109,7 @@ COMMON_SRC = \
             drivers/display.c \
             drivers/display_canvas.c \
             drivers/dma.c \
+            drivers/hx711.c \
             drivers/io.c \
             drivers/io_preinit.c \
             drivers/lcd_console.c \
@@ -328,6 +330,7 @@ COMMON_SRC += \
             drivers/accgyro/accgyro_mpu6050.c \
             drivers/accgyro/accgyro_mpu6500.c \
             drivers/accgyro/accgyro_mpu.c \
+            drivers/accgyro/accgyro_spi_adis1657x.c \
             drivers/accgyro/accgyro_spi_bmi160.c \
             drivers/accgyro/accgyro_spi_bmi270.c \
             drivers/accgyro/accgyro_spi_bmi423.c \
@@ -538,6 +541,7 @@ SIZE_OPTIMISED_SRC += \
             config/config_streamer.c \
             config/simplified_tuning.c \
             io/dashboard.c \
+            io/displayport_msp.c \
             io/serial.c \
             io/serial_feature_map.c \
             io/serial_4way.c \
