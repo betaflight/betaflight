@@ -1913,7 +1913,7 @@ static void parseFieldNmea(gpsDataNmea_t *data, char *str, uint8_t gpsFrame, uin
             data->numSat = grab_fields(str, 0);
             break;
         case 9: {
-            // altitude in centimeters. Note: NMEA delivers altitude with 1 or 3 decimals. It's safer to cut at 0.1m and multiply by 10
+            // altitude in centimeters. The number of decimals depends on the receiver: read to 0.1 m and multiply by 10
             // grab_fields() returns a negative value as its two's complement, so take the sign from
             // the field and work on the magnitude: a large positive must not pass as a small negative.
             const bool negative = (str[0] == '-');
