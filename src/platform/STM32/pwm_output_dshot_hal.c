@@ -47,6 +47,7 @@
 #include "drivers/timer.h"
 #include "platform/timer.h"
 #include "drivers/system.h"
+#include "pg/timerup.h"
 
 #ifdef USE_DSHOT_TELEMETRY
 
@@ -191,7 +192,7 @@ FAST_CODE static void motor_DMA_IRQHandler(dmaChannelDescriptor_t* descriptor)
 #endif
 #ifdef USE_DSHOT_DMAR
             if (useBurstDshot) {
-                xLL_EX_DMA_DisableResource(motor->timerHardware->dmaTimUPRef);
+                xLL_EX_DMA_DisableResource(motor->timer->dmaBurstRef);
                 LL_TIM_DisableDMAReq_UPDATE((TIM_TypeDef *)motor->timerHardware->tim);
             } else
 #endif
@@ -244,6 +245,16 @@ bool pwmDshotMotorHardwareConfig(const timerHardware_t *timerHardware, uint8_t m
     if (useBurstDshot) {
         dmaRef = timerHardware->dmaTimUPRef;
         dmaChannel = timerHardware->dmaTimUPChannel;
+#if defined(USE_TIMER_UP_CONFIG)
+        const int8_t upTimerIndex = timerGetIndexByNumber(timerGetTIMNumber(timerHardware));
+        if (upTimerIndex >= 0) {
+            const dmaChannelSpec_t *upSpec = dmaGetChannelSpecByPeripheral(DMA_PERIPH_TIMUP, upTimerIndex, timerUpConfig(upTimerIndex)->dmaopt);
+            if (upSpec != NULL) {
+                dmaRef = upSpec->ref;
+                dmaChannel = upSpec->channel;
+            }
+        }
+#endif
     }
 #endif
 
