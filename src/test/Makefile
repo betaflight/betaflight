@@ -654,6 +654,16 @@ rx_crsf_unittest_SRC := \
 		$(USER_DIR)/drivers/serial_impl.c
 
 
+rx_ghst_unittest_SRC := \
+		$(TEST_DIR)/atomic_stubs.c \
+		$(USER_DIR)/rx/ghst.c \
+		$(USER_DIR)/common/maths.c
+
+rx_ghst_unittest_DEFINES := \
+		USE_SERIALRX_GHST= \
+		USE_TELEMETRY_GHST=
+
+
 rx_ibus_unittest_SRC := \
 		$(USER_DIR)/rx/ibus.c
 
