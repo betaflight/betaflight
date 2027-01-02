@@ -150,10 +150,24 @@ static inline void __set_BASEPRI_MAX_nb(uint32_t basePri)
     }
 }
 
+#if !defined(ENABLE_ATOMIC_UNMASK_HOOK)
+#define ENABLE_ATOMIC_UNMASK_HOOK 0
+#endif
+
+#if ENABLE_ATOMIC_UNMASK_HOOK
+// runs when all interrupts are unmasked, so that a test can simulate an interrupt that was held off
+void atomicUnmaskHook(void);
+#endif
+
 static inline void __set_BASEPRI(uint32_t basePri)
 {
     __set_BASEPRI_nb(basePri);
     asm volatile ("" : : : "memory");
+#if ENABLE_ATOMIC_UNMASK_HOOK
+    if (basePri == 0) {
+        atomicUnmaskHook();
+    }
+#endif
 }
 
 static inline void __set_BASEPRI_MAX(uint32_t basePri)

@@ -27,6 +27,7 @@
 
 #ifdef USE_SERIALRX_CRSF
 
+#include "build/atomic.h"
 #include "build/build_config.h"
 #include "build/debug.h"
 
@@ -38,6 +39,7 @@
 
 #include "pg/rx.h"
 
+#include "drivers/nvic.h"
 #include "drivers/persistent.h"
 #include "drivers/serial.h"
 #include "drivers/serial_uart.h"
@@ -509,6 +511,23 @@ STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
     }
 }
 
+static bool crsfTakeChannelDataFrame(crsfFrame_t *frame)
+{
+    bool frameDone = false;
+
+    // Hold off the receive ISR of every serial port, so that it cannot replace the frame during the copy.
+    // No serial receive interrupt has a higher priority than NVIC_PRIO_SERIALUART1.
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART1) {
+        frameDone = crsfFrameDone;
+        if (frameDone) {
+            *frame = crsfChannelDataFrame;
+            crsfFrameDone = false;
+        }
+    }
+
+    return frameDone;
+}
+
 STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
 {
     UNUSED(rxRuntimeState);
@@ -516,13 +535,12 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
 #if defined(USE_CRSF_LINK_STATISTICS)
     crsfCheckRssi(micros());
 #endif
-    if (crsfFrameDone) {
-        crsfFrameDone = false;
-
+    crsfFrame_t channelDataFrame;
+    if (crsfTakeChannelDataFrame(&channelDataFrame)) {
         // unpack the RC channels
-        if (crsfChannelDataFrame.frame.type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED) {
+        if (channelDataFrame.frame.type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED) {
             // use ordinary RC frame structure (0x16)
-            const crsfPayloadRcChannelsPacked_t* const rcChannels = (crsfPayloadRcChannelsPacked_t*)&crsfChannelDataFrame.frame.payload;
+            const crsfPayloadRcChannelsPacked_t* const rcChannels = (crsfPayloadRcChannelsPacked_t*)&channelDataFrame.frame.payload;
             channelScale = CRSF_RC_CHANNEL_SCALE_LEGACY;
             crsfChannelData[0] = rcChannels->chan0;
             crsfChannelData[1] = rcChannels->chan1;
@@ -543,7 +561,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
         } else {
             // use subset RC frame structure (0x17)
             uint8_t readByteIndex = 0;
-            const uint8_t *payload = crsfChannelDataFrame.frame.payload;
+            const uint8_t *payload = channelDataFrame.frame.payload;
 
             // get the configuration byte
             uint8_t configByte = payload[readByteIndex++];
@@ -586,7 +604,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
             configByte >>= CRSF_SUBSET_RC_RESERVED_CONFIGURATION_BITS;
 
             // calculate the number of channels packed
-            const int packedChannelDataLength = crsfChannelDataFrame.frame.frameLength - CRSF_FRAME_LENGTH_TYPE_CRC - 1;
+            const int packedChannelDataLength = channelDataFrame.frame.frameLength - CRSF_FRAME_LENGTH_TYPE_CRC - 1;
             const uint8_t numOfChannels = packedChannelDataLength > 0 ? (packedChannelDataLength * 8) / channelBits : 0;
             if (numOfChannels == 0 || startChannel >= CRSF_MAX_CHANNEL) {
                 return RX_FRAME_DROPPED;
