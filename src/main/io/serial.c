@@ -675,6 +675,10 @@ void serialPassthrough(serialPort_t *left, serialPort_t *right, serialConsumer *
     int escCount = 0;                 // consecutive '+' since the idle guard
 
     while (1) {
+#if ENABLE_SITL_REPLAY_CLOCK
+        // Keep the escape timer running without blocking either port between grants.
+        replayClockStep(false);
+#endif
         if (serialRxBytesWaiting(left)) {
             LED0_ON;
             uint8_t c = serialRead(left);

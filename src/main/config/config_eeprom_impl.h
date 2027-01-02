@@ -23,3 +23,11 @@
 
 // TODO: potentially move sdcard and external flash also
 bool loadEEPROMFromFile(void);
+
+#if ENABLE_EEPROM_GROUP_RECOVERY
+#include "config/config.h"
+
+void reportEEPROMReset(configResetReason_e reason);
+void reportEEPROMGroupReset(const pgRegistry_t *reg, uint8_t version, uint16_t size);
+void reportEEPROMGroupMissing(uint16_t pgn);
+#endif

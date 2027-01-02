@@ -69,9 +69,34 @@ In `configuration` page:
 betaflight	->	gazebo	`udp://127.0.0.1:9002`
 gazebo	->	betaflight	`udp://127.0.0.1:9003`
 
-UARTx will bind on `tcp://127.0.0.1:576x` when port been open.
+By default, SITL listens on all interfaces for TCP serial connections (including MSP) and UDP state and RC input.
+Use `--localhost-only` to bind these listeners to `127.0.0.1` on Linux or Windows.
+To make this the default, build with `make TARGET=SITL OPTIONS=ENABLE_SITL_LOCALHOST_ONLY=1`.
+`--ip` sets the destination for simulator output.
+`--instance n` adds `10 * n` to each port, including UART1 on TCP port `5761` and UDP ports `9003` (state) and `9004` (RC).
 
 For QGroundControl, run `set telemetry_1_uart = UART2` and `set telemetry_1_protocol = MAVLINK` in the CLI, save, restart SITL (`save` exits it), then add a TCP link to `127.0.0.1:5762` in QGroundControl.
+
+The virtual Blackbox device writes logs in the working directory. Numbering starts after the highest visible log, wraps at 99999 and skips existing files.
+A separate thread writes the data. If a disk operation fails or the 1 MiB queue fills, SITL reports the error and stops logging until restart.
+Normal exit drains the queue. Forcing the process to stop can lose pending data.
+
+SITL saves settings to `eeprom.bin` in the working directory. Use a separate directory per instance.
+Back up the file before changing builds. SITL keeps compatible groups and rewrites the file with defaults for missing or incompatible groups. The console prints the number of each of those groups (listed in `src/main/pg/pg_ids.h`) and says why when it resets the full configuration.
+When SITL rewrites `eeprom.bin`, it silently drops groups that the current build does not include.
+A corrupt file, a different EEPROM version or a different board identifier resets the full configuration.
+If the system group is missing or incompatible, SITL cannot check the board identifier and keeps the other compatible groups.
+
+### Test clock replay
+Build with `OPTIONS=ENABLE_SITL_REPLAY_CLOCK=1` and run with `--replay-clock` to let a local test script control time.
+SITL starts at zero. Send the next absolute time in nanoseconds (one native-endian uint64) to localhost UDP port 9008.
+SITL replies on localhost port 9009 with two uint64 values, either (1, time reached) or (2, input port).
+Wait for the clock to stop, send one state or RC packet at a time and wait for its acknowledgement before advancing time.
+An acknowledgement confirms receipt only. SITL ignores sensor values before the gyro is ready and at replay time zero.
+After startup, advance the replay clock by at least one microsecond and send a state packet to establish timing.
+Send the next state packet within 500 ms to apply sensor values. After a longer gap, the first packet sets timing again.
+`--instance n` adds `10 * n` to both ports.
+The Blackbox writer opens the file in a separate thread, so the first logged frame can differ between runs.
 
 ### OSD
 Build with `OPTIONS=ENABLE_SITL_OSD=1` to send the OSD over MSP DisplayPort. Example for UART2 (`tcp://127.0.0.1:5762`):
@@ -90,6 +115,3 @@ SITL emulates a DShot ESC that obeys the spin direction commands. PWM stays the 
 set motor_pwm_protocol = DSHOT600
 save
 ```
-
-`eeprom.bin`, size 8192 Byte, is for config saving.
-size can be changed in `src/platform/SITL/link/SITL.ld` >> `__FLASH_CONFIG_Size`

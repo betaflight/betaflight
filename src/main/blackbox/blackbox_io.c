@@ -293,11 +293,6 @@ bool blackboxDeviceFlushForceComplete(void)
             return false;
         }
 #endif // USE_SDCARD
-#ifdef USE_BLACKBOX_VIRTUAL
-    case BLACKBOX_DEVICE_VIRTUAL:
-        blackboxVirtualFlush();
-        return true;
-#endif
 
     default:
         return blackboxDeviceFlushForce();
@@ -656,8 +651,7 @@ bool blackboxDeviceEndLog(bool retainLog)
 
 #ifdef USE_BLACKBOX_VIRTUAL
     case BLACKBOX_DEVICE_VIRTUAL:
-        blackboxVirtualEndLog();
-        return true;
+        return blackboxVirtualEndLog();
 #endif
 
     default:
@@ -706,7 +700,7 @@ bool isBlackboxDeviceWorking(void)
 
 #ifdef USE_BLACKBOX_VIRTUAL
     case BLACKBOX_DEVICE_VIRTUAL:
-        return true;
+        return blackboxVirtualIsWorking();
 #endif
 
     default:

@@ -244,18 +244,107 @@ static void gpxTrackClose(void)
     }
 }
 
+#if ENABLE_SITL_LOCALHOST_ONLY
+const char *sitlBindAddress = "127.0.0.1";
+#else
+const char *sitlBindAddress = NULL; // NULL listens on all interfaces.
+#endif
 int sitlPortOffset = 0; // INSTANCE_PORT_STRIDE * --instance, also used by serial_tcp.c
 #define PORT_PWM_RAW    (9001 + sitlPortOffset)    // Out
 #define PORT_PWM        (9002 + sitlPortOffset)    // Out
 #define PORT_STATE      (9003 + sitlPortOffset)    // In
 #define PORT_RC         (9004 + sitlPortOffset)    // In
-#define INSTANCE_PORT_STRIDE 10    // per-instance port shift, wider than either block (8 TCP, 4 UDP)
+#define PORT_REPLAY_CLOCK (9008 + sitlPortOffset)  // In
+#define PORT_REPLAY_ACK   (9009 + sitlPortOffset)  // Out
+#define INSTANCE_PORT_STRIDE 10    // UARTs use offsets 1-8, UDP uses offsets 1-9
 #define INSTANCE_MAX         99
+
+#if ENABLE_SITL_REPLAY_CLOCK
+enum {
+    REPLAY_ACK_TIME = 1,
+    REPLAY_ACK_INPUT = 2,
+};
+
+// Only the main thread advances the clock. The test driver waits for each
+// input to be processed before granting more time.
+static bool replayOn;
+static pthread_t replayMainThread;
+static uint64_t replayWallNs;   // atomic, the main thread writes it
+static uint64_t replayGrantNs;  // main thread
+static udpLink_t replayCtlLink, replayAckLink;
+static pthread_mutex_t replayAckLock = PTHREAD_MUTEX_INITIALIZER;
+
+static void replayInit(void)
+{
+    replayMainThread = pthread_self();
+    if (udpInit(&replayCtlLink, "127.0.0.1", PORT_REPLAY_CLOCK, true) != 0
+        || udpInit(&replayAckLink, "127.0.0.1", PORT_REPLAY_ACK, false) != 0) {
+        fprintf(stderr, "[SITL] replay: no sockets\n");
+        exit(1);
+    }
+    printf("[SITL] replay: wall clock from UDP port %d\n", PORT_REPLAY_CLOCK);
+}
+
+static void replaySendAck(uint32_t kind, uint64_t value)
+{
+    const uint64_t msg[2] = { kind, value };
+    pthread_mutex_lock(&replayAckLock);
+    udpSend(&replayAckLink, msg, sizeof(msg));
+    pthread_mutex_unlock(&replayAckLock);
+}
+
+static bool replayIsMain(void)
+{
+    return replayOn && pthread_equal(pthread_self(), replayMainThread);
+}
+
+static void replayAdvance(uint64_t ns, bool waitForGrant)
+{
+    static bool waitingForGrant;
+    const uint64_t targetNs = __atomic_load_n(&replayWallNs, __ATOMIC_RELAXED) + ns;
+    while (targetNs > replayGrantNs) {
+        if (!waitingForGrant) {
+            __atomic_store_n(&replayWallNs, replayGrantNs, __ATOMIC_RELEASE);
+            replaySendAck(REPLAY_ACK_TIME, replayGrantNs);
+            waitingForGrant = true;
+        }
+
+        // Leave room for an extra byte so oversized datagrams cannot look valid.
+        uint64_t grant[2];
+        if (udpRecv(&replayCtlLink, grant, sizeof(grant), waitForGrant ? 1000 : 0) != sizeof(grant[0])) {
+            if (!waitForGrant) {
+                return;
+            }
+            continue;
+        }
+        waitingForGrant = false;
+        if (grant[0] > replayGrantNs) {
+            replayGrantNs = grant[0];
+        }
+    }
+    __atomic_store_n(&replayWallNs, targetNs, __ATOMIC_RELEASE);
+}
+
+void replayClockStep(bool waitForGrant)
+{
+    if (replayIsMain()) {
+        replayAdvance(1000, waitForGrant);
+    }
+}
+
+static uint64_t replayNowNs(void)
+{
+    return __atomic_load_n(&replayWallNs, __ATOMIC_ACQUIRE);
+}
+#endif
 
 int targetParseArgs(int argc, char * argv[])
 {
 #ifdef _WIN32
     sitlWinInit();
+#else
+    // A log file or a pipe gets each line at once, also when SITL is killed later
+    setvbuf(stdout, NULL, _IOLBF, 0);
 #endif
 
     for (int i = 1; i < argc; i++) {
@@ -263,12 +352,16 @@ int targetParseArgs(int argc, char * argv[])
             printf("Betaflight SITL\n");
             printf("Usage: %s [options]\n", argv[0]);
             printf("Options:\n");
-            printf("  --ip <address>     Simulator IP address (default: %s)\n", simulator_ip);
+            printf("  --ip <address>     Simulator output IP address (default: %s)\n", simulator_ip);
+            printf("  --localhost-only   Bind TCP serial and UDP inputs to 127.0.0.1\n");
 #ifdef CONFIG_IN_FILE
             printf("  --config <file>    Load CLI config file, save to EEPROM, and exit\n");
 #endif
             printf("  --instance <n>     Add %d * n to all UDP and TCP ports, to run multiple instances\n", INSTANCE_PORT_STRIDE);
             printf("  --gpx              Write GPS track to sitl_track.gpx\n");
+#if ENABLE_SITL_REPLAY_CLOCK
+            printf("  --replay-clock     Use wall time from the UDP test driver (test builds only)\n");
+#endif
             printf("  --help, -h         Show this help message\n");
             exit(0);
 #ifdef CONFIG_IN_FILE
@@ -278,6 +371,8 @@ int targetParseArgs(int argc, char * argv[])
         } else if (strcmp(argv[i], "--ip") == 0 && i + 1 < argc) {
             strncpy(simulator_ip, argv[++i], sizeof(simulator_ip) - 1);
             simulator_ip[sizeof(simulator_ip) - 1] = '\0';
+        } else if (strcmp(argv[i], "--localhost-only") == 0) {
+            sitlBindAddress = "127.0.0.1";
         } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
             const char *arg = argv[++i];
             char *end;
@@ -290,6 +385,10 @@ int targetParseArgs(int argc, char * argv[])
             sitlPortOffset = INSTANCE_PORT_STRIDE * instance;
         } else if (strcmp(argv[i], "--gpx") == 0) {
             gpxEnabled = true;
+#if ENABLE_SITL_REPLAY_CLOCK
+        } else if (strcmp(argv[i], "--replay-clock") == 0) {
+            replayOn = true;
+#endif
         } else {
             fprintf(stderr, "[SITL] Unknown argument: %s (use --help for usage)\n", argv[i]);
             exit(1);
@@ -308,6 +407,11 @@ int targetParseArgs(int argc, char * argv[])
     }
 #endif
 
+#if ENABLE_SITL_REPLAY_CLOCK
+    if (replayOn) {
+        replayInit();
+    }
+#endif
     printf("[SITL] The SITL will output to IP %s:%d (Gazebo) and %s:%d (RealFlightBridge)\n",
            simulator_ip, PORT_PWM, simulator_ip, PORT_PWM_RAW);
     return 0;
@@ -669,6 +773,11 @@ static void* udpThread(void* data)
             }
             updateState(&fdm.pkt, n);
         }
+#if ENABLE_SITL_REPLAY_CLOCK
+        if (replayOn && n >= 0) {
+            replaySendAck(REPLAY_ACK_INPUT, PORT_STATE);
+        }
+#endif
     }
 
     printf("udpThread end!!\n");
@@ -704,6 +813,11 @@ static void *udpRCThread(void *data)
             rxUpdateUdpLinkStatus(linkPercent(rcPkt.rssi), linkPercent(rcPkt.link_quality));
             rxUpdateUdpChannels(rcPkt.channels, SIMULATOR_MAX_RC_CHANNELS);
         }
+#if ENABLE_SITL_REPLAY_CLOCK
+        if (replayOn && n >= 0) {
+            replaySendAck(REPLAY_ACK_INPUT, PORT_RC);
+        }
+#endif
     }
 
     printf("udpRCThread end!!\n");
@@ -763,10 +877,10 @@ void systemInit(void)
     ret = udpInit(&pwmRawLink, simulator_ip, PORT_PWM_RAW, false);
     printf("[SITL] init PwmOut UDP link to RF9 %s:%d...%d\n", simulator_ip, PORT_PWM_RAW, ret);
 
-    ret = udpInit(&stateLink, NULL, PORT_STATE, true);
+    ret = udpInit(&stateLink, sitlBindAddress, PORT_STATE, true);
     printf("[SITL] start UDP server @%d...%d\n", PORT_STATE, ret);
 
-    ret = udpInit(&rcLink, NULL, PORT_RC, true);
+    ret = udpInit(&rcLink, sitlBindAddress, PORT_RC, true);
     printf("[SITL] start UDP server for RC input @%d...%d\n", PORT_RC, ret);
 
     ret = pthread_create(&udpWorker, NULL, udpThread, NULL);
@@ -822,6 +936,11 @@ void indicateFailure(failureMode_e mode, int repeatCount)
 // Thanks ArduPilot
 uint64_t nanos64_real(void)
 {
+#if ENABLE_SITL_REPLAY_CLOCK
+    if (replayOn) {
+        return replayNowNs();
+    }
+#endif
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (ts.tv_sec*1e9 + ts.tv_nsec) - (start_time.tv_sec*1e9 + start_time.tv_nsec);
@@ -829,6 +948,11 @@ uint64_t nanos64_real(void)
 
 uint64_t micros64_real(void)
 {
+#if ENABLE_SITL_REPLAY_CLOCK
+    if (replayOn) {
+        return replayNowNs() / 1000;
+    }
+#endif
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return 1.0e6*((ts.tv_sec + (ts.tv_nsec*1.0e-9)) - (start_time.tv_sec + (start_time.tv_nsec*1.0e-9)));
@@ -836,6 +960,11 @@ uint64_t micros64_real(void)
 
 uint64_t millis64_real(void)
 {
+#if ENABLE_SITL_REPLAY_CLOCK
+    if (replayOn) {
+        return replayNowNs() / (1000 * 1000);
+    }
+#endif
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return 1.0e3*((ts.tv_sec + (ts.tv_nsec*1.0e-9)) - (start_time.tv_sec + (start_time.tv_nsec*1.0e-9)));
@@ -905,11 +1034,20 @@ uint32_t clockMicrosToCycles(uint32_t micros)
 
 uint32_t getCycleCounter(void)
 {
+#if ENABLE_SITL_REPLAY_CLOCK
+    replayClockStep(true);
+#endif
     return (uint32_t) (micros64() & 0xFFFFFFFF);
 }
 
 static void microsleep(uint32_t usec)
 {
+#if ENABLE_SITL_REPLAY_CLOCK
+    if (replayIsMain()) {
+        replayAdvance(usec * 1000ULL, true);
+        return;
+    }
+#endif
 #ifdef _WIN32
     sitlWinSleepUs(usec);
 #else
@@ -927,6 +1065,12 @@ void delayMicroseconds(uint32_t us)
 
 void delayMicroseconds_real(uint32_t us)
 {
+#if ENABLE_SITL_REPLAY_CLOCK
+    if (replayIsMain()) {
+        replayAdvance(us * 1000ULL, true);
+        return;
+    }
+#endif
 #ifdef _WIN32
     sitlWinLoopDelayUs(us);
 #else
@@ -1254,6 +1398,27 @@ char _Min_Stack_Size;
 
 // virtual EEPROM
 static FILE *eepromFd = NULL;
+
+#if ENABLE_EEPROM_GROUP_RECOVERY
+void reportEEPROMReset(configResetReason_e reason)
+{
+    printf("[CONFIG] all settings set to defaults: %s\n",
+        reason == CONFIG_RESET_EMPTY || reason == CONFIG_RESET_CORRUPT ? "no valid stored configuration (new or damaged file)"
+        : reason == CONFIG_RESET_VERSION ? "stored by another EEPROM version"
+        : "stored for another board");
+}
+
+void reportEEPROMGroupReset(const pgRegistry_t *reg, uint8_t version, uint16_t size)
+{
+    printf("[CONFIG] group %d reset to defaults (stored version %d size %d, this build version %d size %d)\n",
+        pgN(reg), version, size, pgVersion(reg), (int)pgSize(reg));
+}
+
+void reportEEPROMGroupMissing(uint16_t pgn)
+{
+    printf("[CONFIG] group %d set to defaults (not stored)\n", pgn);
+}
+#endif
 
 bool loadEEPROMFromFile(void)
 {

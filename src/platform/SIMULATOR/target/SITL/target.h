@@ -49,6 +49,14 @@
 #define ENABLE_SITL_OSD       0
 #endif
 
+#ifndef ENABLE_SITL_REPLAY_CLOCK
+#define ENABLE_SITL_REPLAY_CLOCK 0
+#endif
+
+#ifndef ENABLE_SITL_LOCALHOST_ONLY
+#define ENABLE_SITL_LOCALHOST_ONLY 0
+#endif
+
 #define ENABLE_SIMULATOR_MULTITHREAD 1
 
 #define SYSTEM_HSE_MHZ 0
@@ -78,6 +86,9 @@
 // file name to save config
 #define EEPROM_FILENAME "eeprom.bin"
 #define CONFIG_IN_FILE
+#ifndef ENABLE_EEPROM_GROUP_RECOVERY
+#define ENABLE_EEPROM_GROUP_RECOVERY 1
+#endif
 #define EEPROM_SIZE     32768
 
 #define U_ID_0 0
@@ -349,6 +360,9 @@ uint64_t nanos64_real(void);
 uint64_t micros64_real(void);
 uint64_t millis64_real(void);
 void delayMicroseconds_real(uint32_t us);
+#if ENABLE_SITL_REPLAY_CLOCK
+void replayClockStep(bool waitForGrant);
+#endif
 uint64_t micros64(void);
 uint64_t millis64(void);
 

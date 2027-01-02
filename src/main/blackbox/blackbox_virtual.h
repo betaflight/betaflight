@@ -26,6 +26,7 @@
 #endif
 
 bool blackboxVirtualOpen(void);
+bool blackboxVirtualIsWorking(void);
 void blackboxVirtualPutChar(uint8_t value);
 void blackboxVirtualWrite(const uint8_t *buffer, uint32_t len);
 bool blackboxVirtualFlush(void);

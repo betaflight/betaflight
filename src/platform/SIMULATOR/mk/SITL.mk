@@ -55,6 +55,11 @@ LTO_FLAGS       := $(subst -flto=auto,-flto,$(LTO_FLAGS))
 else
 LIBS            = -lm -lpthread -lc -lrt
 LD_NOEXECSTACK  = -Wl,-z,noexecstack
+ifeq ($(OSFAMILY),linux)
+# With glibc 2.38 or later, _GNU_SOURCE redirects strtol and strtoul to C23 symbols.
+# Use the GNU C17 defaults so the binary can still run on older glibc.
+CFLAGS_DISABLED += -D_GNU_SOURCE
+endif
 endif
 
 # overriden on Apple silicon macosx
