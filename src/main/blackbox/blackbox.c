@@ -50,6 +50,7 @@
 #include "drivers/compass/compass.h"
 #include "drivers/sensor.h"
 #include "drivers/time.h"
+#include "drivers/usb_io.h"
 #ifdef USE_DSHOT_TELEMETRY
 #include "drivers/dshot.h"
 #endif
@@ -1203,6 +1204,24 @@ static void stopInTestMode(void)
         startedLoggingInTestMode = false;
     }
 }
+
+static bool isOnBatteryPower(void)
+{
+#ifdef USE_VCP
+    if (usbCableIsActive()) {
+        return false;
+    }
+#endif
+    return getBatteryState() < BATTERY_NOT_PRESENT;
+}
+
+// In ON_BATTERY mode, a log that the battery started stays open. A log that arming started closes on disarm.
+bool blackboxKeepsLogOnDisarm(void)
+{
+    return blackboxConfig()->mode == BLACKBOX_MODE_ALWAYS_ON
+        || (blackboxConfig()->mode == BLACKBOX_MODE_ON_BATTERY && startedLoggingInTestMode);
+}
+
 /**
  * We are going to monitor the MSP_SET_MOTOR target variables motor_disarmed[] for values other than minthrottle
  * on reading a value (i.e. the user is testing the motors), then we enable test mode logging;
@@ -2331,6 +2350,16 @@ void blackboxUpdate(timeUs_t currentTimeUs)
         case BLACKBOX_MODE_ALWAYS_ON:
             if (blackboxState==BLACKBOX_STATE_STOPPED) {
                 startInTestMode();
+            }
+
+            break;
+        case BLACKBOX_MODE_ON_BATTERY:
+            if (isOnBatteryPower()) {
+                if (blackboxState == BLACKBOX_STATE_STOPPED) {
+                    startInTestMode();
+                }
+            } else if (!ARMING_FLAG(ARMED)) {
+                stopInTestMode();
             }
 
             break;

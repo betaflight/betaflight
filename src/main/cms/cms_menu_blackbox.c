@@ -176,6 +176,9 @@ static const void *cmsx_EraseFlash(displayPort_t *pDisplay, const void *ptr)
     displayWrite(pDisplay, 5, 3, DISPLAYPORT_SEVERITY_INFO, "ERASING FLASH...");
     displayRedraw(pDisplay);
 
+    if (blackboxConfig()->device == BLACKBOX_DEVICE_FLASH) {
+        blackboxInit(); // stop the recorder, or it continues without a header after the erase
+    }
     flashfsEraseCompletely();
     while (!flashfsIsReady()) {
         flashfsEraseAsync();
