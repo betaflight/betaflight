@@ -194,6 +194,30 @@ TEST(AltholdUnittest, altHoldCapturesHoverThrottleWhenConfigZero)
     EXPECT_EQ(autopilotGetEffectiveHoverThrottlePwm(), AP_HOVER_THROTTLE_DEFAULT);
 }
 
+TEST_F(AltholdControlUnittest, GpsRescueKeepsTheThrottleAltHoldLeft)
+{
+    flightModeFlags = ALT_HOLD_MODE;
+    updateAltHold(currentTimeUs);
+    const float holdThrottle = getAutopilotThrottle();
+    EXPECT_GT(holdThrottle, 0.0f);
+
+    flightModeFlags = GPS_RESCUE_MODE;
+    updateAltHold(currentTimeUs);
+    EXPECT_FALSE(isAltHoldActive());
+    EXPECT_FLOAT_EQ(getAutopilotThrottle(), holdThrottle);
+}
+
+TEST_F(AltholdControlUnittest, LeavingAltHoldWithoutGpsRescueResetsTheThrottle)
+{
+    flightModeFlags = ALT_HOLD_MODE;
+    updateAltHold(currentTimeUs);
+    EXPECT_GT(getAutopilotThrottle(), 0.0f);
+
+    flightModeFlags = 0;
+    updateAltHold(currentTimeUs);
+    EXPECT_FLOAT_EQ(getAutopilotThrottle(), 0.0f);
+}
+
 TEST_F(AltholdControlUnittest, AltitudeControlRaisesThrottleWhenBelowTarget)
 {
     testAltitudeCm = 0.0f;
