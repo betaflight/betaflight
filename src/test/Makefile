@@ -700,6 +700,17 @@ rx_rx_unittest_SRC := \
 		$(USER_DIR)/config/feature.c \
 		$(USER_DIR)/pg/rx.c
 
+rx_srxl2_unittest_C_FLAGS := -Wno-missing-field-initializers
+
+rx_srxl2_unittest_SRC := \
+		$(TEST_DIR)/atomic_stubs.c \
+		$(USER_DIR)/rx/srxl2.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c
+
+rx_srxl2_unittest_DEFINES := \
+		USE_SERIALRX_SRXL2=
+
 rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \

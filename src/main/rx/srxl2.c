@@ -24,6 +24,8 @@
 
 #ifdef USE_SERIALRX_SRXL2
 
+#include "build/atomic.h"
+
 #include "common/crc.h"
 #include "common/maths.h"
 #include "common/streambuf.h"
@@ -94,6 +96,7 @@ static uint32_t fullTimeoutTimestamp = 0;
 static uint32_t lastValidPacketTimestamp = 0;
 static volatile uint32_t lastReceiveTimestamp = 0;
 static volatile uint32_t lastIdleTimestamp = 0;
+static uint32_t lastFrameEndTimestamp = 0;
 
 struct rxBuf readBuffer[2];
 struct rxBuf* readBufferPtr = &readBuffer[0];
@@ -255,15 +258,15 @@ static bool srxl2ProcessPacket(const Srxl2Header* header, rxRuntimeState_t *rxRu
 }
 
 // @note assumes packet is fully there
-static void srxl2Process(rxRuntimeState_t *rxRuntimeState)
+static void srxl2Process(const Srxl2Frame *packet, unsigned len, rxRuntimeState_t *rxRuntimeState)
 {
-    if (processBufferPtr->packet.header.id != SRXL2_ID || processBufferPtr->len != processBufferPtr->packet.header.length) {
-        DEBUG_PRINTF("invalid header id: %x, or length: %x received vs %x expected \r\n", processBufferPtr->packet.header.id, processBufferPtr->len, processBufferPtr->packet.header.length);
+    if (packet->header.id != SRXL2_ID || len != packet->header.length) {
+        DEBUG_PRINTF("invalid header id: %x, or length: %x received vs %x expected \r\n", packet->header.id, len, packet->header.length);
         globalResult = RX_FRAME_DROPPED;
         return;
     }
 
-    const uint16_t calculatedCrc = crc16_ccitt_update(0, processBufferPtr->packet.raw, processBufferPtr->packet.header.length);
+    const uint16_t calculatedCrc = crc16_ccitt_update(0, packet->raw, packet->header.length);
 
     //Invalid if crc non-zero
     if (calculatedCrc) {
@@ -275,12 +278,29 @@ static void srxl2Process(rxRuntimeState_t *rxRuntimeState)
     //Packet is valid only after ID and CRC check out
     lastValidPacketTimestamp = micros();
 
-    if (srxl2ProcessPacket(&processBufferPtr->packet.header, rxRuntimeState)) {
+    if (srxl2ProcessPacket(&packet->header, rxRuntimeState)) {
         return;
     }
 
-    DEBUG_PRINTF("could not parse packet: %x\r\n", processBufferPtr->packet.header.packetType);
+    DEBUG_PRINTF("could not parse packet: %x\r\n", packet->header.packetType);
     globalResult = RX_FRAME_DROPPED;
+}
+
+static unsigned srxl2TakeReceivedPacket(Srxl2Frame *packet)
+{
+    unsigned len = 0;
+
+    // No serial receive interrupt has a higher priority than NVIC_PRIO_SERIALUART1
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART1) {
+        len = processBufferPtr->len;
+        if (len) {
+            *packet = processBufferPtr->packet;
+            lastFrameEndTimestamp = lastIdleTimestamp;
+            processBufferPtr->len = 0;
+        }
+    }
+
+    return len;
 }
 
 static void srxl2DataReceive(uint16_t character, void *data)
@@ -292,7 +312,6 @@ static void srxl2DataReceive(uint16_t character, void *data)
     //If the buffer len is not reset for whatever reason, disable reception
     if (readBufferPtr->len > 0 || readBufferIdx >= SRXL2_MAX_PACKET_LENGTH) {
         readBufferIdx = 0;
-        globalResult = RX_FRAME_DROPPED;
     }
     else {
         readBufferPtr->packet.raw[readBufferIdx] = character;
@@ -331,9 +350,10 @@ static uint8_t srxl2FrameStatus(rxRuntimeState_t *rxRuntimeState)
     globalResult = RX_FRAME_PENDING;
 
     // len should only be set after an idle interrupt (packet reception complete)
-    if (processBufferPtr != NULL && processBufferPtr->len) {
-        srxl2Process(rxRuntimeState);
-        processBufferPtr->len = 0;
+    Srxl2Frame packet;
+    const unsigned len = srxl2TakeReceivedPacket(&packet);
+    if (len) {
+        srxl2Process(&packet, len, rxRuntimeState);
     }
 
     uint8_t result = globalResult;
@@ -423,7 +443,7 @@ static uint8_t srxl2FrameStatus(rxRuntimeState_t *rxRuntimeState)
     }
 
     if (!(result & (RX_FRAME_FAILSAFE | RX_FRAME_DROPPED))) {
-        rxRuntimeState->lastRcFrameTimeUs = lastIdleTimestamp;
+        rxRuntimeState->lastRcFrameTimeUs = lastFrameEndTimestamp;
     }
 
     return result;
