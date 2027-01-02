@@ -26,6 +26,7 @@
 #define RANGEFINDER_OUT_OF_RANGE        (-1)
 #define RANGEFINDER_HARDWARE_FAILURE    (-2)
 #define RANGEFINDER_NO_NEW_DATA         (-3)
+// #define RANGEFINDER_OVER_EXPOSURE       (-4)
 
 typedef struct rangefinderHardwarePins_s {
     ioTag_t triggerTag;

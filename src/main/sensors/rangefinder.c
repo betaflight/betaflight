@@ -72,7 +72,7 @@ rangefinder_t rangefinder;
 
 #define RANGEFINDER_HARDWARE_TIMEOUT_MS         500     // Accept 500ms of non-responsive sensor, report HW failure otherwise
 
-#define RANGEFINDER_DYNAMIC_THRESHOLD           600     //Used to determine max. usable rangefinder disatance
+#define RANGEFINDER_DYNAMIC_THRESHOLD           600     // Used to determine max. usable rangefinder distance
 #define RANGEFINDER_DYNAMIC_FACTOR              75
 
 PG_REGISTER_WITH_RESET_TEMPLATE(rangefinderConfig_t, rangefinderConfig, PG_RANGEFINDER_CONFIG, 1);
@@ -118,6 +118,10 @@ static bool rangefinderDetect(rangefinderDev_t * dev, uint8_t rangefinderHardwar
         case RANGEFINDER_TFMINI:
         case RANGEFINDER_TF02:
         case RANGEFINDER_TFNOVA:
+        case RANGEFINDER_TF02PRO:
+        case RANGEFINDER_TFMINIS:
+        case RANGEFINDER_TFLUNA:
+        case RANGEFINDER_TFS20L:
             if (lidarTFDetect(dev, rangefinderHardwareToUse)) {
                 rangefinderHardware = rangefinderHardwareToUse;
                 rescheduleTask(TASK_RANGEFINDER, TASK_PERIOD_MS(dev->delayMs));
