@@ -32,7 +32,6 @@
 #include "cms/cms.h"
 #include "cms/cms_types.h"
 #include "config/config.h"
-#include "pg/stats.h"
 #include "flight/mixer.h"
 
 #include "cms/cms_menu_rpm_limit.h"
