@@ -367,6 +367,10 @@
 #define PARAM_NAME_IMU_MAG_DECLINATION "mag_declination"
 #endif
 
+#ifdef USE_VTX_MSP
+#define PARAM_NAME_VTX_MSP_DISARM_DELAY "vtx_msp_disarm_delay"
+#endif
+
 #ifdef USE_TRANSPONDER
 #define PARAM_NAME_TRANSPONDER_PROVIDER "transponder_provider"
 #define PARAM_NAME_TRANSPONDER_DATA "transponder_data"
