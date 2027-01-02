@@ -672,6 +672,11 @@ void flashfsClose(void)
     case FLASH_TYPE_NAND:
         flashFlush();
 
+        // Align the empty write buffer with the next log's first NAND page.
+        if (flashfsNewData() && flashfsBufferIsEmpty()) {
+            flashfsClearBuffer();
+        }
+
         // Advance tailAddress to next page boundary.
         uint32_t pageSize = flashGeometry->pageSize;
         flashfsSetTailAddress((tailAddress + pageSize - 1) & ~(pageSize - 1));
