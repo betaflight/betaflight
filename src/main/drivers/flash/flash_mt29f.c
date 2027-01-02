@@ -584,20 +584,20 @@ static void mt29f_pageProgramBegin(flashDevice_t *fdevice, uint32_t address, voi
 {
     fdevice->callback = callback;
 
-    if (bufferDirty) {
-        if (address != programLoadAddress) {
-            mt29f_waitForReady(fdevice);
+    if (bufferDirty && address != programLoadAddress) {
+        mt29f_waitForReady(fdevice);
 
-            isProgramming = false;
+        isProgramming = false;
 
-            mt29f_writeEnable(fdevice);
+        mt29f_writeEnable(fdevice);
 
-            mt29f_programExecute(fdevice, MT29F_LINEAR_TO_PAGE(programStartAddress));
+        mt29f_programExecute(fdevice, MT29F_LINEAR_TO_PAGE(programStartAddress));
 
-            bufferDirty = false;
-            isProgramming = true;
-        }
-    } else {
+        bufferDirty = false;
+        isProgramming = true;
+    }
+
+    if (!bufferDirty) {
         programStartAddress = programLoadAddress = address;
     }
 }
