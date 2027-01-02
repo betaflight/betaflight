@@ -42,6 +42,7 @@ typedef struct vtxSettingsConfig_s {
     uint8_t softserialAlt;  // prepend 0xff before sending frame even with SOFTSERIAL
     uint8_t vtx_type;       // vtxDevType_e: VTXDEV_UNSUPPORTED/SMARTAUDIO/TRAMP/MSP, picks the driver
     int8_t vtx_uart;        // serialPortIdentifier_e; SERIAL_PORT_NONE = unassigned
+    uint8_t armedUpdates;   // apply band/channel/frequency while armed, 0 = only while disarmed
 } vtxSettingsConfig_t;
 
 PG_DECLARE(vtxSettingsConfig_t, vtxSettingsConfig);

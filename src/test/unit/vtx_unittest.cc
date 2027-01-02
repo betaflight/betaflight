@@ -59,6 +59,8 @@ extern "C" {
     #include "telemetry/telemetry.h"
 
     vtxSettingsConfig_t vtxGetSettings(void);
+    bool isVtxUpdateAllowed(void);
+    bool isVtxFrequencyUpdateAllowed(void);
 
     PG_REGISTER(accelerometerConfig_t, accelerometerConfig, PG_ACCELEROMETER_CONFIG, 0);
     PG_REGISTER(blackboxConfig_t, blackboxConfig, PG_BLACKBOX_CONFIG, 0);
@@ -112,6 +114,7 @@ TEST(VtxTest, PitMode)
     vtxSettingsConfigMutable()->band = 0;
     vtxSettingsConfigMutable()->freq = 5800;
     vtxSettingsConfigMutable()->pitModeFreq = 5300;
+    vtxSettingsConfigMutable()->armedUpdates = 0;
 
     // expect
     EXPECT_EQ(5800, vtxGetSettings().freq);
@@ -126,6 +129,24 @@ TEST(VtxTest, PitMode)
     // expect
     EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
     EXPECT_EQ(5300, vtxGetSettings().freq);
+    EXPECT_TRUE(isVtxFrequencyUpdateAllowed());
+
+    // and while armed the pit mode frequency is not applied
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_FALSE(isVtxFrequencyUpdateAllowed());
+
+    vtxSettingsConfigMutable()->armedUpdates = 1;
+    EXPECT_FALSE(isVtxFrequencyUpdateAllowed());
+
+    // and turning pit mode off while armed applies the configured frequency
+    rcData[AUX1] = rcUsToNorm(1000);
+    updateActivatedModes();
+    EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
+    EXPECT_EQ(5800, vtxGetSettings().freq);
+    EXPECT_TRUE(isVtxFrequencyUpdateAllowed());
+
+    vtxSettingsConfigMutable()->armedUpdates = 0;
+    DISABLE_ARMING_FLAG(ARMED);
 }
 
 // vtxUpdateActivatedChannel() only checks that a device is present; it never calls into the
@@ -302,6 +323,31 @@ TEST(VtxTest, ArmedLocksBandAndChannelButNotPower)
     EXPECT_EQ(0, vtxSettingsConfig()->band);
     EXPECT_EQ(0, vtxSettingsConfig()->channel);
     EXPECT_EQ(2, vtxSettingsConfig()->power);
+}
+
+// While armed, VTX settings updates are applied only when vtx_armed_updates is enabled.
+TEST(VtxTest, ArmedUpdatesRequireConfiguration)
+{
+    // given
+    DISABLE_ARMING_FLAG(ARMED);
+    vtxSettingsConfigMutable()->armedUpdates = 0;
+
+    // expect — disarmed updates are always allowed
+    EXPECT_TRUE(isVtxUpdateAllowed());
+    EXPECT_TRUE(isVtxFrequencyUpdateAllowed());
+
+    // when armed with the default configuration
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_FALSE(isVtxUpdateAllowed());
+    EXPECT_FALSE(isVtxFrequencyUpdateAllowed());
+
+    // when updates while armed are enabled
+    vtxSettingsConfigMutable()->armedUpdates = 1;
+    EXPECT_TRUE(isVtxUpdateAllowed());
+    EXPECT_TRUE(isVtxFrequencyUpdateAllowed());
+
+    DISABLE_ARMING_FLAG(ARMED);
+    vtxSettingsConfigMutable()->armedUpdates = 0;
 }
 
 // STUBS
