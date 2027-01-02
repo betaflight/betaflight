@@ -27,15 +27,36 @@
 
 #include "build/build_config.h"
 
-#include "drivers/bus_i2c.h"
-#include "drivers/io.h"
+#include "common/utils.h"
 
-// Software I2C driver, using same pins as hardware I2C, with hw i2c module disabled.
-// Can be configured for I2C2 pinout (SCL: PB10, SDA: PB11) or I2C1 pinout (SCL: PB6, SDA: PB7)
+#include "drivers/bus_i2c.h"
+#include "drivers/bus_i2c_utils.h"
+#include "drivers/io.h"
+#include "drivers/system.h"
+
+#include "pg/bus_i2c.h"
+
+// Software I2C driver, bit-banged on SOFT_I2C_SCL / SOFT_I2C_SDA.
 
 static IO_t scl;
 static IO_t sda;
+static uint32_t i2cLowCycles = 0;
+static uint32_t i2cHighCycles = 0;
 static volatile uint16_t i2cErrorCount = 0;
+
+typedef enum {
+    SOFT_I2C_IDLE = 0,
+    SOFT_I2C_READ_RESTART,
+    SOFT_I2C_READ_DATA,
+} softI2cState_e;
+
+static struct {
+    softI2cState_e state;
+    uint8_t addr;
+    uint8_t remaining;
+    uint8_t *buf;
+    bool error;
+} softI2cAsync;
 
 #define SCL_H         IOHi(scl)
 #define SCL_L         IOLo(scl)
@@ -46,80 +67,88 @@ static volatile uint16_t i2cErrorCount = 0;
 #define SCL_read      IORead(scl)
 #define SDA_read      IORead(sda)
 
+#define I2C_DIR_WRITE 0
+#define I2C_DIR_READ  1
+#define I2C_NO_REGISTER 0xFF
+#define SOFT_I2C_READ_CHUNK_BYTES 2
+
 #if !defined(SOFT_I2C_SCL) || !defined(SOFT_I2C_SDA)
 #error "Must define the software i2c pins (SOFT_I2C_SCL and SOFT_I2C_SDA) in target.h"
 #endif
 
-static void I2C_delay(void)
+static void I2C_delayCycles(uint32_t cycles)
 {
-    volatile int i = 7;
-    while (i) {
-        i--;
+    const uint32_t start = getCycleCounter();
+    while ((uint32_t)(getCycleCounter() - start) < cycles) {
     }
+}
+
+static void I2C_delayLow(void)
+{
+    I2C_delayCycles(i2cLowCycles);
+}
+
+static void I2C_delayHigh(void)
+{
+    I2C_delayCycles(i2cHighCycles);
 }
 
 static bool I2C_Start(void)
 {
     SDA_H;
+    I2C_delayLow();
     SCL_H;
-    I2C_delay();
+    I2C_delayHigh();
     if (!SDA_read) {
         return false;
     }
     SDA_L;
-    I2C_delay();
+    I2C_delayHigh();
     if (SDA_read) {
         return false;
     }
-    SDA_L;
-    I2C_delay();
+    SCL_L;
     return true;
 }
 
 static void I2C_Stop(void)
 {
     SCL_L;
-    I2C_delay();
     SDA_L;
-    I2C_delay();
+    I2C_delayLow();
     SCL_H;
-    I2C_delay();
+    I2C_delayHigh();
     SDA_H;
-    I2C_delay();
+    I2C_delayLow();
 }
 
 static void I2C_Ack(void)
 {
     SCL_L;
-    I2C_delay();
     SDA_L;
-    I2C_delay();
+    I2C_delayLow();
     SCL_H;
-    I2C_delay();
+    I2C_delayHigh();
     SCL_L;
-    I2C_delay();
 }
 
 static void I2C_NoAck(void)
 {
     SCL_L;
-    I2C_delay();
     SDA_H;
-    I2C_delay();
+    I2C_delayLow();
     SCL_H;
-    I2C_delay();
+    I2C_delayHigh();
     SCL_L;
-    I2C_delay();
 }
 
 static bool I2C_WaitAck(void)
 {
     SCL_L;
-    I2C_delay();
     SDA_H;
-    I2C_delay();
+    I2C_delayLow();
     SCL_H;
-    I2C_delay();
+    I2C_delayHigh();
     if (SDA_read) {
         SCL_L;
         return false;
@@ -133,7 +162,6 @@ static void I2C_SendByte(uint8_t byte)
     uint8_t i = 8;
     while (i--) {
         SCL_L;
-        I2C_delay();
         if (byte & 0x80) {
             SDA_H;
         }
@@ -141,9 +169,9 @@ static void I2C_SendByte(uint8_t byte)
             SDA_L;
         }
         byte <<= 1;
-        I2C_delay();
+        I2C_delayLow();
         SCL_H;
-        I2C_delay();
+        I2C_delayHigh();
     }
     SCL_L;
 }
@@ -157,9 +185,9 @@ static uint8_t I2C_ReceiveByte(void)
     while (i--) {
         byte <<= 1;
         SCL_L;
-        I2C_delay();
+        I2C_delayLow();
         SCL_H;
-        I2C_delay();
+        I2C_delayHigh();
         if (SDA_read) {
             byte |= 0x01;
         }
@@ -168,38 +196,138 @@ static uint8_t I2C_ReceiveByte(void)
     return byte;
 }
 
-void i2cInit(i2cDevice_e device)
+void i2cPinConfigure(const i2cConfig_t *i2cConfig)
 {
-    UNUSED(device);
-
-    scl = IOGetByTag(IO_TAG(SOFT_I2C_SCL));
-    sda = IOGetByTag(IO_TAG(SOFT_I2C_SDA));
-
-    IOConfigGPIO(scl, IOCFG_OUT_OD);
-    IOConfigGPIO(sda, IOCFG_OUT_OD);
+    // SOFT_I2C_SCL and SOFT_I2C_SDA set the pins at build time. The settings in i2cConfig have no effect.
+    UNUSED(i2cConfig);
 }
 
-bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t * data)
+void i2cInit(i2cDevice_e device)
 {
-    UNUSED(device);
+    if (device != I2CDEV_1) {
+        return;
+    }
 
-    int i;
-    if (!I2C_Start()) {
-        i2cErrorCount++;
+    const IO_t sclPin = IOGetByTag(IO_TAG(SOFT_I2C_SCL));
+    const IO_t sdaPin = IOGetByTag(IO_TAG(SOFT_I2C_SDA));
+
+    if (!sclPin || !sdaPin || IOGetOwner(sclPin) || IOGetOwner(sdaPin)) {
+        return;
+    }
+
+    scl = sclPin;
+    sda = sdaPin;
+
+    // I2C Fast-Mode (400 kHz): t_LOW >= 1.3 us, t_HIGH >= 0.6 us
+    const uint32_t cyclesPerUs = clockMicrosToCycles(1);
+    i2cLowCycles = (cyclesPerUs * 14) / 10;
+    i2cHighCycles = (cyclesPerUs * 8) / 10;
+    softI2cAsync.state = SOFT_I2C_IDLE;
+    softI2cAsync.error = false;
+
+    IOInit(scl, OWNER_I2C_SCL, RESOURCE_INDEX(device));
+    IOInit(sda, OWNER_I2C_SDA, RESOURCE_INDEX(device));
+
+    // Clock out a stuck device. This leaves both pins as open-drain outputs, released high.
+    i2cUnstick(scl, sda);
+}
+
+static void i2cAsyncAbort(void)
+{
+    I2C_Stop();
+    i2cErrorCount++;
+    softI2cAsync.state = SOFT_I2C_IDLE;
+    softI2cAsync.error = true;
+}
+
+static void i2cAsyncStepRead(void)
+{
+    if (softI2cAsync.state == SOFT_I2C_READ_RESTART) {
+        if (!I2C_Start()) {
+            i2cAsyncAbort();
+            return;
+        }
+        I2C_SendByte((softI2cAsync.addr << 1) | I2C_DIR_READ);
+        if (!I2C_WaitAck()) {
+            i2cAsyncAbort();
+            return;
+        }
+        softI2cAsync.state = SOFT_I2C_READ_DATA;
+    }
+
+    // Receive one chunk per scheduler tick so each step fits inside an 8 kHz gyro slot.
+    uint8_t chunk = (softI2cAsync.remaining > SOFT_I2C_READ_CHUNK_BYTES) ? SOFT_I2C_READ_CHUNK_BYTES : softI2cAsync.remaining;
+    while (chunk--) {
+        *softI2cAsync.buf++ = I2C_ReceiveByte();
+        softI2cAsync.remaining--;
+        if (softI2cAsync.remaining == 0) {
+            I2C_NoAck();
+            I2C_Stop();
+            softI2cAsync.state = SOFT_I2C_IDLE;
+        } else {
+            I2C_Ack();
+        }
+    }
+}
+
+bool i2cBusy(i2cDevice_e device, bool *error)
+{
+    if (device != I2CDEV_1) {
+        if (error) {
+            *error = false;
+        }
         return false;
     }
-    I2C_SendByte(addr << 1 | I2C_Direction_Transmitter);
+
+    if (softI2cAsync.state != SOFT_I2C_IDLE) {
+        i2cAsyncStepRead();
+        if (error) {
+            *error = softI2cAsync.error;
+        }
+        // Return true on the tick we did bus work so the caller yields before starting the next transfer.
+        return true;
+    }
+
+    if (error) {
+        *error = softI2cAsync.error;
+    }
+    return false;
+}
+
+static bool i2cSendRegister(uint8_t addr, uint8_t reg)
+{
+    softI2cAsync.error = false;
+
+    if (!I2C_Start()) {
+        i2cAsyncAbort();
+        return false;
+    }
+    I2C_SendByte((addr << 1) | I2C_DIR_WRITE);
     if (!I2C_WaitAck()) {
-        I2C_Stop();
+        i2cAsyncAbort();
         return false;
     }
     I2C_SendByte(reg);
-    I2C_WaitAck();
-    for (i = 0; i < len; i++) {
+    if (!I2C_WaitAck()) {
+        i2cAsyncAbort();
+        return false;
+    }
+    return true;
+}
+
+bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *data)
+{
+    if (device != I2CDEV_1 || !scl || !sda || softI2cAsync.state != SOFT_I2C_IDLE) {
+        return false;
+    }
+
+    if (!i2cSendRegister(addr, reg)) {
+        return false;
+    }
+    for (uint8_t i = 0; i < len; i++) {
         I2C_SendByte(data[i]);
         if (!I2C_WaitAck()) {
-            I2C_Stop();
-            i2cErrorCount++;
+            i2cAsyncAbort();
             return false;
         }
     }
@@ -209,55 +337,40 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, 
 
 bool i2cWrite(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t data)
 {
-    UNUSED(device);
-
-    if (!I2C_Start()) {
-        return false;
-    }
-    I2C_SendByte(addr << 1 | I2C_Direction_Transmitter);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        return false;
-    }
-    I2C_SendByte(reg);
-    I2C_WaitAck();
-    I2C_SendByte(data);
-    I2C_WaitAck();
-    I2C_Stop();
-    return true;
+    return i2cWriteBuffer(device, addr, reg, 1, &data);
 }
 
 bool i2cRead(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *buf)
 {
-    UNUSED(device);
+    if (!i2cReadBuffer(device, addr, reg, len, buf)) {
+        return false;
+    }
+    bool error = false;
+    while (i2cBusy(device, &error)) {
+        // Each call advances or aborts the transfer.
+    }
+    return !error;
+}
 
-    if (!I2C_Start()) {
+bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *buf)
+{
+    if (device != I2CDEV_1 || !scl || !sda || len == 0 || softI2cAsync.state != SOFT_I2C_IDLE) {
         return false;
     }
-    I2C_SendByte(addr << 1 | I2C_Direction_Transmitter);
-    if (!I2C_WaitAck()) {
-        I2C_Stop();
-        i2cErrorCount++;
-        return false;
-    }
-    I2C_SendByte(reg);
-    I2C_WaitAck();
-    I2C_Start();
-    I2C_SendByte(addr << 1 | I2C_Direction_Receiver);
-    I2C_WaitAck();
-    while (len) {
-        *buf = I2C_ReceiveByte();
-        if (len == 1) {
-            I2C_NoAck();
+
+    softI2cAsync.error = false;
+
+    if (reg != I2C_NO_REGISTER) {
+        // Phase 1: send device address + register pointer and hold SCL low until i2cBusy() completes Phase 2.
+        if (!i2cSendRegister(addr, reg)) {
+            return false;
         }
-        else {
-            I2C_Ack();
-        }
-        buf++;
-        len--;
     }
-    I2C_Stop();
+
+    softI2cAsync.addr = addr;
+    softI2cAsync.remaining = len;
+    softI2cAsync.buf = buf;
+    softI2cAsync.state = SOFT_I2C_READ_RESTART;
     return true;
 }
 
