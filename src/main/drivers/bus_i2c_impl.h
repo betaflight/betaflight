@@ -64,6 +64,10 @@ extern const i2cHardware_t i2cHardware[];
 
 #if I2C_TRAIT_STATE
 typedef struct i2cState_s {
+#if I2C_TRAIT_TRACKED_TRANSFER
+    volatile i2cTransferResult_e * volatile result;
+    volatile bool registerPending;
+#endif
     volatile bool error;
     volatile bool busy;
     volatile uint8_t addr;
