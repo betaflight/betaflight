@@ -20,6 +20,19 @@
 
 #pragma once
 
+// Convert the attitude quaternion the legacy bridges (X-Plane, RealFlight) send
+// into Betaflight's body-to-world quaternion (NWU body, NWU world), as (w, x, y, z).
+//
+// The bridges send the FRD-body to NED-world attitude. Each frame is its NWU
+// frame turned by Rx(pi). Conjugating by Rx(pi) negates the y and z parts.
+static inline void sitlLegacyAttitudeQuat(const double qSim[4], float att[4])
+{
+    att[0] = qSim[0];
+    att[1] = qSim[1];
+    att[2] = -qSim[2];
+    att[3] = -qSim[3];
+}
+
 // Convert the attitude quaternion the Gazebo BetaflightPlugin sends into
 // Betaflight's body-to-world quaternion (NWU body, NWU world), as (w, x, y, z).
 //

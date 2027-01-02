@@ -42,6 +42,7 @@ Quat mul(const Quat &a, const Quat &b)
 }
 
 Quat aboutX(double angle) { return { cos(angle / 2), sin(angle / 2), 0, 0 }; }
+Quat aboutY(double angle) { return { cos(angle / 2), 0, sin(angle / 2), 0 }; }
 Quat aboutZ(double angle) { return { cos(angle / 2), 0, 0, sin(angle / 2) }; }
 
 // The quaternion the BetaflightPlugin sends for the FLU-body to ENU-world attitude m
@@ -52,12 +53,8 @@ Quat fromPlugin(const Quat &m)
 
 struct Euler { double roll, pitch, yaw; }; // degrees, Betaflight NWU conventions
 
-Euler betaflightAttitude(const Quat &m)
+Euler toEuler(const float att[4])
 {
-    const Quat q = fromPlugin(m);
-    const double qPlugin[4] = { q.w, q.x, q.y, q.z };
-    float att[4];
-    sitlGazeboAttitudeQuat(qPlugin, att);
     const double w = att[0], x = att[1], y = att[2], z = att[3];
     const double rad2deg = 180.0 / M_PI;
     return {
@@ -65,6 +62,15 @@ Euler betaflightAttitude(const Quat &m)
         asin(2 * (w * y - z * x)) * rad2deg,
         atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * rad2deg,
     };
+}
+
+Euler betaflightAttitude(const Quat &m)
+{
+    const Quat q = fromPlugin(m);
+    const double qPlugin[4] = { q.w, q.x, q.y, q.z };
+    float att[4];
+    sitlGazeboAttitudeQuat(qPlugin, att);
+    return toEuler(att);
 }
 
 } // namespace
@@ -95,4 +101,18 @@ TEST(SitlAttitudeUnittest, RollKeepsHeading)
     EXPECT_NEAR(e.roll, 30.0, 1e-4);
     EXPECT_NEAR(e.pitch, 0.0, 1e-4);
     EXPECT_NEAR(e.yaw, 0.0, 1e-4);
+}
+
+// The legacy bridges send FRD body to NED world: a heading of East is +90 about Z
+// (down) and nose up is a positive turn about Y (right). In NWU both change sign.
+TEST(SitlAttitudeUnittest, LegacyBridgeTurnsToNwu)
+{
+    const Quat m = mul(mul(aboutZ(M_PI / 2), aboutY(M_PI / 9)), aboutX(M_PI / 6));
+    const double qSim[4] = { m.w, m.x, m.y, m.z };
+    float att[4];
+    sitlLegacyAttitudeQuat(qSim, att);
+    const Euler e = toEuler(att);
+    EXPECT_NEAR(e.roll, 30.0, 1e-4);
+    EXPECT_NEAR(e.pitch, -20.0, 1e-4);
+    EXPECT_NEAR(e.yaw, -90.0, 1e-4);
 }

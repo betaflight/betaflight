@@ -99,7 +99,7 @@
 #endif
 
 // ENABLE_GAZEBO_BRIDGE selects the Gazebo-specific packet handling below
-// (pressure derived from altitude, attitude quaternion conjugation). target.h
+// (pressure derived from altitude, attitude in an ENU world). target.h
 // defaults it to 1; configs set 0 for the legacy bridges. Require it to be
 // explicitly 0 or 1 so an accidental non-boolean value (which would quietly read
 // as "Gazebo") fails the build instead.
@@ -450,23 +450,19 @@ static void updateState(const fdm_packet* pkt, int size)
     // Reconstruct the body-to-world (NWU) attitude quaternion from the packet.
     // Consumed by the direct-attitude path and by the virtual mag feed, which
     // must use the same rotation or mag fusion fights the fed attitude.
-#if ENABLE_GAZEBO_BRIDGE
-    // See sitlGazeboAttitudeQuat() for the frame conversion. The Euler display
-    // and every rMat vector consumer (position estimator, mag fusion) then agree
-    // at any heading.
+    // See sitl_attitude.h for the frame conversions. The Euler display and every
+    // rMat vector consumer (position estimator, mag fusion) then agree at any
+    // heading.
     float att[4];
+#if ENABLE_GAZEBO_BRIDGE
     sitlGazeboAttitudeQuat(pkt->imu_orientation_quat, att);
+#else
+    sitlLegacyAttitudeQuat(pkt->imu_orientation_quat, att);
+#endif
     const float attQw = att[0];
     const float attQx = att[1];
     const float attQy = att[2];
     const float attQz = att[3];
-#else
-    // Legacy bridges send the body-to-world quaternion directly
-    const float attQw = pkt->imu_orientation_quat[0];
-    const float attQx = pkt->imu_orientation_quat[1];
-    const float attQy = pkt->imu_orientation_quat[2];
-    const float attQz = pkt->imu_orientation_quat[3];
-#endif
 
 #if defined(USE_VIRTUAL_MAG)
     int16_t magSamples[3];
