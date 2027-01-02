@@ -114,3 +114,29 @@ TEST(FilterUnittest, TestSlewFilter)
     slewFilterApply(&filter, 200.0f);
     EXPECT_EQ(200, filter.state);
 }
+
+TEST(FilterUnittest, TestLaggedMovingAverage)
+{
+    float buf[4];
+    laggedMovingAverage_t filter;
+
+    // Until the window is full, the average uses only the samples received.
+    laggedMovingAverageInit(&filter, 3, buf);
+    EXPECT_FLOAT_EQ(3.0f, laggedMovingAverageUpdate(&filter, 3.0f));
+    EXPECT_FLOAT_EQ(4.5f, laggedMovingAverageUpdate(&filter, 6.0f));
+    EXPECT_FLOAT_EQ(6.0f, laggedMovingAverageUpdate(&filter, 9.0f));
+    EXPECT_FLOAT_EQ(9.0f, laggedMovingAverageUpdate(&filter, 12.0f));
+
+    // After the input returns to zero, rounding in the running sum must not stay.
+    laggedMovingAverageInit(&filter, 4, buf);
+    const float input[] = { 1000.1f, 0.3f, -777.7f, 12345.6f, 3.3f, -0.07f };
+    for (unsigned i = 0; i < sizeof(input) / sizeof(input[0]); i++) {
+        laggedMovingAverageUpdate(&filter, input[i]);
+    }
+    // The sum is rebuilt only at a wrap, so up to 2 * windowSize - 1 zero samples are necessary.
+    float output = 1.0f;
+    for (int i = 0; i < 2 * 4; i++) {
+        output = laggedMovingAverageUpdate(&filter, 0.0f);
+    }
+    EXPECT_EQ(0.0f, output);
+}
