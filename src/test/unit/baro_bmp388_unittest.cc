@@ -160,6 +160,40 @@ TEST(baroBmp388Test, TestBmp388PressureDropUsesPascalScale)
     EXPECT_NEAR(8366.5f, lowerAltitudeCm - groundAltitudeCm, 1.0f);
 }
 
+TEST(baroBmp388Test, TestBmp388CalculateBelowZeroDegrees)
+{
+    // given
+    int32_t pressure, temperature;
+    baroBmp388ConfigureSampleCalibration();
+    bmp388_up = 6344008; // 101325 Pa at -10 degrees C
+    bmp388_ut = 6534207; // below 256 * T1
+    t_lin = 0;
+
+    // when
+    bmp388Calculate(&pressure, &temperature);
+
+    // then
+    EXPECT_NEAR(-1000, temperature, 1); // -10.00 degrees C
+    EXPECT_NEAR(101325, pressure, 1);
+}
+
+TEST(baroBmp388Test, TestBmp388CalculateAtLowPressure)
+{
+    // given
+    int32_t pressure, temperature;
+    baroBmp388ConfigureSampleCalibration();
+    bmp388_up = 8997076; // 70000 Pa at 21 degrees C
+    bmp388_ut = 8322461;
+    t_lin = 0;
+
+    // when
+    bmp388Calculate(&pressure, &temperature);
+
+    // then
+    EXPECT_NEAR(2100, temperature, 1); // 21.00 degrees C
+    EXPECT_NEAR(70000, pressure, 1);
+}
+
 // STUBS
 
 extern "C" {
