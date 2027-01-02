@@ -154,5 +154,60 @@ class TestSRecordPacking(unittest.TestCase):
                 self.assertEqual(struct.unpack_from("<II1s", output.read_bytes(), 285), (0, 1, b"a"))
 
 
+class TestImagePacking(unittest.TestCase):
+    def test_preserves_valid_address_boundaries(self):
+        for address, payload in [(0, b"abc"), (0x08000000, b"abc"),
+                                 (0xfffffffd, b"abc"), (0xffffffff, b"x")]:
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.bin"
+                source.write_bytes(payload)
+                output = Path(directory) / "output.dfu"
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("dfuse-pack.py")),
+                     "-b", "%s:%s" % (hex(address), source), str(output)], capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = output.read_bytes()
+                self.assertEqual(struct.unpack_from("<II", data, 285), (address, len(payload)))
+                self.assertEqual(data[293:293 + len(payload)], payload)
+
+    def test_rejects_wrapping_addresses_without_replacing_output(self):
+        for address in ["-1", "0x100000000", "0xffffffff"]:
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.bin"
+                source.write_bytes(b"abc")
+                output = Path(directory) / "output.dfu"
+                output.write_bytes(b"previous image")
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("dfuse-pack.py")),
+                     "-b", "0x08000000:%s" % source,
+                     "-b", "%s:%s" % (address, source), str(output)], capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"32-bit address space", result.stderr)
+                self.assertEqual(output.read_bytes(), b"previous image")
+
+    def test_hex_image_must_end_within_the_address_space(self):
+        for offset in [0xfffe, 0xffff]:
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.hex"
+                record_bytes = bytes([2, offset >> 8, offset & 255, 0]) + b"xy"
+                source.write_text(":02000004FFFFFC\n:" + record_bytes.hex() +
+                                  "%02x\n:00000001FF\n" % (-sum(record_bytes) & 255))
+                output = Path(directory) / "output.dfu"
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("dfuse-pack.py")),
+                     "-i", str(source), str(output)], capture_output=True,
+                )
+                if offset == 0xfffe:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(struct.unpack_from("<II2s", output.read_bytes(), 285),
+                                     (0xfffffffe, 2, b"xy"))
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"32-bit address space", result.stderr)
+                    self.assertFalse(output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

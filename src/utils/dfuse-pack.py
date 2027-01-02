@@ -78,6 +78,8 @@ def build(file,targets,name=DEFAULT_NAME,device=DEFAULT_DEVICE):
   for t,target in enumerate(targets):
     tdata = b''
     for image in target:
+      if not 0 <= image['address'] < 0x100000000 or len(image['data']) > 0x100000000 - image['address']:
+        raise ValueError("Image data exceeds the 32-bit address space")
       tdata += struct.pack('<2I',image['address'],len(image['data']))+image['data']
     tdata = struct.pack('<6sBI255s2I',b'Target',0,1,name,len(tdata),len(target)) + tdata
     data += tdata
@@ -118,7 +120,7 @@ if __name__=="__main__":
           print("Address:file couple '%s' invalid." % arg)
           sys.exit(1)
         try:
-          address = int(address,0) & 0xFFFFFFFF
+          address = int(address,0)
         except ValueError:
           print("Address %s invalid." % address)
           sys.exit(1)
@@ -132,11 +134,6 @@ if __name__=="__main__":
       for hex in options.hexfiles:
         ih = IntelHex(hex)
         for (address,end) in ih.segments():
-          try:
-            address = address & 0xFFFFFFFF
-          except ValueError:
-            print("Address %s invalid." % address)
-            sys.exit(1)
           target.append({ 'address': address, 'data': ih.tobinstr(start=address, end=end-1)})
 
     outfile = args[0]
@@ -148,7 +145,10 @@ if __name__=="__main__":
     except:
       print("Invalid device '%s'." % device)
       sys.exit(1)
-    build(outfile,[target],DEFAULT_NAME,device)
+    try:
+      build(outfile,[target],DEFAULT_NAME,device)
+    except ValueError as error:
+      parser.error(str(error))
   elif options.s19files and len(args)==1:
     target = []
     name = DEFAULT_NAME
@@ -203,7 +203,10 @@ if __name__=="__main__":
     except:
       print("Invalid device '%s'." % device)
       sys.exit(1)
-    build(outfile,[target],name,device)
+    try:
+      build(outfile,[target],name,device)
+    except ValueError as error:
+      parser.error(str(error))
   elif len(args)==1:
     infile = args[0]
     if not os.path.isfile(infile):
