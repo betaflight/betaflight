@@ -50,6 +50,11 @@ extern "C" {
     extern float rcRaw[MAX_SUPPORTED_RC_CHANNEL_COUNT];
     extern uint32_t validRxSignalTimeout[MAX_SUPPORTED_RC_CHANNEL_COUNT];
 
+    extern uint8_t rxChannelCount;
+    extern float rcRaw[MAX_SUPPORTED_RC_CHANNEL_COUNT];
+    extern rxRuntimeState_t rxRuntimeState;
+    void readRxChannelsApplyRanges(void);
+
     PG_RESET_TEMPLATE(featureConfig_t, featureConfig,
         .enabledFeatures = 0
     );
@@ -308,6 +313,97 @@ TEST(RxTest, TestInvalidFlightChannels)
     }
 }
 #endif
+
+// Channel map (rcmap) tests
+
+TEST(RxTest, ParseRcChannelsFullMap)
+{
+    rxConfig_t config = {};
+    parseRcChannels("TAER1234", &config);
+
+    EXPECT_EQ(1, config.rcmap[ROLL]);
+    EXPECT_EQ(2, config.rcmap[PITCH]);
+    EXPECT_EQ(3, config.rcmap[YAW]);
+    EXPECT_EQ(0, config.rcmap[THROTTLE]);
+    EXPECT_EQ(4, config.rcmap[AUX1]);
+    EXPECT_EQ(7, config.rcmap[AUX4]);
+    EXPECT_TRUE(rcmapIsValid(config.rcmap));
+}
+
+TEST(RxTest, ParseRcChannelsCarMapLeavesRollPitchUnmapped)
+{
+    rxConfig_t config = {};
+    parseRcChannels("TR1234--", &config);
+
+    EXPECT_EQ(RCMAP_UNMAPPED_INDEX, config.rcmap[ROLL]);
+    EXPECT_EQ(RCMAP_UNMAPPED_INDEX, config.rcmap[PITCH]);
+    EXPECT_EQ(0, config.rcmap[THROTTLE]);
+    EXPECT_EQ(1, config.rcmap[YAW]);
+    EXPECT_EQ(2, config.rcmap[AUX1]);
+    EXPECT_EQ(5, config.rcmap[AUX4]);
+    EXPECT_TRUE(rcmapIsValid(config.rcmap));
+}
+
+TEST(RxTest, RcmapIsValidRejectsUnmappedThrottle)
+{
+    rxConfig_t config = {};
+    parseRcChannels("AER-1234", &config);
+
+    EXPECT_FALSE(rcmapIsValid(config.rcmap));
+}
+
+TEST(RxTest, RcmapIsValidRejectsDuplicateAndOutOfRangeChannels)
+{
+    uint8_t duplicate[RX_MAPPABLE_CHANNEL_COUNT] = { 0, 1, 2, 3, 4, 5, 6, 6 };
+    EXPECT_FALSE(rcmapIsValid(duplicate));
+
+    uint8_t outOfRange[RX_MAPPABLE_CHANNEL_COUNT] = { 0, 1, 2, 3, 4, 5, 6, 8 };
+    EXPECT_FALSE(rcmapIsValid(outOfRange));
+
+    uint8_t unmappedAux[RX_MAPPABLE_CHANNEL_COUNT] = { 0, 1, 2, 3, 4, 5, RCMAP_UNMAPPED_INDEX, RCMAP_UNMAPPED_INDEX };
+    EXPECT_TRUE(rcmapIsValid(unmappedAux));
+}
+
+TEST(RxTest, RcmapToStringRoundTrips)
+{
+    const char *maps[] = { "AETR1234", "TAER1234", "TR1234--", "RT--1234", "T-------" };
+    for (const char *map : maps) {
+        rxConfig_t config = {};
+        char buf[RX_MAPPABLE_CHANNEL_COUNT + 1];
+        parseRcChannels(map, &config);
+        rcmapToString(config.rcmap, buf);
+        EXPECT_STREQ(map, buf);
+    }
+}
+
+static float rawChannelValue(const rxRuntimeState_t *state, uint8_t channel)
+{
+    UNUSED(state);
+    return 1000 + channel; // value identifies which radio channel was read
+}
+
+TEST(RxTest, ReadChannelsUsesMidrcForUnmappedFunctions)
+{
+    parseRcChannels("TR1234--", rxConfigMutable());
+    rxConfigMutable()->midrc = 1500;
+    rxRuntimeState.rcReadRawFn = rawChannelValue;
+    for (int i = 0; i < NON_AUX_CHANNEL_COUNT; i++) {
+        scaleRangefInit(&rxRuntimeState.scaleRange[i], 0, 1, 0, 1); // identity
+    }
+    rxChannelCount = 10;
+
+    readRxChannelsApplyRanges();
+
+    EXPECT_EQ(1500, rcRaw[ROLL]);
+    EXPECT_EQ(1500, rcRaw[PITCH]);
+    EXPECT_EQ(1000, rcRaw[THROTTLE]);
+    EXPECT_EQ(1001, rcRaw[YAW]);
+    EXPECT_EQ(1002, rcRaw[AUX1]);
+    EXPECT_EQ(1005, rcRaw[AUX4]);
+    // channels beyond the mappable range are read straight through
+    EXPECT_EQ(1008, rcRaw[8]);
+    EXPECT_EQ(1009, rcRaw[9]);
+}
 
 // STUBS
 
