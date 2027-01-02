@@ -571,7 +571,6 @@ static bool isProgramming = false;
 static void w25n_pageProgramBegin(flashDevice_t *fdevice, uint32_t address, void (*callback)(uintptr_t arg))
 {
     fdevice->callback = callback;
-    fdevice->currentWriteAddress = address;
 
     if (bufferDirty && address != programLoadAddress) {
         w25n_waitForReady(fdevice);

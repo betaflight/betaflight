@@ -570,6 +570,7 @@ void flashEraseCompletely(void)
  */
 MMFLASH_CODE void flashPageProgramBegin(uint32_t address, void (*callback)(uintptr_t arg))
 {
+    flashDevice.currentWriteAddress = address;
     flashDevice.vTable->pageProgramBegin(&flashDevice, address, callback);
 }
 
