@@ -124,7 +124,7 @@ const char * const osdTimerSourceNames[] = {
 
 // Make it obvious on the configurator that the FC doesn't support HD
 #ifndef DEFAULT_OSD_DISPLAYPORT_DEVICE
-#if defined(USE_OSD_HD) || defined(MSP_DISPLAYPORT_UART)
+#if defined(USE_OSD_HD) || (defined(MSP_DISPLAYPORT_UART) && !defined(USE_MAX7456))
 #define DEFAULT_OSD_DISPLAYPORT_DEVICE OSD_DISPLAYPORT_DEVICE_MSP
 #else
 #define DEFAULT_OSD_DISPLAYPORT_DEVICE OSD_DISPLAYPORT_DEVICE_AUTO
