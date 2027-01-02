@@ -165,7 +165,8 @@ const char * const lookupTableRangefinderHardware[RANGEFINDER_HARDWARE_COUNT] = 
     [RANGEFINDER_NOOPLOOP_FP] = "NOOPLOOP_FP",
     [RANGEFINDER_NOOPLOOP_F2MINI] = "NOOPLOOP_F2MINI",
     [RANGEFINDER_UPT1] = "UPT1",
-    [RANGEFINDER_PB04] = "PB04"
+    [RANGEFINDER_PB04] = "PB04",
+    [RANGEFINDER_VL53L0X] = "VL53L0X",
 };
 
 // sync with opticalflowType_e

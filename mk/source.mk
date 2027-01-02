@@ -267,6 +267,7 @@ COMMON_SRC = \
             drivers/rangefinder/rangefinder_nooploop.c \
             drivers/rangefinder/rangefinder_pb04.c \
             drivers/rangefinder/rangefinder_upt1.c \
+            drivers/rangefinder/rangefinder_vl53l0x.c \
             drivers/vtx_common.c \
             drivers/vtx_table.c \
             io/dashboard.c \
@@ -448,6 +449,7 @@ SIZE_OPTIMISED_SRC += \
             drivers/compass/compass_mmc560x.c \
             drivers/compass/compass_ist8310.c \
             drivers/display_ug2864hsweg01.c \
+            drivers/rangefinder/rangefinder_vl53l0x.c \
             drivers/vtx_rtc6705_soft_spi.c \
             drivers/vtx_rtc6705.c
 
