@@ -32,7 +32,7 @@
 #define OSD_NUM_TIMER_TYPES 5
 extern const char * const osdTimerSourceNames[OSD_NUM_TIMER_TYPES];
 
-#define OSD_ELEMENT_BUFFER_LENGTH 32
+#define OSD_ELEMENT_BUFFER_LENGTH 35 // ESC temperatures: two symbols, eight four-character readings and a terminator
 
 #define OSD_PROFILE_NAME_LENGTH 16
 

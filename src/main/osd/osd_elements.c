@@ -362,16 +362,31 @@ static void osdFormatAltitudeString(char * buff, int32_t altitudeCm, osdElementT
         [OSD_ELEMENT_TYPE_4] = { 0, true },
     };
 
-    int32_t alt = altitudeCm;
-#ifdef USE_GPS
-    if (variantMap[variantType].asl) {
-        alt = getAltitudeAsl();
-    }
-#endif
     unsigned decimalPlaces = variantMap[variantType].decimals;
     const char unitSymbol = osdGetMetersToSelectedUnitSymbol();
 
-    osdPrintFloat(buff, SYM_ALTITUDE, osdGetMetersToSelectedUnit(alt) / 100.0f, "", decimalPlaces, true, unitSymbol);
+    int32_t alt = altitudeCm;
+
+#ifdef USE_GPS
+    aslAltitudeState_e  aslState = ALTITUDE_ASL_NORMAL;
+    if (variantMap[variantType].asl) {
+        aslState = getAltitudeAsl(&alt);
+    }
+#endif
+    int pos = osdPrintFloat(buff, SYM_ALTITUDE, osdGetMetersToSelectedUnit(alt) / 100.0f, "", decimalPlaces, true, unitSymbol);
+#ifdef USE_GPS
+    if (aslState == ALTITUDE_ASL_ESTIMATED) {
+        buff[pos++] = 'E';
+        buff[pos] = '\0';
+    } else if (aslState == ALTITUDE_ASL_RELATIVE) {
+        buff[pos++] = 'R';
+        buff[pos] = '\0';
+    } else if (aslState == ALTITUDE_ASL_FAULT) {
+        buff[0] = '\0';
+    }
+#else
+    UNUSED(pos);
+#endif
 }
 
 #ifdef USE_GPS
@@ -1398,7 +1413,7 @@ static void osdElementEfficiency(osdElementParms_t *element)
 {
     int efficiency = 0;
     if (sensors(SENSOR_GPS) && ARMING_FLAG(ARMED) && STATE(GPS_FIX) && gpsSol.groundSpeed >= EFFICIENCY_MINIMUM_SPEED_CM_S) {
-        const float speed = (float)osdGetSpeedToSelectedUnit(gpsSol.groundSpeed);
+        const float speed = osdConfig()->units == UNIT_IMPERIAL ? CM_S_TO_MPH(gpsSol.groundSpeed) : CM_S_TO_KM_H(gpsSol.groundSpeed);
         const float mAmperage = (float)getAmperage() * 10.f; // Current in mA
         efficiency = lrintf(pt1FilterApply(&batteryEfficiencyFilt, (mAmperage / speed)));
     }
@@ -2511,7 +2526,7 @@ void osdAddActiveElements(void)
 #endif // GPS
 
 #if defined(USE_DSHOT_TELEMETRY) || defined(USE_ESC_SENSOR)
-    if ((featureIsEnabled(FEATURE_ESC_SENSOR)) || useDshotTelemetry) {
+    if (featureIsEnabled(FEATURE_ESC_SENSOR) || isDshotTelemetryConfigured()) {
         osdAddActiveElement(OSD_ESC_TMP);
         osdAddActiveElement(OSD_ESC_RPM);
         osdAddActiveElement(OSD_ESC_RPM_FREQ);

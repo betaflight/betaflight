@@ -37,5 +37,15 @@ bool mavMissionHandleMessage(const mavlink_message_t *msg);
 void mavMissionUpdate(timeMs_t nowMs);
 void mavMissionSendCurrent(void);
 void mavMissionSaveIfDisarmed(void);
+// Stored waypoint index to start item seq at; a DO_CHANGE_SPEED item gives the
+// waypoint it leads, and a YAW_RATE just before is included. False past the
+// last waypoint.
+bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index);
+// Number of MAVLink mission items, the DO_CHANGE_SPEED items included.
+uint16_t mavMissionItemCount(void);
+// Makes item seq the current one and sends MISSION_CURRENT; a negative seq keeps the
+// current item. A completed mission flies again from the item set, or with a reset from
+// the current one. Returns a MAV_RESULT.
+uint8_t mavMissionSetCurrent(int32_t seq, bool reset);
 
 #endif
