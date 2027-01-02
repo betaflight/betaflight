@@ -27,6 +27,8 @@
 
 #include "build/build_config.h"
 
+#include "common/crc.h"
+#include "common/maths.h"
 #include "common/utils.h"
 
 #include "drivers/time.h"
@@ -35,6 +37,8 @@
 #include "sensors/rangefinder.h"
 
 #include "io/serial.h"
+
+#include "msp/msp_protocol_v2_common.h"
 
 #include "drivers/opticalflow/opticalflow.h"
 #include "sensors/opticalflow.h"
@@ -48,17 +52,20 @@
 // author verified the framing, the heartbeat exchange and the streaming
 // payload against an MTF-01 on hardware 10, firmware 1.1.0.
 //
-// Driving it this way rather than over MSP is what gets the measurement right,
-// not merely tidier:
+// Micolink is preferred to the module's MSP output:
 //
-//  - mspSerialProcess() takes one packet per TASK_SERIAL tick, and the module
-//    fills more than that, so frames are dropped whenever that task is behind.
 //  - Micolink reports flow as a velocity, already divided by the window the
-//    module measured it over.  Read over MSP the rate had to be recovered by
-//    dividing by the gap between arrivals, which made the flow gain move with
-//    how fast the FC happened to be draining the port.
+//    module measured it over.  MSP gives only the motion, so the window has to
+//    be estimated from the frame period.
 //  - Range and flow travel in the same frame, so the range always describes the
 //    instant the flow was measured.
+//
+// Modules that emulate this family, such as the BETAFPV BTF01, do so with its
+// MSPv2 messages and have no Micolink, and an MTF module pinned to MSP with the
+// vendor tool does not change over either.  Those messages are therefore read
+// too, here rather than by the MSP subsystem:
+// mspSerialProcess() takes one packet per TASK_SERIAL tick, and the module
+// fills more than that, so frames would queue and be dropped.
 #define MT_BAUDRATE                 115200
 
 // Frame: head, device id, system id, message id, sequence, payload length,
@@ -100,10 +107,39 @@
 // Resumed if it ever falls silent for this long, so that a module restarting
 // under a running FC is asked again.
 #define MT_HEARTBEAT_SILENCE_MS     1000
+// A module in AUTO can start out in MSP, so MSP frames alone do not stop the
+// heartbeats.  One that is still sending MSP after being asked for this long
+// has no Micolink to offer, and is left alone.
+#define MT_HEARTBEAT_MSP_BURST_MS   5000
 #define MT_HEARTBEAT_PAYLOAD_LEN    13
 // What the vendor tool puts in a host heartbeat; only the model hint is
 // anything but a constant, and the module answers a heartbeat whatever it says.
 #define MT_HEARTBEAT_MODEL_HINT     30
+
+// MSPv2 frame: '$' 'X' '<', flag, function (uint16), payload size (uint16),
+// payload, then CRC8 DVB-S2 over everything from the flag on.
+//   MSP2_SENSOR_RANGEFINDER_LIDARMT: quality uint8, distance int32 in mm,
+//                                    negative for no reading
+//   MSP2_SENSOR_OPTICALFLOW_MT:      quality uint8, motionX int32, motionY int32
+#define MT_MSP_HEAD                 '$'
+#define MT_MSP_HEADER_SIZE          8
+#define MT_MSP_CRC_START            3
+#define MT_MSP_MAX_PAYLOAD          16
+#define MT_MSP_RANGE_LEN            5
+#define MT_MSP_FLOW_LEN             9
+
+// Motion units per radian, measured on a BTF01 from rotation-only moves at two
+// heights: 225 about pitch and 232 about roll.
+#define MT_MSP_FLOW_UNITS_PER_RAD   228.0f
+// Larger than any real motion; keeps a bad frame from overflowing the sums.
+#define MT_MSP_FLOW_MAX_MOTION      INT16_MAX
+// The frame period is averaged over the arrivals, which evens out the jitter of
+// the task that reads them.  Gaps outside these limits are not a frame period.
+#define MT_MSP_PERIOD_MIN_US        5000
+#define MT_MSP_PERIOD_MAX_US        200000
+#define MT_MSP_PERIOD_SAMPLES       50
+// Range has a message of its own, so it can be missing while flow arrives.
+#define MT_MSP_RANGE_MAX_AGE_US     100000
 
 #define MT_OPTICALFLOW_MIN_RANGE 80  // mm
 #define MT_OPFLOW_MIN_QUALITY_THRESHOLD 30
@@ -125,6 +161,14 @@
 // queued in the port and arrived stale; that queueing, not the sensor, was most
 // of the difference, exactly as it was on the PB04.
 #define MT_OPFLOW_GYRO_DELAY_US 30000
+// The same measurement on a BTF01 read over MSP on its own port: 58-60ms.
+#define MT_MSP_OPFLOW_GYRO_DELAY_US 59000
+
+typedef enum {
+    MT_PROTOCOL_NONE,
+    MT_PROTOCOL_MICOLINK,
+    MT_PROTOCOL_MSP,
+} mtProtocol_e;
 
 static opticalflowData_t opticalflowSensorData = {0};
 
@@ -133,22 +177,30 @@ static mtRangefinderData_t rfSensorData = {RANGEFINDER_NO_NEW_DATA, 0};
 static const MTRangefinderConfig * deviceConf = NULL;
 
 static serialPort_t *mtSerialPort = NULL;
-static timeMs_t mtLastFrameMs = 0;
+static timeMs_t mtLastFrameMs = 0;      // Micolink only, it paces the heartbeats
+static timeMs_t mtMspFirstFrameMs = 0;  // start of the current run of MSP frames
+static timeMs_t mtMspLastFrameMs = 0;
+static mtProtocol_e mtProtocol = MT_PROTOCOL_NONE;
 static uint8_t mtHeartbeatSeq = 0;
 
-static uint8_t mtFrameBuf[MICOLINK_MAX_FRAME];
+static uint8_t mtFrameBuf[MICOLINK_MAX_FRAME];  // the longer of the two formats
 static unsigned mtFramePos = 0;
 static unsigned mtFrameSize = 0;
 
-// Flow arrives as a rate already, so frames are averaged rather than summed:
-// several can be waiting when a task runs late, and each is its own estimate of
-// the same quantity.
+// Frames are averaged: several can be waiting when a task runs late, and each is
+// its own estimate of the same quantity.  Micolink frames hold a rate, MSP
+// frames the motion over one frame period.
 static int32_t flowSumX = 0;
 static int32_t flowSumY = 0;
 static uint32_t flowQualitySum = 0;
 static unsigned flowFrames = 0;
 static unsigned flowPackets = 0;
 static timeUs_t flowLatestUs = 0;
+
+static float mspPeriodUs = 0.0f;        // 0 until it has been measured
+static unsigned mspPeriodSamples = 0;
+static timeUs_t mspPeriodPollUs = 0;    // last poll that found flow frames
+static unsigned mspPollFlowFrames = 0;
 
 // Initialize the table with values for each rangefinder type
 static const MTRangefinderConfig rangefinderConfigs[] = {
@@ -216,6 +268,29 @@ static void mtSendHeartbeat(void) {
     serialWriteBuf(mtSerialPort, frame, i);
 }
 
+static void mtResetFlowSums(void) {
+    flowSumX = 0;
+    flowSumY = 0;
+    flowQualitySum = 0;
+    flowFrames = 0;
+    flowPackets = 0;
+}
+
+static void mtSetProtocol(mtProtocol_e protocol) {
+    if (mtProtocol == protocol) {
+        return;
+    }
+    mtProtocol = protocol;
+
+    // The two formats count flow in different units
+    mtResetFlowSums();
+
+    mspPeriodUs = 0.0f;
+    mspPeriodSamples = 0;
+    mspPeriodPollUs = 0;
+    mspPollFlowFrames = 0;
+}
+
 static void mtHandleRangeSensor(const uint8_t *payload) {
     const timeUs_t currentTimeUs = micros();
 
@@ -241,27 +316,50 @@ static void mtHandleRangeSensor(const uint8_t *payload) {
     }
 }
 
-static void mtParseByte(uint8_t c) {
-    if (mtFramePos == 0 && c != MICOLINK_HEAD) {
-        return;  // hunting for a frame head
+static void mtHandleMspRange(const uint8_t *payload) {
+    const int32_t distanceMm = (int32_t)mtReadU32(&payload[1]);
+    const bool distanceValid = (distanceMm > 0) && (distanceMm <= deviceConf->maxRangeCm * 10);
+
+    rfSensorData.distanceMm = distanceValid ? distanceMm : -1;
+    rfSensorData.timestampUs = micros();
+    hasRFNewData = true;
+}
+
+static void mtHandleMspFlow(const uint8_t *payload) {
+    const uint8_t quality = payload[0];
+
+    flowLatestUs = micros();
+    flowPackets++;
+    mspPollFlowFrames++;
+
+    // Quality 0 is a frame with no motion to report, not one with no movement
+    if (quality > 0) {
+        flowSumX += constrain((int32_t)mtReadU32(&payload[1]), -MT_MSP_FLOW_MAX_MOTION, MT_MSP_FLOW_MAX_MOTION);
+        flowSumY += constrain((int32_t)mtReadU32(&payload[5]), -MT_MSP_FLOW_MAX_MOTION, MT_MSP_FLOW_MAX_MOTION);
+        flowQualitySum += quality;
+        flowFrames++;
     }
+}
 
-    mtFrameBuf[mtFramePos++] = c;
-
-    if (mtFramePos == MICOLINK_HEADER_SIZE) {
-        const uint8_t payloadLength = mtFrameBuf[5];
-        if (payloadLength > MICOLINK_MAX_PAYLOAD) {
-            mtFramePos = 0;  // longer than the protocol allows, so not a head
-            return;
-        }
-        mtFrameSize = MICOLINK_HEADER_SIZE + payloadLength + 1;
-    }
-
-    if (mtFramePos < MICOLINK_HEADER_SIZE || mtFramePos < mtFrameSize) {
+static void mtUpdateMspPeriod(void) {
+    if (mspPollFlowFrames == 0) {
         return;
     }
-    mtFramePos = 0;
 
+    const timeUs_t nowUs = micros();
+    const float periodUs = (float)cmpTimeUs(nowUs, mspPeriodPollUs) / mspPollFlowFrames;
+
+    if (mspPeriodPollUs != 0 && periodUs >= MT_MSP_PERIOD_MIN_US && periodUs <= MT_MSP_PERIOD_MAX_US) {
+        // A plain average until there are enough samples, then a slow filter
+        mspPeriodSamples = MIN(mspPeriodSamples + 1, (unsigned)MT_MSP_PERIOD_SAMPLES);
+        mspPeriodUs += (periodUs - mspPeriodUs) / mspPeriodSamples;
+    }
+
+    mspPeriodPollUs = nowUs;
+    mspPollFlowFrames = 0;
+}
+
+static void mtHandleMicolinkFrame(void) {
     uint8_t checksum = 0;
     for (unsigned i = 0; i < mtFrameSize - 1; i++) {
         checksum += mtFrameBuf[i];
@@ -271,18 +369,101 @@ static void mtParseByte(uint8_t c) {
     }
 
     mtLastFrameMs = millis();
+    mtSetProtocol(MT_PROTOCOL_MICOLINK);
 
     if (mtFrameBuf[3] == MICOLINK_MSG_RANGE_SENSOR && mtFrameBuf[5] >= MICOLINK_RANGE_SENSOR_LEN) {
         mtHandleRangeSensor(&mtFrameBuf[MICOLINK_HEADER_SIZE]);
     }
 }
 
+static void mtHandleMspFrame(void) {
+    const uint8_t crc = crc8_dvb_s2_update(0, &mtFrameBuf[MT_MSP_CRC_START], mtFrameSize - 1 - MT_MSP_CRC_START);
+    if (crc != mtFrameBuf[mtFrameSize - 1]) {
+        return;
+    }
+
+    const uint16_t function = mtFrameBuf[4] | (mtFrameBuf[5] << 8);
+    const unsigned payloadLength = mtFrameSize - MT_MSP_HEADER_SIZE - 1;
+    const uint8_t *payload = &mtFrameBuf[MT_MSP_HEADER_SIZE];
+    const bool isRange = (function == MSP2_SENSOR_RANGEFINDER_LIDARMT && payloadLength >= MT_MSP_RANGE_LEN);
+    const bool isFlow = (function == MSP2_SENSOR_OPTICALFLOW_MT && payloadLength >= MT_MSP_FLOW_LEN);
+
+    if (!isRange && !isFlow) {
+        return;
+    }
+
+    const timeMs_t nowMs = millis();
+    if (mtProtocol != MT_PROTOCOL_MSP || cmp32(nowMs, mtMspLastFrameMs + MT_HEARTBEAT_SILENCE_MS) >= 0) {
+        mtMspFirstFrameMs = nowMs;
+    }
+    mtMspLastFrameMs = nowMs;
+    mtSetProtocol(MT_PROTOCOL_MSP);
+
+    if (isRange) {
+        mtHandleMspRange(payload);
+    } else {
+        mtHandleMspFlow(payload);
+    }
+}
+
+// The first byte of a frame says which of the two formats it is in.
+static void mtParseByte(uint8_t c) {
+    if (mtFramePos == 0) {
+        if (c != MICOLINK_HEAD && c != MT_MSP_HEAD) {
+            return;  // hunting for a frame head
+        }
+        mtFrameSize = 0;  // not known until the header is in
+    }
+
+    mtFrameBuf[mtFramePos++] = c;
+
+    const bool isMsp = (mtFrameBuf[0] == MT_MSP_HEAD);
+
+    if (isMsp && ((mtFramePos == 2 && c != 'X') || (mtFramePos == 3 && c != '<'))) {
+        mtFramePos = 0;
+        return;
+    }
+
+    if (mtFramePos == (isMsp ? MT_MSP_HEADER_SIZE : MICOLINK_HEADER_SIZE)) {
+        const unsigned payloadLength = isMsp ? (mtFrameBuf[6] | (mtFrameBuf[7] << 8)) : mtFrameBuf[5];
+        if (payloadLength > (isMsp ? MT_MSP_MAX_PAYLOAD : MICOLINK_MAX_PAYLOAD)) {
+            mtFramePos = 0;  // longer than anything read here, so not a head
+            return;
+        }
+        mtFrameSize = mtFramePos + payloadLength + 1;
+    }
+
+    if (mtFrameSize == 0 || mtFramePos < mtFrameSize) {
+        return;
+    }
+    mtFramePos = 0;
+
+    if (isMsp) {
+        mtHandleMspFrame();
+    } else {
+        mtHandleMicolinkFrame();
+    }
+}
+
+static bool mtHeartbeatDue(void) {
+    const timeMs_t nowMs = millis();
+
+    if (cmp32(nowMs, mtLastFrameMs + MT_HEARTBEAT_SILENCE_MS) < 0) {
+        return false;  // already streaming Micolink
+    }
+
+    const bool mspStreaming = (mtProtocol == MT_PROTOCOL_MSP)
+                              && cmp32(nowMs, mtMspLastFrameMs + MT_HEARTBEAT_SILENCE_MS) < 0;
+
+    return !mspStreaming || cmp32(nowMs, mtMspFirstFrameMs + MT_HEARTBEAT_MSP_BURST_MS) < 0;
+}
+
 /*
  * Drain whatever the module has sent.
  *
- * Both halves of the module arrive in the one frame on the one UART, so
- * whichever of the two tasks runs first reads for both.  Taking the whole
- * buffer each time is what keeps this independent of how often that happens.
+ * Both halves of the module arrive on the one UART, so whichever of the two
+ * tasks runs first reads for both.  Taking the whole buffer each time is what
+ * keeps this independent of how often that happens.
  */
 static void mtPoll(void) {
     if (!mtSerialPort) {
@@ -293,7 +474,9 @@ static void mtPoll(void) {
         mtParseByte(serialRead(mtSerialPort));
     }
 
-    if (cmp32(millis(), mtLastFrameMs + MT_HEARTBEAT_SILENCE_MS) >= 0) {
+    mtUpdateMspPeriod();
+
+    if (mtHeartbeatDue()) {
         mtSendHeartbeat();
     }
 }
@@ -370,20 +553,16 @@ static void mtOpticalflowPublish(void);
 static void mtOpticalflowInit(opticalflowDev_t * dev) {
     UNUSED(dev);
 
-    flowSumX = 0;
-    flowSumY = 0;
-    flowQualitySum = 0;
-    flowFrames = 0;
-    flowPackets = 0;
+    mtSetProtocol(MT_PROTOCOL_NONE);
+    mtResetFlowSums();
     flowLatestUs = micros();
     opticalflowSensorData.timeStampUs = flowLatestUs;
 }
 
 // Called once per flow task cycle, immediately before the data is read.
 static void mtOpticalflowUpdate(opticalflowDev_t * dev) {
-    UNUSED(dev);
-
     mtPoll();
+    dev->gyroDelayUs = (mtProtocol == MT_PROTOCOL_MSP) ? MT_MSP_OPFLOW_GYRO_DELAY_US : MT_OPFLOW_GYRO_DELAY_US;
     mtOpticalflowPublish();
 }
 
@@ -420,15 +599,18 @@ static void mtOpticalflowPublish(void) {
     }
 
     const timeUs_t windowEndUs = flowLatestUs;
-    // Elapsed time no longer scales the flow - the module has already done that
-    // - so it serves only as a staleness guard.
+    // Elapsed time does not scale the flow, so it serves only as a staleness
+    // guard.
     const float dt_s = (float)cmp32(windowEndUs, opticalflowSensorData.timeStampUs) / 1e6f;
 
     const bool dtValid = (dt_s > 0.0f && dt_s < 1.0f);
-    const bool flowValid = (flowFrames > 0);
-    // The range travels in the same frame as the flow, so it always describes
-    // the moment the flow was measured; only its value has to be checked.
-    const bool rangeValid = (rfSensorData.distanceMm >= MT_OPTICALFLOW_MIN_RANGE);
+    const bool isMsp = (mtProtocol == MT_PROTOCOL_MSP);
+    // MSP flow cannot be turned into a rate before the frame period is known
+    const bool flowValid = (flowFrames > 0) && (!isMsp || mspPeriodUs > 0.0f);
+    // In Micolink the range travels in the same frame as the flow, so it always
+    // describes the moment the flow was measured.  In MSP it has to be recent.
+    const bool rangeFresh = !isMsp || cmpTimeUs(windowEndUs, rfSensorData.timestampUs) < MT_MSP_RANGE_MAX_AGE_US;
+    const bool rangeValid = rangeFresh && (rfSensorData.distanceMm >= MT_OPTICALFLOW_MIN_RANGE);
 
     opticalflowSensorData.timeStampUs = windowEndUs;
     opticalflowSensorData.flowDtValid = dtValid;
@@ -436,8 +618,10 @@ static void mtOpticalflowPublish(void) {
     opticalflowSensorData.flowValid   = dtValid && flowValid;
 
     if (dtValid && flowValid) {
-        opticalflowSensorData.flowRate.x = (float)flowSumX / flowFrames / MT_FLOW_CM_S_PER_RAD_S;
-        opticalflowSensorData.flowRate.y = (float)flowSumY / flowFrames / MT_FLOW_CM_S_PER_RAD_S;
+        const float unitsPerRadS = isMsp ? (MT_MSP_FLOW_UNITS_PER_RAD * mspPeriodUs / 1e6f) : MT_FLOW_CM_S_PER_RAD_S;
+
+        opticalflowSensorData.flowRate.x = (float)flowSumX / flowFrames / unitsPerRadS;
+        opticalflowSensorData.flowRate.y = (float)flowSumY / flowFrames / unitsPerRadS;
         opticalflowSensorData.quality    = (flowQualitySum / flowFrames) * 100 / 255;
     } else {
         opticalflowSensorData.flowRate.x = 0;
@@ -449,11 +633,7 @@ static void mtOpticalflowPublish(void) {
         opticalflowSensorData.quality = OPTICALFLOW_OUT_OF_RANGE;
     }
 
-    flowSumX = 0;
-    flowSumY = 0;
-    flowQualitySum = 0;
-    flowFrames = 0;
-    flowPackets = 0;
+    mtResetFlowSums();
 }
 
 #endif // USE_RANGEFINDER_MT

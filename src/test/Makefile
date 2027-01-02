@@ -654,6 +654,18 @@ rx_crsf_unittest_SRC := \
 		$(USER_DIR)/drivers/serial_impl.c
 
 
+rangefinder_lidarmt_unittest_SRC := \
+		$(USER_DIR)/drivers/rangefinder/rangefinder_lidarmt.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+rangefinder_lidarmt_unittest_DEFINES := \
+		USE_RANGEFINDER= \
+		USE_RANGEFINDER_MT= \
+		USE_OPTICALFLOW= \
+		USE_OPTICALFLOW_MT=
+
+
 rx_ibus_unittest_SRC := \
 		$(USER_DIR)/rx/ibus.c
 
