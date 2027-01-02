@@ -61,6 +61,7 @@ typedef enum {
 struct i2cConfig_s;
 void i2cPinConfigure(const struct i2cConfig_s *i2cConfig);
 void i2cInit(i2cDevice_e device);
+// Writes always send reg. On some platforms, i2cRead() with reg 0xFF sends no register byte.
 bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data);
 bool i2cWrite(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t data);
 bool i2cReadBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t len, uint8_t* buf);
