@@ -133,6 +133,7 @@ unsigned droppedResets; // this many SW_RESET writes never reach the device
 unsigned ctrl8FlippedReads; // this many CTRL8 reads return bit 2 inverted
 bool resetStuck;
 bool resetPending;
+bool ignoresWrites;
 bool useDma;
 bool disconnected;
 
@@ -165,7 +166,7 @@ protected:
         failure = droppedWrite = droppedWriteTimes = -1;
         stuckResets = droppedResets = ctrl8FlippedReads = 0;
         resetStuck = false;
-        resetPending = disconnected = false;
+        resetPending = disconnected = ignoresWrites = false;
         useDma = true;
         gyro = {};
         acc = {};
@@ -264,11 +265,10 @@ TEST_P(AccgyroSpiLsm6dsv, DetectsVariantFromResetDefaults)
     EXPECT_EQ(is32x() ? 0x04 : 0, registers[CTRL8]);
 }
 
+#endif
+
 TEST_P(AccgyroSpiLsm6dsv, DroppedResetWriteRejectsDetection)
 {
-    if (is320x()) {
-        return;
-    }
     // Stale CTRL8 left by firmware that wrote the other variant's encoding.
     registers[CTRL8] = is32x() ? 0 : 0x04;
     registers[CTRL3] = 0x44;
@@ -278,15 +278,22 @@ TEST_P(AccgyroSpiLsm6dsv, DroppedResetWriteRejectsDetection)
 
 TEST_P(AccgyroSpiLsm6dsv, ResetTimeoutRejectsDetection)
 {
-    if (is320x()) {
-        return;
-    }
     resetBusyReads = 1000;
     EXPECT_EQ(MPU_NONE, detectSensor(&gyro.dev));
     EXPECT_LT(resetReads, 100u);
     EXPECT_LE(elapsedMs, 100u);
 }
-#endif
+
+// ICM20689 SELF_TEST_Z_ACCEL is at 0x0F and can hold the WHO_AM_I value of an ST part.
+TEST_P(AccgyroSpiLsm6dsv, InvenSenseSelfTestValueIsNotDetected)
+{
+    registers.fill(0);
+    ignoresWrites = true;
+    for (const uint8_t selfTest : {0x70, 0x75}) {
+        registers[WHO_AM_I] = selfTest;
+        EXPECT_EQ(MPU_NONE, detectSensor(&gyro.dev));
+    }
+}
 
 TEST_P(AccgyroSpiLsm6dsv, ConfiguresHighAccuracyRatesFiltersAndFullScale)
 {
@@ -553,6 +560,9 @@ uint16_t spiCalculateDivider(uint32_t) { return 2; }
 void spiWriteReg(const extDevice_t *, uint8_t reg, uint8_t value)
 {
     writes.push_back({reg, value, elapsedUs});
+    if (ignoresWrites) {
+        return;
+    }
     if (reg == droppedWrite && droppedWriteTimes != 0) {
         if (droppedWriteTimes > 0) {
             --droppedWriteTimes;

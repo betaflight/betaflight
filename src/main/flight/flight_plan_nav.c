@@ -62,6 +62,7 @@
 #include "pg/gps_rescue.h"
 #endif
 #if ENABLE_RESCUE_PLAN
+#include "flight/failsafe.h"
 #include "flight/gps_rescue.h"
 #include "flight/imu.h"
 #endif
@@ -166,6 +167,8 @@
 #define FP_TURN_IN_RATE_DPS        30.0f
 #define FP_TURN_IN_DONE_DEG        15.0f
 
+#define FP_GEOFENCE_REENTRY_M     5         // back inside the max distance limit only once this far within it
+
 // Landing descends toward a target held this far below the craft for the whole
 // descent, so vertical arrival can never trigger however high it starts;
 // touchdown detection is what ends the descent. The leg's descent rate, not this
@@ -251,6 +254,12 @@ typedef struct fpModifiers_s {
     float    yawRateCapDps;
 } fpModifiers_t;
 
+typedef enum {
+    FP_GEOFENCE_UNKNOWN,
+    FP_GEOFENCE_INSIDE,
+    FP_GEOFENCE_OUTSIDE,
+} fpGeofence_e;
+
 static struct {
     flightPlanNavState_e state;
     uint8_t currentIndex;
@@ -281,10 +290,12 @@ static struct {
     uint8_t injectedCount;
     bool guidedPending;         // injected[] holds a guided plan for the next engage
     bool isGuidedPlan;          // the active injected plan is guided
+    bool isGuidedLanding;       // the active injected plan is the landing in place that replaced a guided plan
     bool guidedPausedMission;   // and it took over a mission that can resume
     bool missionStartPending;   // the mission was started while idle and runs at the next engage
     bool missionComplete;       // the stored mission ran to its end and has not changed since
     bool missionReturn;         // the injected plan is the return an RTL item in the stored mission flies
+    fpGeofence_e geofence;      // which side of the max distance limit the craft was on at the last check
     float guidedOrbitRadiusM;   // 0: the configured hold radius; positive orbits clockwise
 
 #if ENABLE_RESCUE_PLAN
@@ -302,6 +313,13 @@ static struct {
     bool rescueHeadingTrusted;  // the IMU trusts its heading now, since rescueHeadingTrustedUs
     timeUs_t rescueHeadingTrustedUs;
     timeUs_t rescueHeadingOffCourseUs;  // last seen off the course
+    bool rescueSwitchHeld;       // the switch had a plan to fly in the previous cycle
+    bool rescueSwitchAborted;    // that plan aborted: descend until the switch is released
+    bool failsafeContinueMission; // failsafe owned the stored mission before disengagement
+#ifndef USE_WING
+    bool rescueSwitchReturning;      // a held Rescue has a saved return altitude for its next plan
+    int32_t rescueSwitchReturnAltCm; // saved altitude in cm above mean sea level
+#endif
     bool rescueDescentActive;   // altitude-only fallback descent (no executor)
 #endif
 
@@ -1134,6 +1152,7 @@ static void replaceWithRescuePlan(const waypoint_t *plan, uint8_t count, bool mi
     rememberMissionIndex();
     fp.missionReturn = missionReturn;
     fp.isGuidedPlan = false;
+    fp.isGuidedLanding = false;
     captureAltitudeFrame();
     memcpy(fp.injected, plan, count * sizeof(plan[0]));
     fp.injectedCount = count;
@@ -1782,7 +1801,9 @@ static void startLandingInPlace(timeUs_t currentTimeUs)
         .altitude = gpsSol.llh.altCm,
         .type = WAYPOINT_TYPE_LAND,
     };
+    const bool wasGuided = fp.isGuidedPlan;
     flightPlanNavInjectPlan(&here, 1);
+    fp.isGuidedLanding = wasGuided;
 #else
     const positionEstimate3d_t *est = positionEstimatorGetEstimate();
     startLanding(currentTimeUs, est->position.v[ENU_E] * 0.01f, est->position.v[ENU_N] * 0.01f,
@@ -2063,6 +2084,75 @@ void flightPlanNavRescueDescent(bool request, timeUs_t currentTimeUs)
 #endif
 }
 
+bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs)
+{
+    const bool rescueActive = flightPlanNavIsRescuePlanActive();
+    const bool aborted = fp.state == FP_NAV_ABORTED;
+
+    // A guided command or mission start can replace Rescue while the switch stays on.
+    const bool keepPlan = (rescueActive && !aborted)
+        || (fp.rescueSwitchHeld && !fp.stagedCount && (fp.active || fp.guidedPending || fp.missionStartPending));
+
+#ifdef USE_WING
+    const bool positionExpired = false; // wings already ride out brief position losses
+#else
+    // XY can expire before GPS_FIX clears.
+    const bool positionExpired = aborted && fp.abortReason == FP_ABORT_ESTIMATOR;
+    const bool fixLost = !aborted && !STATE(GPS_FIX);
+    if (requested && keepPlan && rescueActive && (positionExpired || fixLost)) {
+        // Keep altitude hold on in this RX cycle. Disengagement saves the climb target for retry.
+        fp.rescueSwitchHeld = true;
+        flightPlanNavRescueDescent(true, currentTimeUs);
+        return false;
+    }
+#endif
+
+    if (!requested) {
+        fp.rescueSwitchAborted = false;
+    } else if (keepPlan && aborted) {
+        fp.rescueSwitchAborted = true;
+    }
+
+    // A GPS fix can return before the position estimate is usable.
+    const bool ready = requested && !fp.rescueSwitchAborted
+        && (keepPlan || (positionEstimatorIsValidXY() && flightPlanNavStageRescuePlan()));
+#ifndef USE_WING
+    // Keep the original climb target across GPS losses. A single LAND waypoint has no climb.
+    if (!requested) {
+        fp.rescueSwitchReturning = false;
+    } else if (ready && fp.rescueSwitchReturning && fp.stagedCount > 1) {
+        // After a long descent, CURRENT can call for a lower climb than the original target.
+        const int32_t returnAltCm = constrain(fp.rescueSwitchReturnAltCm, gpsSol.llh.altCm, fp.staged[0].altitude);
+        for (unsigned i = 0; i < fp.stagedCount; i++) {
+            fp.staged[i].altitude = returnAltCm;
+        }
+    }
+#endif
+    fp.rescueSwitchHeld = ready;
+    if (!ready && !failsafeAutopilot) {
+        fp.stagedCount = 0;
+    }
+    flightPlanNavRescueDescent(requested && !ready, currentTimeUs);
+
+    if (!failsafeAutopilot) {
+        fp.failsafeContinueMission = false;
+        return ready;
+    }
+
+    // A paused mission alone is insufficient: a failsafe Rescue can interrupt a mission too.
+    if (fp.active || fp.stagedCount) {
+        // Keep the same mission eligible if GPS loss subsequently disengages it.
+        const bool keepMission = positionExpired && fp.failsafeContinueMission;
+        fp.failsafeContinueMission = (missionRunning() || missionReturning())
+            && (!aborted || keepMission)
+            && autopilotConfig()->rxLossPolicy == AP_RX_LOSS_CONTINUE;
+        return true;
+    }
+    // Resume only while failsafe is waiting for the pilot to take over.
+    return fp.failsafeContinueMission && fp.missionPaused && !fp.guidedPending && !fp.missionStartPending
+        && failsafeCanRecover() && !failsafeGcsLossActive() && positionEstimatorIsValidXY();
+}
+
 bool flightPlanNavIsRescueDescentActive(void)
 {
     return fp.rescueDescentActive;
@@ -2098,23 +2188,45 @@ static void flyMissionReturn(void)
     fp.missionReturn = (fp.injectedCount > 0);
 }
 
+// Tracks the side of the limit the craft is on. Returns true while it is outside.
+static bool updateGeofenceSide(void)
+{
+    const uint16_t limitM = autopilotConfig()->maxDistanceFromHomeM;
+    if (limitM == 0 || !STATE(GPS_FIX_HOME)) {
+        return false;
+    }
+    if (GPS_distanceToHome > limitM) {
+        fp.geofence = FP_GEOFENCE_OUTSIDE;
+        return true;
+    }
+    // A craft stopped on the limit must not cross it again with each wander of its GPS.
+    const uint16_t marginM = (fp.geofence == FP_GEOFENCE_OUTSIDE) ? MIN(FP_GEOFENCE_REENTRY_M, limitM / 2) : 0;
+    if (GPS_distanceToHome <= limitM - marginM) {
+        fp.geofence = FP_GEOFENCE_INSIDE;
+    }
+    return false;
+}
+
 static void checkGeofence(timeUs_t currentTimeUs)
 {
-    // An injected plan is itself the geofence response; evaluating the fence
-    // while flying it would re-trigger every cycle.
-    if (fp.injectedCount > 0) {
+    const fpGeofence_e last = fp.geofence;
+    if (!updateGeofenceSide()) {
         return;
     }
 
-    const autopilotConfig_t *cfg = autopilotConfig();
-    if (cfg->maxDistanceFromHomeM == 0 || !STATE(GPS_FIX_HOME)) {
-        return;
-    }
-    if (GPS_distanceToHome <= cfg->maxDistanceFromHomeM) {
+    if (fp.isGuidedPlan) {
+        // Only the crossing counts: a command given outside the limit is the operator's way to
+        // stop, to land or to come back.
+        if (last != FP_GEOFENCE_INSIDE) {
+            return;
+        }
+    } else if (fp.injectedCount > 0) {
+        // A return, a rescue or a wing's landing in place can be the geofence response;
+        // evaluating the fence while flying it would re-trigger every cycle.
         return;
     }
 
-    if (cfg->geofenceAction == AP_GEOFENCE_RTH) {
+    if (autopilotConfig()->geofenceAction == AP_GEOFENCE_RTH) {
         injectReturnHomePlan(currentTimeUs);
     } else {
         startLandingInPlace(currentTimeUs);
@@ -2486,6 +2598,8 @@ void flightPlanNavInit(void)
     fp.missionStartPending = false;
     fp.missionComplete = false;
     fp.missionReturn = false;
+    fp.isGuidedLanding = false;
+    fp.geofence = FP_GEOFENCE_UNKNOWN;
     fp.guidedOrbitRadiusM = 0.0f;
     fp.patternPending = false;
     fp.patternActive = false;
@@ -2505,6 +2619,12 @@ void flightPlanNavInit(void)
     fp.rescueBlindClimb = false;
     fp.rescueClimbed = false;
     fp.rescueHeadingHold = false;
+    fp.rescueSwitchHeld = false;
+    fp.rescueSwitchAborted = false;
+    fp.failsafeContinueMission = false;
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
     fp.rescueDescentActive = false;
     altHoldSetEmergencyDescent(false, 0.0f);
 #endif
@@ -2523,6 +2643,8 @@ void flightPlanNavEngage(void)
     fp.guidedPausedMission = false;
     fp.missionStartPending = false;
     fp.missionReturn = false;
+    fp.isGuidedLanding = false;
+    fp.geofence = FP_GEOFENCE_UNKNOWN;
     if (!guided) {
         fp.injectedCount = 0;
     }
@@ -2588,10 +2710,19 @@ void flightPlanNavEngage(void)
 void flightPlanNavDisengage(void)
 {
     rememberMissionIndex();
+#if ENABLE_RESCUE_PLAN && !defined(USE_WING)
+    if (!fp.rescueSwitchHeld || !flightPlanNavIsRescuePlanActive()) {
+        fp.rescueSwitchReturning = false;
+    } else if (fp.injectedCount > 1) {
+        fp.rescueSwitchReturning = true;
+        fp.rescueSwitchReturnAltCm = fp.injected[0].altitude;
+    }
+#endif
     fp.active = false;
     fp.state = FP_NAV_IDLE;
     fp.injectedCount = 0;
     fp.missionReturn = false;
+    fp.isGuidedLanding = false;
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
     fp.patternPending = false;
@@ -2619,6 +2750,9 @@ void flightPlanNavDisengage(void)
 static void leaveRescuePlan(void)
 {
 #if ENABLE_RESCUE_PLAN
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
     fp.stagedCount = 0;
     if (fp.isRescuePlan) {
         fp.isRescuePlan = false;
@@ -2646,6 +2780,7 @@ static void loadInjectedPlan(const waypoint_t *waypoints, uint8_t count)
 {
     rememberMissionIndex();
     fp.missionReturn = false;
+    fp.isGuidedLanding = false;
     memcpy(fp.injected, waypoints, count * sizeof(*waypoints));
     fp.injectedCount = count;
     fp.currentIndex = 0;
@@ -2718,8 +2853,17 @@ bool flightPlanNavIsGuided(void)
 
 bool flightPlanNavIsGuidedLanding(void)
 {
+    if (fp.state == FP_NAV_ABORTED) {
+        return false;
+    }
+    if (fp.active && fp.isGuidedLanding) {
+        return true;
+    }
     const waypoint_t *wp = NULL;
     if (fp.active && fp.isGuidedPlan) {
+        if (fp.state == FP_NAV_LANDING) {
+            return true;    // the geofence can land a plan that has no LAND waypoint
+        }
         wp = currentWaypoint();
     } else if (!fp.active && fp.guidedPending) {
         wp = &fp.injected[0];
@@ -2731,6 +2875,7 @@ static void restartMissionAt(uint8_t index)
 {
     fp.injectedCount = 0;
     fp.missionReturn = false;
+    fp.isGuidedLanding = false;
     fp.isGuidedPlan = false;
     fp.guidedPausedMission = false;
     fp.currentIndex = index;
@@ -2892,6 +3037,15 @@ void flightPlanNavResetFlight(void)
     if (fp.active) {
         flightPlanNavDisengage();
     }
+#if ENABLE_RESCUE_PLAN
+    fp.stagedCount = 0;
+    fp.rescueSwitchHeld = false;
+    fp.rescueSwitchAborted = false;
+    fp.failsafeContinueMission = false;
+#ifndef USE_WING
+    fp.rescueSwitchReturning = false;
+#endif
+#endif
     resetMission();
     fp.speedOverrideCmS = 0;
     fp.missionStartPending = false;
@@ -2981,6 +3135,11 @@ void flightPlanNavUpdate(timeUs_t currentTimeUs)
         fp.measFiltValid = false;
         dispatchWaypoint();
         return;
+    }
+
+    if (fp.state == FP_NAV_LANDING || fp.state == FP_NAV_COMPLETE || fp.state == FP_NAV_ABORTED) {
+        // The limit has no action here, but the next command must know on which side it was given.
+        updateGeofenceSide();
     }
 
     if (fp.state == FP_NAV_LANDING) {

@@ -164,13 +164,18 @@ void flightPlanNavMissionChanged(void);
 // a craft stopping near home has no heading to hold its position with — the
 // caller then degrades to an altitude-only landing.
 bool flightPlanNavStageRescuePlan(void);
+// Call every RX cycle, even with the switch off. Returns true when the autopilot has a plan to fly.
+// Without a usable plan, descend on altitude alone. A multirotor Rescue retries after XY loss.
+// Other aborts latch descent until release, which cancels a pending Rescue unless failsafe owns it.
+// Failsafe handles its own fallback. Once the link returns it can resume the mission it was continuing.
+bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs);
 bool flightPlanNavIsRescuePlanActive(void);
 
 // Altitude-only emergency descent for a switch-invoked rescue that cannot stage
 // (no home/fix) or whose plan aborts (flyaway/stall/GPS loss/heading). alt-hold
 // drives a baro-only descent - valid with the XY position estimate invalid -
 // while this detects touchdown and disarms (DISARM_REASON_LANDING), matching the
-// legacy emergency-descent behaviour. Call every cycle with the current request;
+// legacy emergency-descent behaviour. Called by flightPlanNavUpdateRescueSwitch();
 // the query drives the alt-hold descent branch and the OSD annunciation.
 void flightPlanNavRescueDescent(bool request, timeUs_t currentTimeUs);
 bool flightPlanNavIsRescueDescentActive(void);

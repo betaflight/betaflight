@@ -205,9 +205,14 @@ class MotionModel:
         ]
         for i in range(3):
             self.rates[i] += (target[i] - self.rates[i]) * min(1.0, dt / RATE_TAU)
-        self.roll += self.rates[0] * dt
-        self.pitch += self.rates[1] * dt
-        self.yaw += self.rates[2] * dt
+        # The rates are body rates, as the gyro reads them: turn them into Euler rates to integrate.
+        sin_r, cos_r = math.sin(self.roll), math.cos(self.roll)
+        yaw_rate = (self.rates[2] * cos_r - self.rates[1] * sin_r) / math.cos(self.pitch)
+        pitch_rate = self.rates[1] * cos_r + self.rates[2] * sin_r
+        roll_rate = self.rates[0] - yaw_rate * math.sin(self.pitch)
+        self.roll += roll_rate * dt
+        self.pitch += pitch_rate * dt
+        self.yaw += yaw_rate * dt
         self.roll = max(-1.2, min(1.2, self.roll))
         self.pitch = max(-1.2, min(1.2, self.pitch))
 

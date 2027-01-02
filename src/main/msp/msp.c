@@ -1647,7 +1647,7 @@ case MSP_NAME:
         sbufWriteU8(dst, getMotorCount());
         sbufWriteU8(dst, motorConfig()->motorPoleCount);
 #ifdef USE_DSHOT_TELEMETRY
-        sbufWriteU8(dst, useDshotTelemetry);
+        sbufWriteU8(dst, isDshotTelemetryConfigured());
 #else
         sbufWriteU8(dst, 0);
 #endif
