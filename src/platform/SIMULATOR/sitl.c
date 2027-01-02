@@ -58,6 +58,7 @@
 #include "drivers/pitot/pitot_virtual.h"
 #include "flight/imu.h"
 #include "flight/position.h"
+#include "flight/rpm_filter.h"
 
 #include "config/feature.h"
 #include "config/config.h"
@@ -78,6 +79,7 @@
 #include "fc/runtime_config.h"
 #include "sensors/adcinternal.h"
 #include "sensors/current.h"
+#include "sensors/gyro.h"
 #include "sensors/sensors.h"
 #include "sensors/voltage.h"
 #include "pg/flight_plan.h"
@@ -106,7 +108,12 @@ STATIC_ASSERT((ENABLE_GAZEBO_BRIDGE) == 0 || (ENABLE_GAZEBO_BRIDGE) == 1,
 
 uint32_t SystemCoreClock;
 
-static fdm_packet fdmPkt;
+#if ENABLE_SITL_RPM
+STATIC_ASSERT(offsetof(fdm_packet, motor_period_us) == 192 && sizeof(fdm_packet) == 224, sitl_motor_period_layout);
+static sitlDshotSample_t dshotSample;
+static bool dshotBidir;
+#endif // ENABLE_SITL_RPM
+
 static rc_packet rcPkt;
 static servo_packet pwmPkt;
 static servo_packet_raw pwmRawPkt;
@@ -455,7 +462,19 @@ static void printPause(bool paused)
 
 static bool sitlClockAdvance(void);
 
-static void updateState(const fdm_packet* pkt)
+// Called with clockLock held, including on the first packet after a timeout.
+static void recordFdmPacket(const fdm_packet *pkt, int size, uint64_t nowUs)
+{
+    UNUSED(pkt);
+    UNUSED(size);
+#if ENABLE_SITL_RPM
+    sitlDshotReceive(&dshotSample, pkt->motor_period_us, size - (int)FDM_PACKET_SIZE_LEGACY,
+        nowUs > lastFdmRealUs + SITL_FDM_TIMEOUT_US);
+#endif // ENABLE_SITL_RPM
+    lastFdmRealUs = nowUs;
+}
+
+static void updateState(const fdm_packet* pkt, int size)
 {
     static double last_timestamp = 0; // in seconds
     static uint64_t last_realtime = 0; // in uS
@@ -469,7 +488,7 @@ static void updateState(const fdm_packet* pkt)
     if (!last_realtime || realtime_now > last_realtime + SITL_FDM_TIMEOUT_US) {
         pthread_mutex_lock(&clockLock);
         const bool resumed = sitlClockAdvance();
-        lastFdmRealUs = realtime_now;
+        recordFdmPacket(pkt, size, realtime_now);
         // A step after a long gap ends a pause
         const bool pauseChanged = last_realtime
             && sitlPauseUpdate(&simPause, pkt->timestamp - last_timestamp, (realtime_now - last_realtime) * 1e-6);
@@ -677,7 +696,7 @@ static void updateState(const fdm_packet* pkt)
     const double deltaReal = (realtime_now - last_realtime) * 1e-6;
     pthread_mutex_lock(&clockLock);
     sitlClockAdvance();  // the time until now runs at the old rate
-    lastFdmRealUs = realtime_now;
+    recordFdmPacket(pkt, size, realtime_now);
     const bool pauseChanged = sitlPauseUpdate(&simPause, deltaSim, deltaReal);
     const bool paused = simPause.paused;
     sitlRateEstimatorUpdate(&simRateEstimator, deltaSim, deltaReal, &simRate);
@@ -729,25 +748,30 @@ static void updateState(const fdm_packet* pkt)
 static void* udpThread(void* data)
 {
     UNUSED(data);
-    int n = 0;
+    // One extra byte distinguishes a complete RPM packet from a truncated larger datagram.
+    union {
+        fdm_packet pkt;
+        uint8_t bytes[sizeof(fdm_packet) + ENABLE_SITL_RPM];
+    } fdm;
 
     while (workerRunning) {
         // Fields the packet leaves out keep these values
-        fdmPkt.battery_voltage = -1.0;
-        fdmPkt.battery_current = -1.0;
-        fdmPkt.pitot_pressure = 0.0;
-        memset(fdmPkt.magnetic_field_xyz, 0, sizeof(fdmPkt.magnetic_field_xyz));
-        n = udpRecv(&stateLink, &fdmPkt, sizeof(fdm_packet), 100);
-        if (n >= (int)FDM_PACKET_SIZE_BASIC && n % sizeof(double) == 0) {
+        fdm.pkt.battery_voltage = -1.0;
+        fdm.pkt.battery_current = -1.0;
+        fdm.pkt.pitot_pressure = 0.0;
+        memset(fdm.pkt.magnetic_field_xyz, 0, sizeof(fdm.pkt.magnetic_field_xyz));
+        const int n = udpRecv(&stateLink, fdm.bytes, sizeof(fdm.bytes), 100);
+        const int sensorBytes = MIN(n, (int)FDM_PACKET_SIZE_LEGACY);
+        if (sensorBytes >= (int)FDM_PACKET_SIZE_BASIC && sensorBytes % sizeof(double) == 0) {
             // Part of the field vector: not simulated
-            if (n < (int)(offsetof(fdm_packet, magnetic_field_xyz) + sizeof(fdmPkt.magnetic_field_xyz))) {
-                memset(fdmPkt.magnetic_field_xyz, 0, sizeof(fdmPkt.magnetic_field_xyz));
+            if (n < (int)FDM_PACKET_SIZE_LEGACY) {
+                memset(fdm.pkt.magnetic_field_xyz, 0, sizeof(fdm.pkt.magnetic_field_xyz));
             }
             if (!fdm_received) {
-                printf("[SITL] new fdm %d t:%f from %s:%d\n", n, fdmPkt.timestamp, inet_ntoa(stateLink.recv.sin_addr), stateLink.recv.sin_port);
+                printf("[SITL] new fdm %d t:%f from %s:%d\n", n, fdm.pkt.timestamp, inet_ntoa(stateLink.recv.sin_addr), stateLink.recv.sin_port);
                 fdm_received = true;
             }
-            updateState(&fdmPkt);
+            updateState(&fdm.pkt, n);
         }
 #if ENABLE_SITL_REPLAY_CLOCK
         if (replayOn && n >= 0) {
@@ -1121,12 +1145,39 @@ static void pwmShutdownPulsesForAllMotors(void)
     // NOOP
 }
 
+#if ENABLE_SITL_RPM
+bool useDshotTelemetry;
+dshotTelemetryCycleCounters_t dshotDMAHandlerCycleCounters;
+
+static void setDshotTelemetryActive(bool active, bool reset)
+{
+    if (useDshotTelemetry != active || (active && reset)) {
+        useDshotTelemetry = active;
+        dshotCleanTelemetryData();
+        memset(dshotTelemetryQuality, 0, sizeof(dshotTelemetryQuality));
+        for (unsigned i = 0; i < dshotMotorCount; i++) {
+            DEBUG_SET(DEBUG_RPM_FILTER, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Frequency [unit:Hz]
+            DEBUG_SET(DEBUG_DSHOT_RPM_TELEMETRY, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} [unit:100eRPM]
+            DEBUG_SET(DEBUG_DSHOT_RPM_ERRORS, i, 0);  //!< [index:0..7] Motor {1|2|3|4|5|6|7|8} Invalid [unit:0.01%]
+        }
+        initDshotTelemetry(gyro.targetLooptime);
+        rpmFilterInit(rpmFilterConfig(), gyro.targetLooptime);
+    }
+}
+#endif // ENABLE_SITL_RPM
+
 static void sendMotorPackets(void)
 {
     const uint64_t nowUs = micros64_real();
     pthread_mutex_lock(&clockLock);
     const bool noSimulator = !lastFdmRealUs || nowUs > lastFdmRealUs + SITL_FDM_TIMEOUT_US;
     pthread_mutex_unlock(&clockLock);
+
+#if ENABLE_SITL_RPM
+    if (noSimulator) {
+        setDshotTelemetryActive(false, false);
+    }
+#endif // ENABLE_SITL_RPM
 
     pthread_mutex_lock(&outputLock);
     pwmPktOut = pwmPkt;
@@ -1261,6 +1312,41 @@ static void dshotCompleteMotorUpdate(void)
     sendMotorPackets();
 }
 
+#if ENABLE_SITL_RPM
+static bool dshotDecodeTelemetry(void)
+{
+    if (!dshotBidir) {
+        return false;
+    }
+
+    pthread_mutex_lock(&clockLock);
+    const sitlDshotSample_t sample = dshotSample;
+    dshotSample = (sitlDshotSample_t){0};
+    pthread_mutex_unlock(&clockLock);
+    if (sample.pending) {
+        // A legacy sender supplies no telemetry. Do not require it for arming.
+        setDshotTelemetryActive(sample.motorCount && sample.motorCount >= dshotMotorCount, sample.reset);
+    }
+    if (!useDshotTelemetry) {
+        return false;
+    }
+
+    const timeMs_t now = millis();
+    for (unsigned i = 0; i < dshotMotorCount; i++) {
+        const uint16_t period = sample.period[i];
+        if (!period) {
+            continue; // No ESC reply.
+        }
+        updateDshotTelemetryQuality(&dshotTelemetryQuality[i], true, now);
+        dshotTelemetryState.readCount++;
+        dshotTelemetryState.motorState[i].rawValue = period;
+    }
+    // The motor frequency filters run at the loop rate, even between ESC replies.
+    dshotTelemetryState.rawValueState = DSHOT_RAW_VALUE_STATE_NOT_PROCESSED;
+    return true;
+}
+#endif // ENABLE_SITL_RPM
+
 static const motorVTable_t dshotVTable = {
     .postInit = motorPostInitNull,
     .convertExternalToMotor = dshotConvertFromExternal,
@@ -1268,7 +1354,9 @@ static const motorVTable_t dshotVTable = {
     .enable = pwmEnableMotors,
     .disable = pwmDisableMotors,
     .isMotorEnabled = pwmIsMotorEnabled,
-    .decodeTelemetry = motorDecodeTelemetryNull,
+#if ENABLE_SITL_RPM
+    .decodeTelemetry = dshotDecodeTelemetry,
+#endif // ENABLE_SITL_RPM
     .write = dshotWriteMotor,
     .writeInt = dshotWriteMotorInt,
     .updateComplete = dshotCompleteMotorUpdate,
@@ -1288,6 +1376,9 @@ bool dshotPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig)
 
     pwmMotorCount = device->count;
     dshotMotorCount = device->count;
+#if ENABLE_SITL_RPM
+    dshotBidir = motorConfig->useDshotTelemetry && dshotMotorCount <= SITL_DSHOT_MOTORS;
+#endif // ENABLE_SITL_RPM
     device->vTable = &dshotVTable;
 
     printf("Initialized DShot motor count %d\n", pwmMotorCount);

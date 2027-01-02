@@ -84,8 +84,8 @@ float flightPlanNavGetDistanceToWaypointM(void);
 int32_t flightPlanNavGetBearingToWaypointDeciDeg(void);
 uint16_t flightPlanNavGetEtaSeconds(void);
 
-// Set the active waypoint (MAVLink MISSION_SET_CURRENT). While the executor is
-// running the PG mission it re-dispatches to that leg; otherwise it becomes
+// Set the active waypoint (MAVLink DO_SET_MISSION_CURRENT and MISSION_SET_CURRENT).
+// While the executor is running the PG mission it re-dispatches to that leg; otherwise it becomes
 // the index the mission resumes from. Returns false (and does nothing) for
 // out-of-range indices and while a rescue or geofence plan is active.
 bool flightPlanNavSetCurrentIndex(uint8_t index);
@@ -128,11 +128,16 @@ static inline bool flightPlanNavIsTakingOff(void) { return false; }
 // mission that a guided plan took over. Both re-dispatch while active.
 // StartMission drops a staged or flying rescue.
 bool flightPlanNavStartMission(uint8_t index);
+// Starts the stored mission as StartMission does, at the waypoint it was left at or aborted on and
+// with the modifiers of that leg. A completed mission starts at its first waypoint.
+bool flightPlanNavContinueMission(void);
 // True when the first positional waypoint of the stored mission at or after index is TAKEOFF.
 // altCm gets the altitude it climbs to, after any ALT_CHANGE before it.
 bool flightPlanNavMissionTakeoffAltitude(uint8_t index, int32_t *altCm);
 bool flightPlanNavResumeMission(void);
 uint8_t flightPlanNavGetMissionIndex(void);
+// Differs after the stored mission, or the waypoint it resumes at, changed.
+uint8_t flightPlanNavGetMissionRevision(void);
 bool flightPlanNavIsMissionPaused(void);
 bool flightPlanNavIsMissionReturning(void);
 // True while the stored mission is flown or a mission start waits to engage.
@@ -159,13 +164,18 @@ void flightPlanNavMissionChanged(void);
 // a craft stopping near home has no heading to hold its position with — the
 // caller then degrades to an altitude-only landing.
 bool flightPlanNavStageRescuePlan(void);
+// Call every RX cycle, even with the switch off. Returns true when the autopilot has a plan to fly.
+// Without a usable plan, descend on altitude alone. A multirotor Rescue retries after XY loss.
+// Other aborts latch descent until release, which cancels a pending Rescue unless failsafe owns it.
+// Failsafe handles its own fallback. Once the link returns it can resume the mission it was continuing.
+bool flightPlanNavUpdateRescueSwitch(bool requested, bool failsafeAutopilot, timeUs_t currentTimeUs);
 bool flightPlanNavIsRescuePlanActive(void);
 
 // Altitude-only emergency descent for a switch-invoked rescue that cannot stage
 // (no home/fix) or whose plan aborts (flyaway/stall/GPS loss/heading). alt-hold
 // drives a baro-only descent - valid with the XY position estimate invalid -
 // while this detects touchdown and disarms (DISARM_REASON_LANDING), matching the
-// legacy emergency-descent behaviour. Call every cycle with the current request;
+// legacy emergency-descent behaviour. Called by flightPlanNavUpdateRescueSwitch();
 // the query drives the alt-hold descent branch and the OSD annunciation.
 void flightPlanNavRescueDescent(bool request, timeUs_t currentTimeUs);
 bool flightPlanNavIsRescueDescentActive(void);
