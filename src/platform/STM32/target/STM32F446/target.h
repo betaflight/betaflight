@@ -76,3 +76,8 @@
 #if !defined(ENABLE_RX_SPI)
 #define ENABLE_RX_SPI 1
 #endif
+
+// Excluded on STM32F446: its 512k FLASH1 is within ~3k of full with the default
+// feature set, and ADRC does not fit. The persisted adrcProfile_t field stays in
+// pidProfile_t regardless (see pid.h) so the config layout is unaffected.
+#undef USE_ADRC

@@ -171,6 +171,7 @@ COMMON_SRC = \
             fc/rc_adjustments.c \
             fc/rc_controls.c \
             fc/rc_modes.c \
+            flight/adrc.c \
             flight/alt_hold_multirotor.c \
             flight/alt_hold_wing.c \
             flight/autopilot_multirotor.c \
@@ -498,6 +499,7 @@ SPEED_OPTIMISED_SRC += \
             fc/rc.c \
             fc/rc_controls.c \
             fc/runtime_config.c \
+            flight/adrc.c \
             flight/dyn_notch_filter.c \
             flight/imu.c \
             flight/mixer.c \

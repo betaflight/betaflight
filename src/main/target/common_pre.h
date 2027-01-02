@@ -415,6 +415,8 @@
 #define USE_THROTTLE_BOOST
 
 #define USE_ITERM_RELAX
+// Experimental: Active Disturbance Rejection Control, an alternative to classic PID.
+#define USE_ADRC
 #define USE_RC_SMOOTHING_FILTER
 #define USE_THRUST_LINEARIZATION
 

@@ -91,3 +91,29 @@ uint8_t blackboxCalculateSampleRate(uint16_t pRatio);
 void blackboxValidateConfig(void);
 void blackboxFinish(void);
 bool blackboxMayEditConfig(void);
+#if defined(USE_ADRC) && defined(BLACKBOX_ADRC_TEST_HOOKS)
+typedef struct blackboxAdrcTestState_s {
+    int32_t pidSum[3];
+    uint16_t commandedCollective;
+    uint16_t appliedCollective;
+    uint8_t state;
+    uint32_t gateResetCount;
+} blackboxAdrcTestState_t;
+
+typedef struct blackboxAdrcFieldDefinitionTest_s {
+    const char *name;
+    int8_t fieldNameIndex;
+    uint8_t isSigned;
+    uint8_t Ipredict;
+    uint8_t Iencode;
+    uint8_t Ppredict;
+    uint8_t Pencode;
+} blackboxAdrcFieldDefinitionTest_t;
+
+int blackboxGetAdrcFieldCountForTest(void);
+bool blackboxGetAdrcFieldDefinitionForTest(int position, blackboxAdrcFieldDefinitionTest_t *result);
+bool blackboxAdrcDebugConditionForTest(void);
+void blackboxLoadAndWriteAdrcStateForTest(const blackboxAdrcTestState_t *previous);
+void blackboxWriteAdrcIntraframeForTest(const blackboxAdrcTestState_t *state);
+void blackboxWriteAdrcInterframeForTest(const blackboxAdrcTestState_t *current, const blackboxAdrcTestState_t *previous);
+#endif

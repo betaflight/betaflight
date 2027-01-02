@@ -934,6 +934,81 @@
 #if !defined(USE_WING)
     0x0853, // angle_pitch_offset
 #endif
+#if !defined(USE_ADRC)
+    0x97bc, // pid_type
+#endif
+#if !defined(USE_ADRC)
+    0xc475, // adrc_wc_roll
+#endif
+#if !defined(USE_ADRC)
+    0x6b64, // adrc_wc_pitch
+#endif
+#if !defined(USE_ADRC)
+    0x3442, // adrc_wc_yaw
+#endif
+#if !defined(USE_ADRC)
+    0xb56c, // adrc_wo_roll
+#endif
+#if !defined(USE_ADRC)
+    0xb6aa, // adrc_wo_pitch
+#endif
+#if !defined(USE_ADRC)
+    0xd427, // adrc_wo_yaw
+#endif
+#if !defined(USE_ADRC)
+    0x7cbb, // adrc_b0_roll
+#endif
+#if !defined(USE_ADRC)
+    0x2880, // adrc_b0_pitch
+#endif
+#if !defined(USE_ADRC)
+    0xbd5c, // adrc_b0_yaw
+#endif
+#if !defined(USE_ADRC)
+    0xef54, // adrc_gyro_lpf_hz
+#endif
+#if !defined(USE_ADRC)
+    0xc454, // adrc_hover_throttle
+#endif
+#if !defined(USE_ADRC)
+    0xdcb0, // adrc_sigma_decay
+#endif
+#if !defined(USE_ADRC)
+    0x9967, // adrc_td_hz
+#endif
+#if !defined(USE_ADRC)
+    0x730b, // adrc_liftoff_throttle
+#endif
+#if !defined(USE_ADRC)
+    0xdbd8, // adrc_liftoff_gyro_dps
+#endif
+#if !defined(USE_ADRC)
+    0x6959, // adrc_liftoff_hold_ms
+#endif
+#if !defined(USE_ADRC)
+    0x2b1c, // adrc_gated_z3_decay
+#endif
+#if !defined(USE_ADRC)
+    0xb71f, // adrc_b0_scale_max
+#endif
+#if !defined(USE_ADRC)
+    0x325e, // adrc_b0_law
+#endif
+#if !defined(USE_ADRC)
+    0x6b9a, // adrc_ground_wc
+#endif
+#if !defined(USE_ADRC)
+    0x0c73, // adrc_wc_ramp_ms
+#endif
+#if !defined(USE_ADRC)
+    0x2482, // adrc_ground_dgain
+#endif
+#if !defined(USE_ADRC)
+    0xd358, // adrc_b0_scale_min
+#endif
+#if !defined(USE_ADRC)
+    0x49f8, // adrc_sat_z3_inhibit
+#endif
 #if !defined(USE_TELEMETRY)
     0xdbfb, // tlm_inverted
 #endif
