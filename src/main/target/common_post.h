@@ -753,6 +753,10 @@
 #undef USE_DSHOT_BITBANG
 #endif
 
+#ifndef ENABLE_DYNAMIC_DSHOT_TELEMETRY
+#define ENABLE_DYNAMIC_DSHOT_TELEMETRY 0
+#endif
+
 #ifndef USE_DSHOT_TELEMETRY
 #undef USE_RPM_FILTER
 #undef USE_DSHOT_TELEMETRY_STATS
@@ -947,6 +951,15 @@ extern struct linker_symbol __fontdata_end;
  #endif
 
 ******************************************************/
+
+#if !defined(ENABLE_HX711) && defined(USE_HX711)
+#define ENABLE_HX711 1
+#elif !defined(ENABLE_HX711)
+#define ENABLE_HX711 0
+#endif
+#if ENABLE_HX711 && defined(HOSTED_BUILD)
+#error "HX711 needs GPIO and is not supported on hosted builds"
+#endif
 
 #if !defined(ENABLE_OVERCLOCK_336_MHZ)
 #define ENABLE_OVERCLOCK_336_MHZ 0

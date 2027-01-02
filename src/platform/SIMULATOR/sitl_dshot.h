@@ -24,8 +24,53 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "common/maths.h"
 #include "drivers/dshot.h"
 #include "drivers/dshot_command.h"
+
+// DShot encodes the electrical period in microseconds with a 3-bit exponent and a 9-bit mantissa.
+static inline uint16_t sitlDshotPeriod(float periodUs)
+{
+    if (!floatIsFinite(periodUs) || periodUs < 0.0f) {
+        return 0;
+    }
+    if (periodUs == 0.0f || periodUs >= (511 << 7)) {
+        return 0xfff; // Stopped
+    }
+    if (periodUs < 10.0f) {
+        return 0; // The decoded eRPM in units of 100 must fit in uint16_t.
+    }
+
+    unsigned mantissa = (unsigned)(periodUs + 0.5f);
+    unsigned exponent = 0;
+    while (mantissa > 511) {
+        mantissa >>= 1;
+        exponent++;
+    }
+    return (exponent << 9) | mantissa;
+}
+
+#define SITL_DSHOT_MOTORS 8
+
+typedef struct {
+    uint16_t period[SITL_DSHOT_MOTORS];
+    bool pending;
+    uint8_t motorCount;
+    bool reset;
+} sitlDshotSample_t;
+
+static inline void sitlDshotReceive(sitlDshotSample_t *sample, const float *periodUs, int bytes, bool reconnect)
+{
+    sample->pending = true;
+    // Only complete four- or eight-motor extensions carry telemetry.
+    const bool complete = bytes == 4 * sizeof(float) || bytes == SITL_DSHOT_MOTORS * sizeof(float);
+    sample->motorCount = complete ? bytes / sizeof(float) : 0;
+    // A newer packet can arrive before the motor task sees the disconnect.
+    sample->reset |= reconnect || !sample->motorCount;
+    for (unsigned i = 0; i < sample->motorCount; i++) {
+        sample->period[i] = sitlDshotPeriod(periodUs[i]);
+    }
+}
 
 // Motor speed for a DShot value, negative when the motor turns in reverse
 static inline float sitlDshotMotorSpeed(uint16_t value, bool is3D, bool *reversed)

@@ -193,8 +193,12 @@ void initDshotTelemetry(const timeUs_t looptimeUs)
 
 #ifdef USE_RPM_FILTER
     if (motorConfig()->dev.useDshotTelemetry) {
-        // init LPFs for RPM data
+        // A new telemetry session can start before all motors have reported a speed.
+        dshotRpmAverage = 0.0f;
+        minMotorFrequencyHz = 0.0f;
         for (unsigned i = 0; i < dshotMotorCount; i++) {
+            dshotRpm[i] = 0.0f;
+            motorFrequencyHz[i] = 0.0f;
             pt1FilterInit(&motorFreqLpf[i], pt1FilterGain(rpmFilterConfig()->rpm_filter_lpf_hz, looptimeUs * 1e-6f));
         }
     }

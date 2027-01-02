@@ -35,9 +35,11 @@
 #include "drivers/time.h"
 #include "drivers/rangefinder/rangefinder.h"
 #include "drivers/rangefinder/rangefinder_upt1.h"
+
+#include "sensors/rangefinder.h"
+
 #ifdef USE_OPTICALFLOW
 #include "drivers/opticalflow/opticalflow.h"
-#include "sensors/rangefinder.h"
 #endif
 
 // UP-T1-001-Plus is an optical flow + laser ranging 2-in-1 module

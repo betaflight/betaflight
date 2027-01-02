@@ -25,10 +25,12 @@
 extern "C" {
     #include "fc/rc_controls.h"
     #include "pg/autopilot.h"
+    #include "pg/flight_plan.h"
     #include "pg/gps.h"
 
     PG_REGISTER(autopilotConfig_t, autopilotConfig, PG_AUTOPILOT, 0);
     PG_REGISTER(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 0);
+    PG_REGISTER(flightPlanConfig_t, flightPlanConfig, PG_FLIGHT_PLAN_CONFIG, 0);
 
     static bool navActive;
     static flightPlanNavState_e navState;
@@ -73,6 +75,18 @@ extern "C" {
         startIndex = index;
         return startResult;
     }
+    static int continueCalls;
+    bool flightPlanNavContinueMission(void)
+    {
+        continueCalls++;
+        return startResult;
+    }
+    static uint8_t missionIndex;
+    uint8_t flightPlanNavGetMissionIndex(void) { return missionIndex; }
+    static uint8_t missionRevision;
+    uint8_t flightPlanNavGetMissionRevision(void) { return missionRevision; }
+    static bool navFlyingMission;
+    bool flightPlanNavIsFlyingMission(void) { return navFlyingMission; }
 
     // The mission protocol, as far as the commands reach it. Mission items here: a
     // DO_CHANGE_SPEED item leads each waypoint, so waypoint index = item seq / 2.
@@ -81,6 +95,16 @@ extern "C" {
     void mavMissionUpdate(timeMs_t) {}
     void mavMissionSendCurrent(void) {}
     void mavMissionSaveIfDisarmed(void) {}
+    static int setCurrentCalls;
+    static int32_t setCurrentSeq;
+    static bool setCurrentReset;
+    uint8_t mavMissionSetCurrent(int32_t seq, bool reset)
+    {
+        setCurrentCalls++;
+        setCurrentSeq = seq;
+        setCurrentReset = reset;
+        return MAV_RESULT_ACCEPTED;
+    }
     static unsigned missionItemCount = 20;
     uint16_t mavMissionItemCount(void) { return missionItemCount; }
     bool mavMissionItemToWaypointIndex(uint16_t seq, uint8_t *index)
@@ -162,6 +186,12 @@ protected:
         resumeResult = false;
         startIndex = -1;
         startResult = true;
+        continueCalls = 0;
+        missionIndex = 0;
+        missionRevision = 0;
+        navFlyingMission = false;
+        flightPlanConfigMutable()->waypointCount = 10;
+        setCurrentCalls = 0;
         missionTakesOff = false;
         takeoffCheckIndex = -1;
         firstTakeoffCheckIndex = -1;
@@ -311,6 +341,9 @@ TEST_F(MavlinkGuidedTest, HeartbeatReportsGuidedTakeoffAndLand)
     hb = heartbeat();
     EXPECT_EQ(hb.custom_mode, (uint32_t)MODE_LAND);
     EXPECT_TRUE(hb.base_mode & MAV_MODE_FLAG_GUIDED_ENABLED);
+
+    navGuided = false;      // a wing's geofence landing
+    EXPECT_EQ(heartbeat().custom_mode, (uint32_t)MODE_LAND);
 }
 
 TEST_F(MavlinkGuidedTest, PauseReportsHoldUntilAnotherGuidedCommand)
@@ -458,6 +491,33 @@ TEST_F(MavlinkGuidedTest, PauseHoldsHereAndContinueResumesTheMission)
     EXPECT_EQ(command(MAV_CMD_DO_PAUSE_CONTINUE, 2), MAV_RESULT_DENIED);
 }
 
+TEST_F(MavlinkGuidedTest, SetMissionCurrentDecodesTheItemAndTheReset)
+{
+    const uint32_t before = overrideMask;
+
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 4), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(setCurrentSeq, 4);
+    EXPECT_FALSE(setCurrentReset);
+
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, -1, 1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(setCurrentSeq, -1);
+    EXPECT_TRUE(setCurrentReset);
+
+    EXPECT_EQ(setCurrentCalls, 2);
+    EXPECT_EQ(overrideMask, before);    // it does not select the mission mode
+}
+
+TEST_F(MavlinkGuidedTest, SetMissionCurrentDeniesInvalidParams)
+{
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, -2), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 3.5f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 0, 2), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 0, 0.5f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_DO_SET_MISSION_CURRENT, 0, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(setCurrentCalls, 0);
+}
+
 TEST_F(MavlinkGuidedTest, MissionStartStartsAtTheFirstItem)
 {
     throttleRaised = false;
@@ -510,6 +570,79 @@ TEST_F(MavlinkGuidedTest, MissionStartRunsToTheLastItem)
     EXPECT_EQ(startIndex, -1);
 }
 
+// 0 is the default of the specification: resume at the current item.
+TEST_F(MavlinkGuidedTest, MissionStartResumesAtTheCurrentItem)
+{
+    missionIndex = 3;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(continueCalls, 1);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
+}
+
+TEST_F(MavlinkGuidedTest, MissionStartWithMinusOneRestartsAtTheFirstItem)
+{
+    missionIndex = 3;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, -1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startIndex, 0);
+    EXPECT_EQ(continueCalls, 0);
+}
+
+TEST_F(MavlinkGuidedTest, MissionStartDeniesInvalidParams)
+{
+    for (float first : { -2.0f, -0.5f, 0.5f, 2.5f, (float)NAN, (float)INFINITY }) {
+        EXPECT_EQ(command(MAV_CMD_MISSION_START, first), MAV_RESULT_DENIED) << first;
+    }
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0, 0.5f), MAV_RESULT_DENIED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0, NAN), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(continueCalls, 0);
+}
+
+TEST_F(MavlinkGuidedTest, MissionStartWithoutAMissionFails)
+{
+    missionItemCount = 0;
+    for (float first : { 0.0f, -1.0f, 4.0f }) {
+        EXPECT_EQ(command(MAV_CMD_MISSION_START, first), MAV_RESULT_FAILED) << first;
+    }
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(continueCalls, 0);
+    EXPECT_EQ(overrideMask, 0u);
+}
+
+TEST_F(MavlinkGuidedTest, MissionStartWhileTheMissionRunsHasNoEffect)
+{
+    navFlyingMission = true;
+    navState = FP_NAV_TARGETING;
+    for (float first : { 0.0f, -1.0f, 4.0f }) {
+        EXPECT_EQ(command(MAV_CMD_MISSION_START, first), MAV_RESULT_ACCEPTED) << first;
+    }
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 20), MAV_RESULT_DENIED);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(continueCalls, 0);
+    EXPECT_EQ(overrideMask, 0u);
+}
+
+// The navigation reports an aborted mission as flying, but it only holds position.
+TEST_F(MavlinkGuidedTest, MissionStartContinuesAnAbortedMission)
+{
+    navFlyingMission = true;
+    navState = FP_NAV_ABORTED;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(continueCalls, 1);
+}
+
+TEST_F(MavlinkGuidedTest, MissionStartInAFailsafeIsNotARepeat)
+{
+    navFlyingMission = true;
+    navState = FP_NAV_TARGETING;
+    failsafeActive = true;
+    lockGcs();
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(recoveryRequests, 1);
+    EXPECT_EQ(continueCalls, 1);
+}
+
 TEST_F(MavlinkGuidedTest, AMissionThatTakesOffStartsFromTheGround)
 {
     throttleRaised = false;
@@ -525,8 +658,9 @@ TEST_F(MavlinkGuidedTest, AMissionThatTakesOffStartsFromTheGround)
 TEST_F(MavlinkGuidedTest, AnAirborneStartOfAMissionThatTakesOffSkipsTheTakeoffChecks)
 {
     missionTakesOff = true;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, -1), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(startIndex, 0);
+    EXPECT_EQ(takeoffCheckIndex, -1);
 }
 
 TEST_F(MavlinkGuidedTest, AGroundMissionStartNeedsTheTakeoffChecks)
@@ -842,6 +976,34 @@ protected:
         return command(MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, NAN, NAN, (HERE_ALT_CM + 1000) / 100.0f);
     }
 
+    uint8_t arm(uint8_t sysid = GCS_SYS)
+    {
+        sent.clear();
+        mavlink_message_t msg;
+        mavlink_msg_command_long_pack(sysid, GCS_COMP, &msg, 1, 1, MAV_CMD_COMPONENT_ARM_DISARM, 0, 1, 0, 0, 0, 0, 0, 0);
+        feed(&msg);
+        return lastAck().result;
+    }
+
+    // MISSION_START and then the arm, as QGroundControl sends them
+    uint8_t startMission()
+    {
+        missionTakesOff = true;
+        EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+        return arm();
+    }
+
+    void expectRequestCancelled(const char *reason)
+    {
+        EXPECT_EQ(lastStatusText(), std::string("Mission cancelled: ") + reason);
+        DISABLE_ARMING_FLAG(ARMED);
+        EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+        tick(100);
+        EXPECT_EQ(startIndex, -1);
+        EXPECT_EQ(overrideMask & (1u << BOXAUTOPILOT), 0u);
+        EXPECT_FALSE(throttleRaised);
+    }
+
     std::string lastStatusText()
     {
         const mavlink_message_t *m = lastOf(MAVLINK_MSG_ID_STATUSTEXT);
@@ -969,11 +1131,27 @@ TEST_F(MavlinkGroundStartTest, TakeoffThatCannotStartDisarms)
     EXPECT_FALSE(throttleRaised);
 }
 
-TEST_F(MavlinkGroundStartTest, MissionThatTakesOffArmsThenStarts)
+TEST_F(MavlinkGroundStartTest, MissionStartDoesNotArm)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(lastStatusText(), "Mission ready: arm to start");
+    tick(1000);
+    EXPECT_EQ(tryArmCalls, 0);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(overrideMask, 0u);
+    EXPECT_FALSE(throttleRaised);
+    EXPECT_FALSE(mavlinkMissionStartPending());    // an upload stays possible
+}
+
+TEST_F(MavlinkGroundStartTest, TheArmCommandStartsTheRequestedMission)
 {
     missionTakesOff = true;
     positionReady = false;
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    tick(20000);
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(tryArmCalls, 1);
     EXPECT_TRUE(ARMING_FLAG(ARMED));
     tick(100);
@@ -984,6 +1162,185 @@ TEST_F(MavlinkGroundStartTest, MissionThatTakesOffArmsThenStarts)
     EXPECT_EQ(startIndex, 0);
     EXPECT_EQ(overrideMask, 1u << BOXAUTOPILOT);
     EXPECT_TRUE(throttleRaised);
+}
+
+TEST_F(MavlinkGroundStartTest, TheRequestStartsAtTheChosenItem)
+{
+    missionTakesOff = true;
+    missionIndex = 4;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, 4);
+
+    disarm(DISARM_REASON_SERIAL_COMMAND);
+    throttleRaised = false;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, -1), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, 0);
+}
+
+// With a ground station as the only control link, the sticks are neutral and
+// only a mode that flies itself may arm.
+TEST_F(MavlinkGroundStartTest, TheRequestArmsOnGcsNeutralSticks)
+{
+    sticksGcsNeutral = true;
+    missionTakesOff = true;
+    EXPECT_EQ(arm(), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(startMission(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, 0);
+}
+
+TEST_F(MavlinkGroundStartTest, AnArmWithTheSwitchDoesNotStartTheRequestedMission)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    ENABLE_ARMING_FLAG(ARMED);
+    // An arm command that comes before the next update does not start it either
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    EXPECT_EQ(startIndex, -1);
+    ASSERT_NO_FATAL_FAILURE(expectRequestCancelled("armed elsewhere"));
+}
+
+TEST_F(MavlinkGroundStartTest, AnArmFromAnotherGroundStationDoesNotStartTheRequestedMission)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(arm(GCS_SYS - 1), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, -1);
+    expectRequestCancelled("armed elsewhere");
+}
+
+TEST_F(MavlinkGroundStartTest, TheRequestEndsAfterThirtySeconds)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    tick(29900);
+    EXPECT_NE(lastStatusText(), "Mission cancelled: not armed in time");
+    tick(200);
+    expectRequestCancelled("not armed in time");
+}
+
+// The arm itself checks the request: it can come before the next update.
+TEST_F(MavlinkGroundStartTest, AnArmAfterTheTimeoutDoesNotStartTheMission)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    advanceMs(30100);
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, -1);
+}
+
+TEST_F(MavlinkGroundStartTest, AMissionChangeCancelsTheRequest)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    missionRevision++;
+    tick(100);
+    expectRequestCancelled("mission changed");
+}
+
+TEST_F(MavlinkGroundStartTest, AModeChangeFromTheRadioCancelsTheRequest)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    ENABLE_FLIGHT_MODE(ANGLE_MODE);
+    tick(100);
+    expectRequestCancelled("mode changed");
+}
+
+TEST_F(MavlinkGroundStartTest, AModeChangeFromTheGcsCancelsTheRequest)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    sent.clear();
+    setMode(MODE_ANGLE);
+    expectRequestCancelled("mode changed");
+}
+
+TEST_F(MavlinkGroundStartTest, ADisarmCommandCancelsTheRequest)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_COMPONENT_ARM_DISARM, 0), MAV_RESULT_ACCEPTED);
+    expectRequestCancelled("disarmed");
+}
+
+TEST_F(MavlinkGroundStartTest, ALostGcsLinkCancelsTheRequest)
+{
+    lockGcs();
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    tick(2900);
+    lockGcs();
+    tick(2900);
+    EXPECT_NE(lastStatusText(), "Mission cancelled: link lost");
+    tick(200);
+    expectRequestCancelled("link lost");
+}
+
+TEST_F(MavlinkGroundStartTest, ARefusedMissionStartLeavesNoRequest)
+{
+    missionTakesOff = true;
+    armingDisableFlags = ARMING_DISABLED_THROTTLE;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+    armingDisableFlags = (armingDisableFlags_e)0;
+    DISABLE_STATE(GPS_FIX);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(lastStatusText(), "Mission denied: no GPS fix");
+    ENABLE_STATE(GPS_FIX);
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, -1);
+}
+
+// The checks run again: the craft had up to 30 s to lose its GPS fix.
+TEST_F(MavlinkGroundStartTest, TheArmChecksTheRequestedMissionAgain)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    DISABLE_STATE(GPS_FIX);
+    EXPECT_EQ(arm(), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(lastStatusText(), "Mission denied: no GPS fix");
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+
+    ENABLE_STATE(GPS_FIX);
+    EXPECT_EQ(arm(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(startIndex, 0);
+}
+
+TEST_F(MavlinkGroundStartTest, ATakeoffReplacesTheRequest)
+{
+    missionTakesOff = true;
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    tick(100);
+    EXPECT_EQ(guidedPlan.size(), 2u);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_EQ(disarmCalls, 0);
+    EXPECT_NE(lastStatusText(), "Mission cancelled: armed elsewhere");
+}
+
+// A refused command changes nothing: the takeoff goes on.
+TEST_F(MavlinkGroundStartTest, AMissionStartDuringAPendingTakeoffIsRefused)
+{
+    missionTakesOff = true;
+    positionReady = false;
+    EXPECT_EQ(takeoff(), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_TEMPORARILY_REJECTED);
+    EXPECT_EQ(lastStatusText(), "Mission denied: takeoff underway");
+    positionReady = true;
+    tick(100);
+    EXPECT_EQ(guidedPlan.size(), 2u);
+    EXPECT_EQ(startIndex, -1);
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
 }
 
 TEST_F(MavlinkGroundStartTest, RelativeTakeoffWithNoHomeClimbsAboveHere)
@@ -1037,9 +1394,8 @@ TEST_F(MavlinkGroundStartTest, ClosingTheLinkWithThePilotOnTheThrottleDoesNotDis
 
 TEST_F(MavlinkGroundStartTest, AMissionReplacedWhileWaitingIsCheckedAgain)
 {
-    missionTakesOff = true;
     positionReady = false;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startMission(), MAV_RESULT_ACCEPTED);
     missionTakesOff = false;
     positionReady = true;
     sent.clear();
@@ -1125,9 +1481,8 @@ TEST_F(MavlinkGroundStartTest, TheAirmodeLatchAloneDoesNotCancelTheTakeoff)
 
 TEST_F(MavlinkGroundStartTest, ARepeatedMissionStartWhileWaitingIsAccepted)
 {
-    missionTakesOff = true;
     positionReady = false;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startMission(), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(lastOf(MAVLINK_MSG_ID_STATUSTEXT), nullptr);
     EXPECT_EQ(tryArmCalls, 1);
@@ -1138,9 +1493,8 @@ TEST_F(MavlinkGroundStartTest, ARepeatedMissionStartWhileWaitingIsAccepted)
 
 TEST_F(MavlinkGroundStartTest, ATakeoffDuringAPendingMissionStartCancelsIt)
 {
-    missionTakesOff = true;
     positionReady = false;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startMission(), MAV_RESULT_ACCEPTED);
     EXPECT_EQ(takeoff(), MAV_RESULT_TEMPORARILY_REJECTED);
     EXPECT_EQ(lastStatusText(), "Mission cancelled: new command");
     EXPECT_FALSE(ARMING_FLAG(ARMED));
@@ -1196,9 +1550,8 @@ TEST_F(MavlinkGroundStartTest, TakeoffWithNoCompassIsRefusedBeforeArming)
 
 TEST_F(MavlinkGroundStartTest, AMissionStartThatCannotStartSaysMission)
 {
-    missionTakesOff = true;
     positionReady = false;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startMission(), MAV_RESULT_ACCEPTED);
     sent.clear();
     tick(5100);
     EXPECT_EQ(lastStatusText(), "Mission aborted: no position");
@@ -1206,9 +1559,8 @@ TEST_F(MavlinkGroundStartTest, AMissionStartThatCannotStartSaysMission)
 
 TEST_F(MavlinkGroundStartTest, MissionThatCannotStartDisarms)
 {
-    missionTakesOff = true;
     startResult = false;
-    EXPECT_EQ(command(MAV_CMD_MISSION_START, 0), MAV_RESULT_ACCEPTED);
+    EXPECT_EQ(startMission(), MAV_RESULT_ACCEPTED);
     tick(100);
     EXPECT_EQ(disarmCalls, 1);
     EXPECT_FALSE(ARMING_FLAG(ARMED));
