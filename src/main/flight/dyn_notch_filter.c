@@ -30,6 +30,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "platform.h"
 
@@ -129,6 +130,17 @@ typedef struct dynNotch_s {
     float dt;
     svfNotchFilter_t notch[XYZ_AXIS_COUNT][DYN_NOTCH_COUNT_MAX];
 
+#ifdef USE_DYN_NOTCH_CUSTOM
+    // CUSTOM mode: notch slots are grouped; each slot belongs to one group for good,
+    // because the SVF bakes Q into its state (see svfNotchFilter_t).
+    bool custom;
+    int groupFirstSlot[DYN_NOTCH_GROUP_COUNT];
+    int groupSlotCount[DYN_NOTCH_GROUP_COUNT];
+    float slotQ[DYN_NOTCH_COUNT_MAX];
+    float slotMinHz[DYN_NOTCH_COUNT_MAX];
+    float slotMaxHz[DYN_NOTCH_COUNT_MAX];
+#endif
+
 } dynNotch_t;
 
 // dynamic notch instance (singleton)
@@ -159,6 +171,410 @@ static FAST_DATA_ZERO_INIT float   pt1LooptimeS;
 // Reset the sampling buffers and the state machine
 static void resetState(void);
 
+#ifdef USE_DYN_NOTCH_CUSTOM
+// SDFT bin -> owning group (DYN_NOTCH_NO_GROUP if none)
+static FAST_DATA_ZERO_INIT uint8_t binGroup[SDFT_BIN_COUNT];
+// effective layout, for the dyn_notch_info CLI command and the tests
+static dynNotchInfo_t dynNotchInfo;
+
+// Noise floor in CUSTOM mode: a bin shared by two peaks (peaks at b and b+2) is subtracted once,
+// not 0.75 + 0.75 times (see upstream issue #15802). STANDARD keeps the stock estimate.
+// Switchable only in unit tests, to compare CUSTOM with one group against stock bit for bit.
+#ifdef UNIT_TEST
+bool dynNotchCustomFloorFix = true;
+#else
+#define dynNotchCustomFloorFix true
+#endif
+
+const dynNotchInfo_t *dynNotchGetInfo(void)
+{
+    return &dynNotchInfo;
+}
+
+#ifdef UNIT_TEST
+float dynNotchTestNoiseThreshold(void)
+{
+    return sdftNoiseThreshold;
+}
+
+int dynNotchTestPeakBin(int slot)
+{
+    return peaks[slot].bin;
+}
+
+float dynNotchTestSdftData(int bin)
+{
+    return sdftData[bin];
+}
+
+int dynNotchTestStep(void)
+{
+    return state.step;
+}
+
+int dynNotchTestFloorStartBin(void)
+{
+    return sdftFloorStartBin;
+}
+
+// complete state as after a fresh boot, so that tests can start several runs from the same point
+void dynNotchTestReset(void)
+{
+    memset(&dynNotch, 0, sizeof(dynNotch));
+    sampleIndex = 0;
+    sampleCount = 0;
+    sampleCountRcp = 0;
+    memset(sampleAccumulator, 0, sizeof(sampleAccumulator));
+    memset(sampleAvg, 0, sizeof(sampleAvg));
+    memset(&state, 0, sizeof(state));
+    memset(sdft, 0, sizeof(sdft));
+    memset(peaks, 0, sizeof(peaks));
+    memset(sdftData, 0, sizeof(sdftData));
+    sdftNoiseThreshold = 0;
+    sdftFloorStartBin = 0;
+}
+#endif
+
+// same SDFT set-up as stock dynNotchInit(), for the analysed range dynNotch.minHz..dynNotch.maxHz
+static void dynNotchSetupSdftCustom(const float looprateHz)
+{
+    const float nyquistHz = looprateHz / 2.0f;
+
+    sampleCount = MAX(1, nyquistHz / dynNotch.maxHz);
+    sampleCountRcp = 1.0f / sampleCount;
+    sdftSampleRateHz = looprateHz / sampleCount;
+    sdftResolutionHz = sdftSampleRateHz / SDFT_SAMPLE_SIZE;
+    sdftStartBin = MAX(1, lrintf(dynNotch.minHz / sdftResolutionHz));
+    sdftEndBin = MIN(SDFT_BIN_COUNT - 1, lrintf(dynNotch.maxHz / sdftResolutionHz));
+
+    sdftFloorStartBin = MAX(sdftStartBin, lrintf(DYN_NOTCH_FLOOR_MIN_HZ / sdftResolutionHz));
+    if (sdftFloorStartBin > sdftEndBin - 3) {
+        sdftFloorStartBin = sdftStartBin;
+    }
+}
+
+static float distanceToBand(const float hz, const dynNotchGroupInfo_t *g)
+{
+    if (hz < g->minHz) {
+        return g->minHz - hz;
+    }
+    if (hz > g->maxHz) {
+        return hz - g->maxHz;
+    }
+    return 0.0f;
+}
+
+// Assigns SDFT bins to groups and finds, per group, the bins where a peak can be detected.
+// Returns false if an active group has no such bin (that group is then switched off).
+static bool dynNotchAssignBinsCustom(void)
+{
+    for (int bin = 0; bin < SDFT_BIN_COUNT; bin++) {
+        binGroup[bin] = DYN_NOTCH_NO_GROUP;
+    }
+
+    for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+        dynNotchGroupInfo_t *g = &dynNotchInfo.group[i];
+        if (g->count == 0) {
+            continue;
+        }
+        // same rounding as stock sdftStartBin/sdftEndBin
+        const int first = MAX(1, lrintf(g->minHz / sdftResolutionHz));
+        const int last = MIN(SDFT_BIN_COUNT - 1, lrintf(g->maxHz / sdftResolutionHz));
+        for (int bin = first; bin <= last; bin++) {
+            if (binGroup[bin] == DYN_NOTCH_NO_GROUP) {
+                binGroup[bin] = i;
+            } else {
+                // bin claimed by two groups: it goes to the group whose band contains (or is nearest to) the bin centre
+                const float centreHz = bin * sdftResolutionHz;
+                if (distanceToBand(centreHz, g) < distanceToBand(centreHz, &dynNotchInfo.group[binGroup[bin]])) {
+                    binGroup[bin] = i;
+                }
+            }
+        }
+    }
+
+    bool ok = true;
+    for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+        dynNotchGroupInfo_t *g = &dynNotchInfo.group[i];
+        if (g->count == 0) {
+            continue;
+        }
+        g->firstBin = g->lastBin = g->firstPeakBin = g->lastPeakBin = 0;
+        for (int bin = 1; bin < SDFT_BIN_COUNT; bin++) {
+            if (binGroup[bin] != i) {
+                continue;
+            }
+            if (g->firstBin == 0) {
+                g->firstBin = bin;
+            }
+            g->lastBin = bin;
+            // peak detection tests bins sdftStartBin + 1 .. sdftEndBin - 1 only
+            if (bin > sdftStartBin && bin < sdftEndBin) {
+                if (g->firstPeakBin == 0) {
+                    g->firstPeakBin = bin;
+                }
+                g->lastPeakBin = bin;
+            }
+        }
+        if (g->firstPeakBin == 0) {
+            g->count = 0;
+            g->flags |= DYN_NOTCH_GROUP_NO_BINS;
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+static void dynNotchInitCustom(const dynNotchConfig_t *config, const timeUs_t looptimeUs)
+{
+    const float dt = looptimeUs * 1e-6f;
+    const float looprateHz = 1e6f / looptimeUs;
+    const float nyquistHz = looprateHz / 2.0f;
+
+    // 1. Runtime checks. The stored configuration is never modified: fix the value, save, and the group is back.
+    int total = 0;
+    for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+        const dynNotchGroupConfig_t *c = &config->dyn_notch_group[i];
+        dynNotchGroupInfo_t *g = &dynNotchInfo.group[i];
+        g->configuredCount = c->count;
+        g->count = c->count;
+        g->minHz = c->min_hz;
+        g->maxHz = c->max_hz;
+        g->q = c->q;
+
+        if (g->count == 0) {
+            g->flags |= DYN_NOTCH_GROUP_ZERO_COUNT;
+            continue;
+        }
+        if (g->minHz >= g->maxHz) {
+            g->flags |= DYN_NOTCH_GROUP_MIN_GE_MAX;
+            g->count = 0;
+            continue;
+        }
+        if (g->maxHz > nyquistHz) {
+            g->flags |= DYN_NOTCH_GROUP_NYQUIST;
+            g->maxHz = nyquistHz;
+            if (g->minHz >= g->maxHz) {
+                g->count = 0;
+                continue;
+            }
+        }
+        if (i > 0 && dynNotchInfo.group[i - 1].count > 0 && g->minHz <= dynNotchInfo.group[i - 1].maxHz) {
+            g->flags |= DYN_NOTCH_GROUP_OVERLAP;
+            g->count = 0;
+            continue;
+        }
+        if (total + g->count > DYN_NOTCH_COUNT_MAX) {
+            g->flags |= DYN_NOTCH_GROUP_TOTAL;
+            g->count = DYN_NOTCH_COUNT_MAX - total;
+            if (g->count == 0) {
+                continue;
+            }
+        }
+        total += g->count;
+    }
+
+    // 2. SDFT over the union of the active bands, then bins to groups.
+    //    If a band gets no usable bin, drop it and redo the layout without it.
+    for (int attempt = 0; attempt <= DYN_NOTCH_GROUP_COUNT; attempt++) {
+        bool any = false;
+        for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+            const dynNotchGroupInfo_t *g = &dynNotchInfo.group[i];
+            if (g->count == 0) {
+                continue;
+            }
+            dynNotch.minHz = any ? MIN(dynNotch.minHz, g->minHz) : g->minHz;
+            dynNotch.maxHz = any ? MAX(dynNotch.maxHz, g->maxHz) : g->maxHz;
+            any = true;
+        }
+        if (!any) {
+            dynNotch.count = 0;
+            return;
+        }
+        dynNotchSetupSdftCustom(looprateHz);
+        if (dynNotchAssignBinsCustom()) {
+            break;
+        }
+    }
+
+    // 3. Notch slots: contiguous per group, Q and limits of the group.
+    int slot = 0;
+    for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+        dynNotchGroupInfo_t *g = &dynNotchInfo.group[i];
+        g->firstSlot = slot;
+        dynNotch.groupFirstSlot[i] = slot;
+        dynNotch.groupSlotCount[i] = g->count;
+        for (int n = 0; n < g->count; n++, slot++) {
+            dynNotch.slotQ[slot] = g->q / 100.0f;
+            dynNotch.slotMinHz[slot] = g->minHz;
+            dynNotch.slotMaxHz[slot] = g->maxHz;
+        }
+    }
+
+    dynNotch.custom = true;
+    dynNotch.count = slot;
+    dynNotch.q = 0.0f;  // not used in CUSTOM
+    dynNotch.dt = dt;
+    dynNotch.maxCenterFreq = 0;
+    pt1LooptimeS = DYN_NOTCH_CALC_TICKS / looprateHz;
+
+    resetState();
+
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        sdftInit(&sdft[axis], sdftStartBin, sdftEndBin, sampleCount);
+    }
+
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        for (int i = 0; i < DYN_NOTCH_GROUP_COUNT; i++) {
+            const int first = dynNotch.groupFirstSlot[i];
+            const int n = dynNotch.groupSlotCount[i];
+            for (int k = 0; k < n; k++) {
+                const int p = first + k;
+                // spread evenly across the group band (same formula as stock, per group)
+                dynNotch.centerFreq[axis][p] = (k + 0.5f) * (dynNotch.slotMaxHz[p] - dynNotch.slotMinHz[p]) / (float)n + dynNotch.slotMinHz[p];
+                svfNotchInit(&dynNotch.notch[axis][p], dynNotch.centerFreq[axis][p], dt, dynNotch.slotQ[p]);
+            }
+        }
+    }
+}
+
+static void dynNotchFillInfo(const float looprateHz)
+{
+    dynNotchInfo.customActive = dynNotch.custom;
+    dynNotchInfo.count = dynNotch.count;
+    dynNotchInfo.looprateHz = lrintf(looprateHz);
+    dynNotchInfo.minHz = lrintf(dynNotch.minHz);
+    dynNotchInfo.maxHz = lrintf(dynNotch.maxHz);
+    dynNotchInfo.sampleCount = sampleCount;
+    dynNotchInfo.sdftSampleRateHz = sdftSampleRateHz;
+    dynNotchInfo.sdftResolutionHz = sdftResolutionHz;
+    dynNotchInfo.startBin = sdftStartBin;
+    dynNotchInfo.endBin = sdftEndBin;
+}
+
+// CUSTOM version of STEP_DETECT_PEAKS: same scan and peak test as stock,
+// but each peak competes only for the slots of the group that owns its bin.
+static FAST_CODE_NOINLINE void dynNotchDetectPeaksCustom(void)
+{
+    for (int p = 0; p < dynNotch.count; p++) {
+        peaks[p].bin = 0;
+        peaks[p].value = 0.0f;
+    }
+
+    for (int bin = (sdftStartBin + 1); bin < sdftEndBin; bin++) {
+        if ((sdftData[bin] > sdftData[bin - 1]) && (sdftData[bin] > sdftData[bin + 1])) {
+            const int group = binGroup[bin];
+            if (group != DYN_NOTCH_NO_GROUP) {
+                peak_t *groupPeaks = &peaks[dynNotch.groupFirstSlot[group]];
+                const int n = dynNotch.groupSlotCount[group];
+                for (int p = 0; p < n; p++) {
+                    if (sdftData[bin] > groupPeaks[p].value) {
+                        for (int k = n - 1; k > p; k--) {
+                            groupPeaks[k] = groupPeaks[k - 1];
+                        }
+                        groupPeaks[p].bin = bin;
+                        groupPeaks[p].value = sdftData[bin];
+                        break;
+                    }
+                }
+            }
+            bin++; // If bin is peak, next bin can't be peak => skip it
+        }
+    }
+
+    // Sort each group's peaks in ascending bin order, void peaks (bin = 0) stay at the end of the group
+    for (int group = 0; group < DYN_NOTCH_GROUP_COUNT; group++) {
+        peak_t *groupPeaks = &peaks[dynNotch.groupFirstSlot[group]];
+        for (int p = dynNotch.groupSlotCount[group] - 1; p > 0; p--) {
+            for (int k = 0; k < p; k++) {
+                if (groupPeaks[k].bin > groupPeaks[k + 1].bin && groupPeaks[k + 1].bin != 0) {
+                    peak_t temp = groupPeaks[k];
+                    groupPeaks[k] = groupPeaks[k + 1];
+                    groupPeaks[k + 1] = temp;
+                }
+            }
+        }
+    }
+}
+
+// CUSTOM version of STEP_CALC_FREQUENCIES: stock maths, per-slot band limits.
+static FAST_CODE_NOINLINE void dynNotchCalcFrequenciesCustom(void)
+{
+    // Noise floor over [sdftFloorStartBin, sdftEndBin], as in STANDARD; peaks on or below the first floor bin are not subtracted
+    int peakCount = 0;
+    if (dynNotchCustomFloorFix) {
+        // Peaks are in ascending bin order (per group, and groups are in ascending bands) and at least 2 bins apart,
+        // so a shoulder bin shared with the previous peak is exactly bin - 1 == lastSubtracted.
+        int lastSubtracted = 0;
+        for (int p = 0; p < dynNotch.count; p++) {
+            const int bin = peaks[p].bin;
+            if (bin > sdftFloorStartBin) {
+                if (bin - 1 > lastSubtracted) {
+                    sdftNoiseThreshold -= 0.75f * sdftData[bin - 1];
+                }
+                sdftNoiseThreshold -= sdftData[bin];
+                sdftNoiseThreshold -= 0.75f * sdftData[bin + 1];
+                lastSubtracted = bin + 1;
+                peakCount++;
+            }
+        }
+    } else {
+        for (int p = 0; p < dynNotch.count; p++) {
+            if (peaks[p].bin > sdftFloorStartBin) {
+                sdftNoiseThreshold -= 0.75f * sdftData[peaks[p].bin - 1];
+                sdftNoiseThreshold -= sdftData[peaks[p].bin];
+                sdftNoiseThreshold -= 0.75f * sdftData[peaks[p].bin + 1];
+                peakCount++;
+            }
+        }
+    }
+    sdftNoiseThreshold /= sdftEndBin - sdftFloorStartBin - peakCount + 1;
+    sdftNoiseThreshold *= 2.0f;
+
+    for (int p = 0; p < dynNotch.count; p++) {
+        if (peaks[p].bin != 0 && peaks[p].value > sdftNoiseThreshold) {
+            float meanBin = peaks[p].bin;
+            const float y0 = sdftData[peaks[p].bin - 1];
+            const float y1 = sdftData[peaks[p].bin];
+            const float y2 = sdftData[peaks[p].bin + 1];
+            const float denom = 2.0f * (y0 - 2 * y1 + y2);
+            if (denom != 0.0f) {
+                meanBin += (y0 - y2) / denom;
+            }
+            // clamp to the band of the slot's group
+            const float centerFreq = constrainf(meanBin * sdftResolutionHz, dynNotch.slotMinHz[p], dynNotch.slotMaxHz[p]);
+            const float cutoffMult = constrainf(peaks[p].value / sdftNoiseThreshold, 1.0f, 10.0f);
+            const float gain = pt1FilterGain(DYN_NOTCH_SMOOTH_HZ * cutoffMult, pt1LooptimeS);
+            dynNotch.centerFreq[state.axis][p] += gain * (centerFreq - dynNotch.centerFreq[state.axis][p]);
+        }
+    }
+
+    if (calculateThrottlePercentAbs() > DYN_NOTCH_OSD_MIN_THROTTLE) {
+        for (int p = 0; p < dynNotch.count; p++) {
+            dynNotch.maxCenterFreq = MAX(dynNotch.maxCenterFreq, dynNotch.centerFreq[state.axis][p]);
+        }
+    }
+
+    if (state.axis == gyro.gyroDebugAxis) {
+        for (int p = 0; p < dynNotch.count && p < DYN_NOTCH_COUNT_MAX; p++) {
+            // debug channel 0 is reserved for pre DN gyro; group 1 slots first, then group 2
+            DEBUG_SET(DEBUG_FFT_FREQ, p + 1, lrintf(dynNotch.centerFreq[state.axis][p]));  //!< [index:1..7] Notch {1|2|3|4|5|6|7} Center Frequency (dbg-axis) [unit:Hz]
+        }
+        DEBUG_SET(DEBUG_DYN_LPF, 1, lrintf(dynNotch.centerFreq[state.axis][0]));  //!< Notch 1 Center Frequency (dbg-axis) [unit:Hz]
+    }
+}
+
+// CUSTOM version of the filter update: Q of the slot's group
+static FAST_CODE_NOINLINE void dynNotchUpdateFiltersCustom(void)
+{
+    for (int p = 0; p < dynNotch.count; p++) {
+        if (peaks[p].bin != 0 && peaks[p].value > sdftNoiseThreshold) {
+            svfNotchUpdate(&dynNotch.notch[state.axis][p], dynNotch.centerFreq[state.axis][p], dynNotch.dt, dynNotch.slotQ[p]);
+        }
+    }
+}
+#endif // USE_DYN_NOTCH_CUSTOM
+
 bool dynNotchUpdateRateSupported(const timeUs_t looptimeUs)
 {
     return looptimeUs != 0 && looptimeUs <= (1000000U / DYN_NOTCH_UPDATE_MIN_HZ);
@@ -166,6 +582,18 @@ bool dynNotchUpdateRateSupported(const timeUs_t looptimeUs)
 
 void dynNotchInit(const dynNotchConfig_t *config, const timeUs_t looptimeUs)
 {
+#ifdef USE_DYN_NOTCH_CUSTOM
+    memset(&dynNotchInfo, 0, sizeof(dynNotchInfo));
+    dynNotchInfo.configuredMode = config->dyn_notch_mode;
+    dynNotchInfo.looprateHz = looptimeUs ? lrintf(1e6f / looptimeUs) : 0;
+    dynNotch.custom = false;
+    if (dynNotchUpdateRateSupported(looptimeUs) && config->dyn_notch_mode == DYN_NOTCH_MODE_CUSTOM) {
+        dynNotchInitCustom(config, looptimeUs);
+        dynNotchFillInfo(1e6f / looptimeUs);
+        return;
+    }
+#endif
+
     // Disable dynamic notch if dynNotchUpdate() would run at less than 2kHz.
     // Use the integer looptime for the boundary check to avoid floating-point
     // rounding disabling the filter at exactly 500us / 2kHz.
@@ -232,6 +660,10 @@ void dynNotchInit(const dynNotchConfig_t *config, const timeUs_t looptimeUs)
             svfNotchInit(&dynNotch.notch[axis][p], dynNotch.centerFreq[axis][p], dt, dynNotch.q);
         }
     }
+
+#ifdef USE_DYN_NOTCH_CUSTOM
+    dynNotchFillInfo(looprateHz);
+#endif
 }
 
 static void resetState(void)
@@ -326,6 +758,13 @@ static FAST_CODE_NOINLINE_CRITICAL void dynNotchProcess(void)
         }
         case STEP_DETECT_PEAKS: // 5.5us (4-7us) @ F722
         {
+#ifdef USE_DYN_NOTCH_CUSTOM
+            if (dynNotch.custom) {
+                dynNotchDetectPeaksCustom();
+                DEBUG_SET(DEBUG_FFT_TIME, 1, micros() - startTime);  //!< Step Duration [unit:us]
+                break;
+            }
+#endif
             // Get memory ready for new peak data on current axis
             for (int p = 0; p < dynNotch.count; p++) {
                 peaks[p].bin = 0;
@@ -371,6 +810,13 @@ static FAST_CODE_NOINLINE_CRITICAL void dynNotchProcess(void)
         }
         case STEP_CALC_FREQUENCIES: // 4.0us (2-7us) @ F722
         {
+#ifdef USE_DYN_NOTCH_CUSTOM
+            if (dynNotch.custom) {
+                dynNotchCalcFrequenciesCustom();
+                DEBUG_SET(DEBUG_FFT_TIME, 1, micros() - startTime);  //!< Step Duration [unit:us]
+                break;
+            }
+#endif
             // Approximate noise floor (= average power spectral density in dyn notch range, excluding peaks)
             int peakCount = 0;
             for (int p = 0; p < dynNotch.count; p++) {
@@ -436,6 +882,14 @@ static FAST_CODE_NOINLINE_CRITICAL void dynNotchProcess(void)
         }
         case STEP_UPDATE_FILTERS: // 5.4us (2-9us) @ F722
         {
+#ifdef USE_DYN_NOTCH_CUSTOM
+            if (dynNotch.custom) {
+                dynNotchUpdateFiltersCustom();
+                DEBUG_SET(DEBUG_FFT_TIME, 1, micros() - startTime);  //!< Step Duration [unit:us]
+                state.axis = (state.axis + 1) % XYZ_AXIS_COUNT;
+                break;
+            }
+#endif
             for (int p = 0; p < dynNotch.count; p++) {
                 // Only update notch filter coefficients if the corresponding peak got its center frequency updated in the previous step
                 if (peaks[p].bin != 0 && peaks[p].value > sdftNoiseThreshold) {
