@@ -305,6 +305,12 @@ blackbox_sdcard_unittest_SRC :=  \
 blackbox_sdcard_unittest_DEFINES := \
 		USE_SDCARD=
 
+blackbox_virtual_unittest_SRC := \
+		$(USER_DIR)/blackbox/blackbox_virtual.c
+
+blackbox_virtual_unittest_C_FLAGS := \
+		-Dreaddir=blackboxVirtualTestReadDir
+
 cli_unittest_SRC := \
 		$(USER_DIR)/cli/cli.c \
 		$(USER_DIR)/cli/settings_value.c \
@@ -327,6 +333,7 @@ cli_unittest_DEFINES := \
 		USE_ADRC= \
 		USE_OSD= \
 		USE_CLI= \
+		ENABLE_CLI_ABSENT_SETTINGS=1 \
 		USE_MSP_CLI_COMMAND= \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_FLIGHT_PLAN=1 \
@@ -485,7 +492,8 @@ gps_nmea_unittest_SRC := \
 
 gps_nmea_unittest_DEFINES := \
 		USE_GPS= \
-		USE_GPS_NMEA=
+		USE_GPS_NMEA= \
+		USE_RTC_TIME=
 
 rtc_time_unittest_SRC := \
 		$(USER_DIR)/common/time.c \
@@ -717,6 +725,13 @@ rx_sumd_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c \
 		$(USER_DIR)/rx/sumd.c
+
+rx_sbus_unittest_SRC := \
+		$(USER_DIR)/rx/sbus.c \
+		$(USER_DIR)/rx/sbus_channels.c
+
+rx_sbus_unittest_DEFINES := \
+		USE_SBUS_CHANNELS=
 
 rx_udp_unittest_SRC := \
 		$(USER_DIR)/rx/rx.c \
@@ -1078,6 +1093,13 @@ huffman_unittest_SRC := \
 
 huffman_unittest_DEFINES := \
 		USE_HUFFMAN=
+
+hx711_unittest_SRC := \
+		$(TEST_DIR)/atomic_stubs.c \
+		$(USER_DIR)/drivers/hx711.c
+
+hx711_unittest_DEFINES := \
+		ENABLE_HX711=1
 
 rcdevice_unittest_SRC := \
 		$(USER_DIR)/common/crc.c \

@@ -149,6 +149,9 @@ bool cliMode = false;
 #include "pg/dronecan.h"
 #include "pg/flight_plan.h"
 #include "pg/gyrodev.h"
+#if ENABLE_HX711
+#include "pg/hx711.h"
+#endif
 #include "pg/max7456.h"
 #include "pg/mco.h"
 #include "pg/motor.h"
@@ -5587,6 +5590,14 @@ RAM_CODE STATIC_UNIT_TESTED void cliSet(const char *cmdName, char *cmdline)
 
         const uint16_t index = cliGetSettingIndex(cmdline, variableNameLength);
         if (index >= valueTableEntryCount) {
+#if ENABLE_CLI_ABSENT_SETTINGS
+            if (settingIsAbsent(cmdline, variableNameLength)) {
+                // A comment line, not an error: presets and diffs from builds with
+                // more features apply without an error. The setting is not changed.
+                cliPrintLinef("# SKIPPED IN %s: NOT IN THIS BUILD: %s", cmdName, cmdline);
+                return;
+            }
+#endif
             cliPrintErrorLinef(cmdName, ERROR_INVALID_NAME, cmdline);
             return;
         }
@@ -7237,6 +7248,10 @@ const cliResourceValue_t resourceTable[] = {
 #if defined(USE_RANGEFINDER_HCSR04)
     DEFS( OWNER_SONAR_TRIGGER, PG_SONAR_CONFIG, sonarConfig_t, triggerTag ),
     DEFS( OWNER_SONAR_ECHO,    PG_SONAR_CONFIG, sonarConfig_t, echoTag ),
+#endif
+#if ENABLE_HX711
+    DEFS( OWNER_HX711_SCK,     PG_HX711_CONFIG, hx711Config_t, sckTag ),
+    DEFS( OWNER_HX711_DOUT,    PG_HX711_CONFIG, hx711Config_t, doutTag ),
 #endif
 #if defined(USE_LED_STRIP)
     DEFS( OWNER_LED_STRIP,     PG_LED_STRIP_CONFIG, ledStripConfig_t, ioTag ),

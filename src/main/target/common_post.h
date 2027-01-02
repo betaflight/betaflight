@@ -948,6 +948,15 @@ extern struct linker_symbol __fontdata_end;
 
 ******************************************************/
 
+#if !defined(ENABLE_HX711) && defined(USE_HX711)
+#define ENABLE_HX711 1
+#elif !defined(ENABLE_HX711)
+#define ENABLE_HX711 0
+#endif
+#if ENABLE_HX711 && defined(HOSTED_BUILD)
+#error "HX711 needs GPIO and is not supported on hosted builds"
+#endif
+
 #if !defined(ENABLE_OVERCLOCK_336_MHZ)
 #define ENABLE_OVERCLOCK_336_MHZ 0
 #endif
@@ -982,6 +991,11 @@ extern struct linker_symbol __fontdata_end;
 // to VDD/float, where forcing BOOT_SEL=1 would land in DFU on every boot.
 #if !defined(ENABLE_BOOT0_PIN_SELECT)
 #define ENABLE_BOOT0_PIN_SELECT 1
+#endif
+
+// "set" of a setting that is not in this build is a note, not an error
+#if !defined(ENABLE_CLI_ABSENT_SETTINGS)
+#define ENABLE_CLI_ABSENT_SETTINGS 1
 #endif
 
 #if defined(USE_OSD_CUSTOM_TEXT) && !defined(ENABLE_OSD_CUSTOM_TEXT)

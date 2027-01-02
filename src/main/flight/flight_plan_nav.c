@@ -255,6 +255,7 @@ static struct {
     flightPlanNavState_e state;
     uint8_t currentIndex;
     uint8_t missionIndex;       // where the stored mission resumes after it is left
+    uint8_t missionRevision;    // changes with the stored mission and with the waypoint it resumes at
     bool missionPaused;         // the stored mission was left before it completed
     uint16_t speedOverrideCmS;  // 0: legs fly their own speed
     timeUs_t holdStartUs;
@@ -441,10 +442,24 @@ static void rememberMissionIndex(void)
     }
 }
 
+// A YAW_RATE item applies to all later legs, so a start at `index` uses the last one before it.
+// ALT_CHANGE and DELAY apply to one leg only, and are not carried over.
+static float yawRateCapBeforeDps(uint8_t index)
+{
+    const flightPlanConfig_t *config = flightPlanConfig();
+    for (unsigned i = MIN(index, config->waypointCount); i-- > 0;) {
+        if (config->waypoints[i].type == WAYPOINT_TYPE_YAW_RATE) {
+            return config->waypoints[i].speed;
+        }
+    }
+    return 0.0f;
+}
+
 static void setMissionIndex(uint8_t index)
 {
+    fp.missionRevision++;
     fp.missionIndex = index;
-    fp.missionMod = (fpModifiers_t){ 0 };
+    fp.missionMod = (fpModifiers_t){ .yawRateCapDps = yawRateCapBeforeDps(index) };
 }
 
 static void resetMission(void)
@@ -659,6 +674,22 @@ static const waypoint_t *drainModifiers(void)
     return NULL;
 }
 
+// Modifiers at the end of the mission leave the index past the plan. Its current waypoint is then
+// the last positional one; a plan of modifiers only has none.
+static void returnToLastPositionalWaypoint(void)
+{
+    const flightPlanConfig_t *config = flightPlanConfig();
+    if (fp.currentIndex < config->waypointCount) {
+        return;
+    }
+    for (unsigned i = config->waypointCount; i-- > 0;) {
+        if (!waypointIsModifier(config->waypoints[i].type)) {
+            fp.currentIndex = i;
+            return;
+        }
+    }
+}
+
 // The plan is over. Drop the target and hand the nose back: a leg that commanded a heading would
 // otherwise keep the autopilot steering to it until the mode is switched off.
 static void completePlan(void)
@@ -670,6 +701,7 @@ static void completePlan(void)
         fp.currentIndex = fp.missionIndex;
     }
     if (fp.injectedCount == 0) {
+        returnToLastPositionalWaypoint();
         resetMission();
         fp.missionComplete = true;
     }
@@ -2715,19 +2747,38 @@ static void restartMissionAt(uint8_t index)
     dispatchWaypoint();
 }
 
+static void flyMissionFromMissionIndex(void)
+{
+    flightPlanNavCancelGuided();
+    leaveRescuePlan();
+    if (fp.active) {
+        restartMissionAt(fp.missionIndex);
+    } else {
+        fp.missionStartPending = true;
+    }
+}
+
 bool flightPlanNavStartMission(uint8_t index)
 {
     if (index >= flightPlanConfig()->waypointCount || !flightPlanNavMayReplacePlan()) {
         return false;
     }
     setMissionIndex(index);
-    flightPlanNavCancelGuided();
-    leaveRescuePlan();
-    if (fp.active) {
-        restartMissionAt(index);
-    } else {
-        fp.missionStartPending = true;
+    flyMissionFromMissionIndex();
+    return true;
+}
+
+bool flightPlanNavContinueMission(void)
+{
+    if (flightPlanConfig()->waypointCount == 0 || !flightPlanNavMayReplacePlan()) {
+        return false;
     }
+    // An aborted mission was not left yet, so its leg is not remembered
+    rememberMissionIndex();
+    if (fp.missionIndex >= flightPlanConfig()->waypointCount) {
+        setMissionIndex(0);
+    }
+    flyMissionFromMissionIndex();
     return true;
 }
 
@@ -2770,6 +2821,11 @@ void flightPlanNavLeaveGuided(void)
 uint8_t flightPlanNavGetMissionIndex(void)
 {
     return missionRunning() ? fp.currentIndex : fp.missionIndex;
+}
+
+uint8_t flightPlanNavGetMissionRevision(void)
+{
+    return fp.missionRevision;
 }
 
 bool flightPlanNavIsMissionPaused(void)
