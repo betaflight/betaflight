@@ -751,6 +751,7 @@ serial_feature_map_unittest_SRC := \
 		$(USER_DIR)/io/serial_feature_map.c
 
 serial_feature_map_unittest_DEFINES := \
+		MAX_MSP_PORT_COUNT=4 \
 		USE_GPS= \
 		USE_SERIALRX= \
 		USE_BLACKBOX= \

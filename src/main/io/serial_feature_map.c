@@ -244,10 +244,11 @@ unsigned serialGetPortClaims(serialPortIdentifier_e identifier, serialPortClaim_
         } \
     } while (0)
 
-    static const char * const mspClaimNames[] = { "msp_1", "msp_2", "msp_3" };
-    static const char * const mspClaimSettings[] = { "msp_1_uart", "msp_2_uart", "msp_3_uart" };
-    static const char * const mspClaimBaudSettings[] = { "msp_1_baud", "msp_2_baud", "msp_3_baud" };
-    for (unsigned i = 0; i < MAX_MSP_PORT_COUNT && i < ARRAYLEN(mspClaimNames); i++) {
+    static const char * const mspClaimNames[] = { "msp_1", "msp_2", "msp_3", "msp_4" };
+    static const char * const mspClaimSettings[] = { "msp_1_uart", "msp_2_uart", "msp_3_uart", "msp_4_uart" };
+    static const char * const mspClaimBaudSettings[] = { "msp_1_baud", "msp_2_baud", "msp_3_baud", "msp_4_baud" };
+    STATIC_ASSERT(ARRAYLEN(mspClaimNames) >= MAX_MSP_PORT_COUNT, msp_claim_names_incomplete);
+    for (unsigned i = 0; i < MAX_MSP_PORT_COUNT; i++) {
         if (mspConfig()->msp_uart[i] == identifier) {
             ADD_CLAIM(mspClaimNames[i], mspClaimSettings[i], NULL, mspClaimBaudSettings[i], FUNCTION_MSP);
         }

@@ -111,6 +111,21 @@ void resetAllConfigs(void)
     memset(serialConfigMutable(), 0, sizeof(*serialConfigMutable()));
 }
 
+// Plain MSP on `count` ports, leaving USART3 for the line under test and UART4
+// for an OSD that already has a port.
+void assignMspPorts(unsigned count)
+{
+    const serialPortIdentifier_e ports[] = {
+        SERIAL_PORT_USB_VCP, SERIAL_PORT_USART1, SERIAL_PORT_USART2, SERIAL_PORT_UART5,
+    };
+
+    ASSERT_LE(count, ARRAYLEN(ports));
+    for (unsigned i = 0; i < count; i++) {
+        ASSERT_TRUE(serialApplyFunctionMask(ports[i], FUNCTION_MSP));
+        ASSERT_EQ(ports[i], mspConfig()->msp_uart[i]);
+    }
+}
+
 } // namespace
 
 TEST(SerialFeatureMapNoVtx, LegacyMspVtxLineGivesTheOsdItsPort)
@@ -164,14 +179,11 @@ TEST(SerialFeatureMapNoVtx, LegacyMspVtxLineFillsTheLastMspSlot)
 {
     resetAllConfigs();
 
-    // USB, Bluetooth and goggles: three MSP ports, three slots.
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USB_VCP, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART1, FUNCTION_MSP));
+    // Every slot but one is taken, and the goggles take the last.
+    ASSERT_NO_FATAL_FAILURE(assignMspPorts(MAX_MSP_PORT_COUNT - 1));
     ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART3, FUNCTION_MSP | FUNCTION_VTX_MSP));
 
-    EXPECT_EQ(SERIAL_PORT_USB_VCP, mspConfig()->msp_uart[0]);
-    EXPECT_EQ(SERIAL_PORT_USART1, mspConfig()->msp_uart[1]);
-    EXPECT_EQ(SERIAL_PORT_USART3, mspConfig()->msp_uart[2]);
+    EXPECT_EQ(SERIAL_PORT_USART3, mspConfig()->msp_uart[MAX_MSP_PORT_COUNT - 1]);
     EXPECT_EQ(SERIAL_PORT_USART3, osdConfig()->osd_uart);
 }
 
@@ -179,9 +191,7 @@ TEST(SerialFeatureMapNoVtx, LegacyMspVtxLineAppliesWhenEveryMspSlotIsTaken)
 {
     resetAllConfigs();
 
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USB_VCP, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART1, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART2, FUNCTION_MSP));
+    ASSERT_NO_FATAL_FAILURE(assignMspPorts(MAX_MSP_PORT_COUNT));
 
     // A diff sets osd_displayport_device after its serial lines, so the OSD
     // is still on a non-MSP device when the goggles line arrives.
@@ -207,9 +217,7 @@ TEST(SerialFeatureMapNoVtx, PlainMspLineIsStillRejectedWhenEveryMspSlotIsTaken)
 {
     resetAllConfigs();
 
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USB_VCP, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART1, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART2, FUNCTION_MSP));
+    ASSERT_NO_FATAL_FAILURE(assignMspPorts(MAX_MSP_PORT_COUNT));
 
     EXPECT_FALSE(serialApplyFunctionMask(SERIAL_PORT_USART3, FUNCTION_MSP));
 }
@@ -218,9 +226,7 @@ TEST(SerialFeatureMapNoVtx, LegacyMspVtxLineWithFrskyOsdIsRejectedWhenEveryMspSl
 {
     resetAllConfigs();
 
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USB_VCP, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART1, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART2, FUNCTION_MSP));
+    ASSERT_NO_FATAL_FAILURE(assignMspPorts(MAX_MSP_PORT_COUNT));
 
     // FRSKY_OSD selects the FrSky OSD device, so without a slot the port
     // would never open as MSP.
@@ -233,9 +239,7 @@ TEST(SerialFeatureMapNoVtx, LegacyMspVtxLineWithGpsIsRejectedWhenEveryMspSlotIsT
 {
     resetAllConfigs();
 
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USB_VCP, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART1, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART2, FUNCTION_MSP));
+    ASSERT_NO_FATAL_FAILURE(assignMspPorts(MAX_MSP_PORT_COUNT));
 
     // GPS cannot share a port with MSP, so the line must not take the no-slot
     // path and leave GPS and the OSD on the same port.
@@ -250,9 +254,7 @@ TEST(SerialFeatureMapNoVtx, LegacyMspVtxLineIsRejectedWhenTheOsdHasAnotherPortAn
     resetAllConfigs();
     osdConfigMutable()->osd_uart = SERIAL_PORT_UART4;
 
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USB_VCP, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART1, FUNCTION_MSP));
-    ASSERT_TRUE(serialApplyFunctionMask(SERIAL_PORT_USART2, FUNCTION_MSP));
+    ASSERT_NO_FATAL_FAILURE(assignMspPorts(MAX_MSP_PORT_COUNT));
 
     EXPECT_FALSE(serialApplyFunctionMask(SERIAL_PORT_USART3, FUNCTION_MSP | FUNCTION_VTX_MSP));
     EXPECT_EQ(SERIAL_PORT_UART4, osdConfig()->osd_uart);
