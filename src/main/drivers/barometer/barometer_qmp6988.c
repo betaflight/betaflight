@@ -187,35 +187,35 @@ bool qmp6988Detect(baroDev_t *baro)
 
     hb = databuf[2];
     lb = databuf[3];
-    Coe_bt1_ = hb<<8 | lb;
+    Coe_bt1_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[4];
     lb = databuf[5];
-    Coe_bt2_ = hb<<8 | lb;
+    Coe_bt2_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[6];
     lb = databuf[7];
-    Coe_bp1_ = hb<<8 | lb;
+    Coe_bp1_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[8];
     lb = databuf[9];
-    Coe_b11_ = hb<<8 | lb;
+    Coe_b11_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[10];
     lb = databuf[11];
-    Coe_bp2_ = hb<<8 | lb;
+    Coe_bp2_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[12];
     lb = databuf[13];
-    Coe_b12_ = hb<<8 | lb;
+    Coe_b12_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[14];
     lb = databuf[15];
-    Coe_b21_ = hb<<8 | lb;
+    Coe_b21_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[16];
     lb = databuf[17];
-    Coe_bp3_ = hb<<8 | lb;
+    Coe_bp3_ = (int16_t)(hb << 8 | lb);
 
     hw = databuf[18];
     lw = databuf[19];
@@ -223,11 +223,11 @@ bool qmp6988Detect(baroDev_t *baro)
 
     hb = databuf[20];
     lb = databuf[21];
-    Coe_a1_ = hb<<8 | lb;
+    Coe_a1_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[22];
     lb = databuf[23];
-    Coe_a2_ = hb<<8 | lb;
+    Coe_a2_ = (int16_t)(hb << 8 | lb);
 
     hb = databuf[24];
 
