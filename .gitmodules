@@ -67,3 +67,8 @@
 	url = https://github.com/unicmicro/UM324xF-SDK.git
 	ignore = dirty
 	update = none
+[submodule "lib/modules/hpm_sdk"]
+	path = lib/modules/hpm_sdk
+	url = https://github.com/hpmicro/hpm_sdk.git
+	ignore = dirty
+	update = none
