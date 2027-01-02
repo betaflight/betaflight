@@ -9,8 +9,9 @@ DEFAULT_OUTPUT := bin
 # Emit a bootable ESP-IDF application image (via esptool elf2image) instead of a
 # raw objcopy dump, which with the split IROM/DROM layout would be enormous, into
 # a temporary _tmp.bin, then merge bootloader + partition table + app into the
-# final $(TARGET_BIN) for one-step flashing at 0x0 and delete the temp. The
-# bootloader is built from source by default; see tools.mk and bin/README.md.
+# final $(TARGET_BIN) for one-step flashing at 0x0 and keep the app-only image
+# as <target>_app.bin. The bootloader is built from source by default; see
+# tools.mk and bin/README.md.
 BIN_FROM_ELF_CMD = $(ESP_ELF2IMAGE_TMP) && $(ESP_FLASH_IMAGE_CMD)
 BIN_FROM_ELF_DEPS = $(ESP_BOOTLOADER_INPUTS) $(ESP_PYTHON_ENV_STAMP)
 
@@ -40,7 +41,10 @@ INCLUDE_DIRS += \
             $(ESP_IDF_DIR)/components/soc/include \
             $(ESP_IDF_DIR)/components/esp_rom/include \
             $(ESP_IDF_DIR)/components/esp_rom/esp32s3 \
+            $(ESP_IDF_DIR)/components/esp_rom/esp32s3/include \
             $(ESP_IDF_DIR)/components/esp_common/include \
+            $(ESP_IDF_DIR)/components/bootloader_support/include \
+            $(ESP_IDF_DIR)/components/esp_app_format/include \
             $(ESP_IDF_DIR)/components/esp_hw_support/include \
             $(ESP_IDF_DIR)/components/esp_system/include \
             $(ESP_IDF_DIR)/components/log/include \
@@ -99,6 +103,8 @@ MCU_COMMON_SRC = \
             drivers/bus_spi_config.c \
             ESP32/bus_spi_esp32.c \
             ESP32/config_flash.c \
+            ESP32/flash_rom_esp32.c \
+            ESP32/ota_esp32.c \
             ESP32/debug_esp32.c \
             ESP32/dma_esp32.c \
             ESP32/dshot_esp32.c \

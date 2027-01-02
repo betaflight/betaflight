@@ -2,7 +2,7 @@
 
 These are the ESP-IDF second-stage bootloaders, flashed at offset `0x0`. The
 ROM loads this bootloader, which then reads the partition table (`0x8000`) and
-loads the Betaflight app from the factory partition (`0x10000`).
+loads the Betaflight app from an app slot (the merged image starts in app0 at `0x10000`).
 
 By default the build compiles the bootloader from source
 (`ESP_BOOTLOADER_FROM_SOURCE=yes`, see `../mk/tools.mk`); the binaries here are
@@ -15,8 +15,8 @@ flash time, so one binary per chip is sufficient.
 
 The build (`make ESP32S3`) generates the partition table from
 `../partitions.csv` and merges bootloader + partition table + app into the single
-bootable `.bin` (via a transient `*_tmp.bin` app image that is then deleted),
-flashable in one step at `0x0`.
+bootable `.bin`, flashable in one step at `0x0`. The app-only image is kept as
+`<target>_app.bin` for the `ota upload` CLI command.
 
 ## Provenance / how to regenerate
 

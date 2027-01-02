@@ -961,6 +961,13 @@ extern struct linker_symbol __fontdata_end;
 #error "HX711 needs GPIO and is not supported on hosted builds"
 #endif
 
+// Dual-slot OTA firmware update over the CLI serial port.
+#if !defined(ENABLE_OTA) && defined(USE_OTA)
+#define ENABLE_OTA 1
+#elif !defined(ENABLE_OTA)
+#define ENABLE_OTA 0
+#endif
+
 #if !defined(ENABLE_OVERCLOCK_336_MHZ)
 #define ENABLE_OVERCLOCK_336_MHZ 0
 #endif
